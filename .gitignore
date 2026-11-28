@@ -1,0 +1,50 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Secrets
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p8
+*.p12
+*.pfx
+google-services.json
+application-local.yml
+
+# Rust / Tauri
+src-tauri/target
+src-tauri/gen/schemas
+.xwin-cache
+release/
+
+# Local tooling and internal notes (not part of the public repository)
+CLAUDE.md
+.claude/
+docs/internal/
+
+# Workspace build output
+/target

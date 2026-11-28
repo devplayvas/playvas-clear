@@ -1,0 +1,33 @@
+[package]
+name = "playvas-clear"
+version = "0.1.0"
+description = "Disk usage analyzer and cleanup utility for Windows"
+authors = ["Playvas"]
+license = "GPL-3.0-or-later"
+repository = "https://github.com/devplayvas/playvas-clear"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+# The `_lib` suffix may seem redundant but it is necessary
+# to make the lib name unique and wouldn't conflict with the bin name.
+# This seems to be only an issue on Windows, see https://github.com/rust-lang/cargo/issues/8519
+name = "playvas_clear_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "~2.12", features = [] }
+tauri-plugin-opener = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+playvas-clear-core = { path = "../crates/core" }
+# Drag files out of the window (development laboratory only).
+drag = { version = "2.1", optional = true }
+
+[features]
+# Development laboratory: experimental screens and commands. Not for release builds.
+lab = ["dep:drag"]
