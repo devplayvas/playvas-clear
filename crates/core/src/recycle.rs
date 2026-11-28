@@ -59,7 +59,10 @@ pub fn send(paths: &[PathBuf]) -> SendReport {
                 continue;
             }
         };
-        if cfg!(windows) && location.file_name().is_some_and(is_unsafe_windows_name) {
+        // Every part of the path counts: a directory named `dir.` would be
+        // read as `dir` just the same.
+        let unsafe_part = location.components().any(|part| matches!(part, std::path::Component::Normal(name) if is_unsafe_windows_name(name)));
+        if cfg!(windows) && unsafe_part {
             let reason = "the name cannot be handled safely by the Recycle Bin";
             report.failed.push((location, reason.to_string()));
             continue;

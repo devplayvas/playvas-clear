@@ -37,8 +37,9 @@ pub enum Reason {
     OutsideCleanupArea,
 }
 
-/// Directory names directly below a drive root that belong to the system.
-const SYSTEM_TOP_LEVEL: [&str; 9] = [
+/// Directory names directly below any drive root that belong to the system.
+const SYSTEM_TOP_LEVEL: [&str; 10] = [
+    "windows",
     "system volume information",
     "$recycle.bin",
     "recovery",
@@ -50,12 +51,15 @@ const SYSTEM_TOP_LEVEL: [&str; 9] = [
     "$winreagent",
 ];
 
-/// File names that are never removed, wherever they are.
-const DENIED_NAMES: [&str; 16] = [
-    "pagefile.sys",
-    "hiberfil.sys",
-    "swapfile.sys",
-    "bootmgr",
+/// Program directories directly below any drive root.
+const PROGRAMS_TOP_LEVEL: [&str; 3] = ["program files", "program files (x86)", "programdata"];
+
+/// File names of the system that are never removed, wherever they are.
+const SYSTEM_NAMES: [&str; 6] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys", "bootmgr", "desktop.ini", "thumbs.db"];
+
+/// File names holding sign-in data that are never removed, wherever they
+/// are. Their database side files (`-journal`, `-wal`, `-shm`) count too.
+const CREDENTIAL_NAMES: [&str; 17] = [
     "login data",
     "login data for account",
     "web data",
@@ -63,11 +67,16 @@ const DENIED_NAMES: [&str; 16] = [
     "bookmarks",
     "history",
     "preferences",
+    "secure preferences",
     "local state",
+    "key3.db",
     "key4.db",
-    "logins.json",
-    "places.sqlite",
     "cert9.db",
+    "logins.json",
+    "logins-backup.json",
+    "places.sqlite",
+    "cookies.sqlite",
+    "formhistory.sqlite",
 ];
 
 /// File extensions that are never removed: virtual disks, mail archives,
@@ -99,7 +108,16 @@ fn parts(path: &Path) -> Option<Vec<String>> {
                     out.push(String::new());
                 }
             }
-            Component::Normal(name) => out.push(fold(&name.to_string_lossy())),
+            Component::Normal(name) => {
+                let name = name.to_string_lossy();
+                // Windows silently drops a trailing dot or space and treats
+                // `name:stream` as a stream of `name`, so such a part does
+                // not say which file is meant.
+                if name.ends_with('.') || name.ends_with(' ') || name.contains(':') {
+                    return None;
+                }
+                out.push(fold(&name));
+            }
             Component::CurDir | Component::ParentDir => return None,
         }
     }
@@ -119,6 +137,9 @@ pub struct Guard {
     trees: Vec<(Vec<String>, Reason)>,
     /// Directories that are protected themselves; their contents are not.
     selves: Vec<(Vec<String>, Reason)>,
+    /// Browser profiles: protected as a whole, except for the cache
+    /// directories inside them that cleanup rules name.
+    profiles: Vec<Vec<String>>,
     /// Trees in which cleanup rules may operate.
     cleanup_areas: Vec<Vec<String>>,
 }
@@ -186,15 +207,51 @@ impl Guard {
         // The directory that contains all profiles, e.g. C:\Users.
         selves.push((profile[..profile.len() - 1].to_vec(), Reason::UserFolder));
 
+        let mut profiles = Vec::new();
+        for names in [&["Google", "Chrome", "User Data"][..], &["Microsoft", "Edge", "User Data"], &["Naver", "Naver Whale", "User Data"], &["BraveSoftware", "Brave-Browser", "User Data"], &["Mozilla", "Firefox", "Profiles"]] {
+            profiles.push(below(&local, names));
+        }
+        profiles.push(below(&roaming, &["Mozilla", "Firefox", "Profiles"]));
+
+        // The same locations as the file system reports them, so that a
+        // path written differently (short names, a relocated folder) is
+        // still recognised once it has been resolved.
+        let resolved = |path: &[String]| {
+            let text = if cfg!(windows) { path.join("\\") } else { format!("/{}", path[1..].join("/")) };
+            std::fs::canonicalize(text).ok().and_then(|real| parts(&real)).filter(|real| real != path)
+        };
+        let extra: Vec<_> = trees.iter().filter_map(|(path, reason)| Some((resolved(path)?, *reason))).collect();
+        trees.extend(extra);
+        let extra: Vec<_> = selves.iter().filter_map(|(path, reason)| Some((resolved(path)?, *reason))).collect();
+        selves.extend(extra);
+        let extra: Vec<_> = profiles.iter().filter_map(|path| resolved(path)).collect();
+        profiles.extend(extra);
+        let mut cleanup_areas = vec![local, roaming];
+        let extra: Vec<_> = cleanup_areas.iter().filter_map(|path| resolved(path)).collect();
+        cleanup_areas.extend(extra);
+
         Ok(Guard {
             trees,
             selves,
-            cleanup_areas: vec![local, roaming],
+            profiles,
+            cleanup_areas,
         })
     }
 
     /// Whether `path` may be removed at the explicit request of the user.
     pub fn check(&self, path: &Path) -> Result<(), Reason> {
+        self.judge(path, true)
+    }
+
+    /// Like [`Guard::check`], and additionally judges the location the path
+    /// really refers to once links and short names are resolved. The parent
+    /// directory has to exist.
+    pub fn check_resolved(&self, path: &Path) -> Result<(), Reason> {
+        self.check(path)?;
+        self.check(&resolve(path).ok_or(Reason::InvalidPath)?)
+    }
+
+    fn judge(&self, path: &Path, with_profiles: bool) -> Result<(), Reason> {
         let path = parts(path).ok_or(Reason::InvalidPath)?;
         if path.first().is_some_and(|first| first.starts_with(r"\\") || first.starts_with("//")) {
             return Err(Reason::Network);
@@ -202,8 +259,12 @@ impl Guard {
         if path.len() < 2 {
             return Err(Reason::DriveRoot);
         }
-        if SYSTEM_TOP_LEVEL.contains(&path[1].to_lowercase().as_str()) {
+        let top = path[1].to_lowercase();
+        if SYSTEM_TOP_LEVEL.contains(&top.as_str()) {
             return Err(Reason::System);
+        }
+        if PROGRAMS_TOP_LEVEL.contains(&top.as_str()) {
+            return Err(Reason::Programs);
         }
         if let Some((_, reason)) = self.trees.iter().find(|(tree, _)| starts_with(&path, tree)) {
             return Err(*reason);
@@ -211,14 +272,18 @@ impl Guard {
         if let Some((_, reason)) = self.selves.iter().find(|(directory, _)| path == *directory) {
             return Err(*reason);
         }
+        if with_profiles && self.profiles.iter().any(|profile| starts_with(&path, profile)) {
+            return Err(Reason::Credentials);
+        }
         if path.iter().any(|part| part.eq_ignore_ascii_case("npki")) {
             return Err(Reason::Credentials);
         }
         let name = path.last().map(|name| name.to_lowercase()).unwrap_or_default();
-        if matches!(name.as_str(), "pagefile.sys" | "hiberfil.sys" | "swapfile.sys" | "bootmgr") || name.starts_with("ntuser.") {
+        if SYSTEM_NAMES.contains(&name.as_str()) || name.starts_with("ntuser.") || name.starts_with("usrclass.dat") {
             return Err(Reason::System);
         }
-        if DENIED_NAMES.contains(&name.as_str()) {
+        let base = ["-journal", "-wal", "-shm"].iter().find_map(|suffix| name.strip_suffix(suffix)).unwrap_or(&name);
+        if CREDENTIAL_NAMES.contains(&base) {
             return Err(Reason::Credentials);
         }
         if let Some((stem, extension)) = name.rsplit_once('.') {
@@ -236,7 +301,8 @@ impl Guard {
     /// per-user application data directories, at least one level deep, and
     /// never in a protected location.
     pub fn check_cleanup_root(&self, root: &Path) -> Result<(), Reason> {
-        self.check(root)?;
+        // A cache directory inside a browser profile is a legitimate root.
+        self.judge(root, false)?;
         let path = parts(root).ok_or(Reason::InvalidPath)?;
         let inside = self.cleanup_areas.iter().any(|area| starts_with(&path, area) && path.len() > area.len());
         if inside { Ok(()) } else { Err(Reason::OutsideCleanupArea) }
@@ -249,6 +315,14 @@ impl Guard {
         if !(starts_with(&inner, &outer) && inner.len() > outer.len()) {
             return Err(Reason::OutsideCleanupArea);
         }
-        self.check(path)
+        self.judge(path, false)
     }
+}
+
+/// The location a path really refers to: the canonical form of its parent
+/// directory joined with its own name. The entry itself is not resolved, so
+/// a link stays a link.
+pub fn resolve(path: &Path) -> Option<PathBuf> {
+    let name = path.file_name()?;
+    Some(std::fs::canonicalize(path.parent()?).ok()?.join(name))
 }

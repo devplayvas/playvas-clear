@@ -8,6 +8,10 @@
 #         %NAME% is an environment variable, a path segment "*" matches any
 #         one directory name. Safe rules may only point into the per-user
 #         application data directories.
+# min_age_days   only files created and last modified at least this many days
+#                ago are covered.
+# whole_entries  judge each direct child of the directory as a unit: a folder
+#                is covered only if everything inside it is old enough.
 # running executables that must not be running while the rule is applied.
 
 [[rule]]
@@ -16,6 +20,7 @@ level = "safe"
 method = "delete"
 paths = ["%LOCALAPPDATA%/Temp"]
 min_age_days = 7
+whole_entries = true
 name = { ko = "임시 파일", en = "Temporary files" }
 contents = { ko = "프로그램이 작업 중 만든 파일", en = "Files programs create while working" }
 after = { ko = "변화 없음", en = "No visible change" }
@@ -101,17 +106,6 @@ name = { ko = "그래픽 셰이더 캐시", en = "Graphics shader cache" }
 contents = { ko = "게임 · 프로그램의 화면 처리 캐시", en = "Compiled shaders of games and programs" }
 after = { ko = "게임 첫 실행 느려짐 · 자동 재생성", en = "Games start slower once; rebuilt automatically" }
 keeps = { ko = "게임 저장 파일 · 설정", en = "Game saves and settings" }
-
-[[rule]]
-id = "steam.webcache"
-level = "safe"
-method = "delete"
-paths = ["%LOCALAPPDATA%/Steam/htmlcache"]
-running = ["steam.exe", "steamwebhelper.exe"]
-name = { ko = "Steam 웹 캐시", en = "Steam web cache" }
-contents = { ko = "Steam 상점 · 커뮤니티 화면 캐시", en = "Cache of the Steam store and community pages" }
-after = { ko = "Steam 첫 화면 느려짐 · 자동 재생성", en = "Steam pages load slower once; rebuilt automatically" }
-keeps = { ko = "게임 · 저장 파일 · 로그인", en = "Games, saves and sign-in" }
 
 [[rule]]
 id = "crash.dumps"

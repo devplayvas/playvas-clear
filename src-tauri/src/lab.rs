@@ -82,3 +82,21 @@ pub fn start_selftest_watchdog() -> bool {
     });
     true
 }
+
+/// A made-up user profile for self-tests. When `PLAYVAS_CLEAR_SANDBOX` names
+/// a directory, cleanup rules and the protected list are evaluated against a
+/// profile inside it instead of the real one, so that the removal path can
+/// be exercised end to end without touching real files.
+pub fn sandbox_environment() -> Option<playvas_clear_core::env::Env> {
+    let base = std::path::PathBuf::from(std::env::var_os("PLAYVAS_CLEAR_SANDBOX")?);
+    let profile = base.join("Users").join("me");
+    let text = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+    Some(playvas_clear_core::env::Env::from_pairs([
+        ("SystemRoot", text(base.join("Windows"))),
+        ("ProgramFiles", text(base.join("Program Files"))),
+        ("ProgramData", text(base.join("ProgramData"))),
+        ("USERPROFILE", text(profile.clone())),
+        ("LOCALAPPDATA", text(profile.join("AppData").join("Local"))),
+        ("APPDATA", text(profile.join("AppData").join("Roaming"))),
+    ]))
+}

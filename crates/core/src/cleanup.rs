@@ -5,7 +5,6 @@
 //! the same file, still lie inside the rule's directory after resolving
 //! links, and still pass the protected list.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -14,7 +13,7 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 
 use crate::env::Env;
-use crate::protect::{Guard, Reason};
+use crate::protect::{Guard, Reason, resolve};
 use crate::recycle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -51,9 +50,14 @@ pub struct Rule {
     pub paths: Vec<String>,
     #[serde(default)]
     pub running: Vec<String>,
-    /// Only files not modified for this many days are covered.
+    /// Only files created and last modified at least this many days ago
+    /// are covered.
     #[serde(default)]
     pub min_age_days: u32,
+    /// Judge every direct child of the directory as a unit: a folder is
+    /// covered only if everything inside it is old enough.
+    #[serde(default)]
+    pub whole_entries: bool,
     /// Whether subdirectories are covered as well.
     #[serde(default = "yes")]
     pub recursive: bool,
@@ -162,7 +166,30 @@ fn expand(pattern: &str, env: &Env) -> Vec<PathBuf> {
         .collect()
 }
 
-fn collect(dir: &Path, recursive: bool, keep: &mut dyn FnMut(FileRef)) {
+/// A file together with what deciding about it needs.
+struct Candidate {
+    file: FileRef,
+    /// The later of creation and modification time. A file that was copied
+    /// or unpacked keeps an old modification time but is newly created, so
+    /// both have to be old. `None` when either cannot be read.
+    last_touched: Option<SystemTime>,
+    /// Hidden or system file (Windows).
+    hidden: bool,
+}
+
+#[cfg(windows)]
+fn is_hidden(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
+    meta.file_attributes() & HIDDEN_OR_SYSTEM != 0
+}
+
+#[cfg(not(windows))]
+fn is_hidden(_meta: &fs::Metadata) -> bool {
+    false
+}
+
+fn collect(dir: &Path, recursive: bool, out: &mut Vec<Candidate>) {
     let Ok(entries) = fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
@@ -171,13 +198,18 @@ fn collect(dir: &Path, recursive: bool, keep: &mut dyn FnMut(FileRef)) {
         }
         if kind.is_dir() {
             if recursive {
-                collect(&entry.path(), recursive, keep);
+                collect(&entry.path(), recursive, out);
             }
         } else if let Ok(meta) = entry.metadata() {
-            keep(FileRef {
-                path: entry.path(),
-                size: meta.len(),
-                modified: meta.modified().ok(),
+            let modified = meta.modified().ok();
+            out.push(Candidate {
+                last_touched: modified.zip(meta.created().ok()).map(|(modified, created)| modified.max(created)),
+                hidden: is_hidden(&meta),
+                file: FileRef {
+                    path: entry.path(),
+                    size: meta.len(),
+                    modified,
+                },
             });
         }
     }
@@ -185,29 +217,60 @@ fn collect(dir: &Path, recursive: bool, keep: &mut dyn FnMut(FileRef)) {
 
 /// Finds what the rules cover. Nothing is changed.
 ///
-/// Directories a rule is not allowed to touch are left out: safe rules are
-/// limited to the cleanup area of the guard, and every single file has to
-/// pass the protected list.
+/// Directories a rule is not allowed to touch are left out: rules that
+/// delete are limited to the cleanup area of the guard, judged both as
+/// written and as the file system resolves it, and every single file has
+/// to pass the protected list.
 pub fn find(rules: &[Rule], env: &Env, guard: &Guard, now: SystemTime) -> Vec<Finding> {
     let mut findings = Vec::new();
     for (index, rule) in rules.iter().enumerate() {
         let newest = now.checked_sub(Duration::from_secs(u64::from(rule.min_age_days) * 86_400));
+        let old_enough = |candidate: &Candidate| match (rule.min_age_days, candidate.last_touched, newest) {
+            (0, _, _) => true,
+            (_, Some(touched), Some(newest)) => touched <= newest,
+            _ => false,
+        };
         let mut locations = Vec::new();
         for root in rule.paths.iter().flat_map(|pattern| expand(pattern, env)) {
-            if rule.method == Method::Delete && guard.check_cleanup_root(&root).is_err() {
-                continue;
-            }
-            let mut files = Vec::new();
-            collect(&root, rule.recursive, &mut |file| {
-                let old_enough = match (rule.min_age_days, file.modified, newest) {
-                    (0, _, _) => true,
-                    (_, Some(modified), Some(newest)) => modified <= newest,
-                    _ => false,
-                };
-                if old_enough && guard.check_in_root(&file.path, &root).is_ok() {
-                    files.push(file);
+            if rule.method == Method::Delete {
+                let real = fs::canonicalize(&root);
+                if guard.check_cleanup_root(&root).is_err() || !real.is_ok_and(|real| guard.check_cleanup_root(&real).is_ok()) {
+                    continue;
                 }
-            });
+            }
+            let mut candidates = Vec::new();
+            if rule.whole_entries {
+                // One unit per direct child: a folder with anything recent
+                // in it is left alone as a whole.
+                let Ok(entries) = fs::read_dir(&root) else { continue };
+                for entry in entries.flatten() {
+                    let Ok(kind) = entry.file_type() else { continue };
+                    if kind.is_symlink() {
+                        continue;
+                    }
+                    let mut unit = Vec::new();
+                    if kind.is_dir() {
+                        collect(&entry.path(), true, &mut unit);
+                    } else if let Some(parent) = entry.path().parent() {
+                        let name = entry.file_name();
+                        collect(parent, false, &mut unit);
+                        unit.retain(|candidate| candidate.file.path.file_name() == Some(name.as_os_str()));
+                    }
+                    if unit.iter().all(&old_enough) {
+                        candidates.extend(unit);
+                    }
+                }
+            } else {
+                collect(&root, rule.recursive, &mut candidates);
+                candidates.retain(&old_enough);
+            }
+            let files: Vec<FileRef> = candidates
+                .into_iter()
+                // Hidden and system files in a user folder are not clutter.
+                .filter(|candidate| !(rule.level == Level::Review && candidate.hidden))
+                .filter(|candidate| guard.check_in_root(&candidate.file.path, &root).is_ok())
+                .map(|candidate| candidate.file)
+                .collect();
             if !files.is_empty() {
                 let bytes = files.iter().map(|file| file.size).sum();
                 locations.push(Location { root, files, bytes });
@@ -272,8 +335,6 @@ pub fn remove(location: &Location, method: Method, guard: &Guard, progress: &Rem
         outcome.refused = location.files.len() as u64;
         return outcome;
     }
-    // Whether a directory, after resolving links, still lies inside the root.
-    let mut contained: HashMap<PathBuf, bool> = HashMap::new();
     // Directories that lost a file; only these are candidates for pruning.
     let mut emptied: Vec<PathBuf> = Vec::new();
 
@@ -302,14 +363,17 @@ pub fn remove(location: &Location, method: Method, guard: &Guard, progress: &Rem
             outcome.refused += 1;
             continue;
         };
-        let inside = *contained
-            .entry(parent.to_path_buf())
-            .or_insert_with(|| fs::canonicalize(parent).is_ok_and(|real| real.starts_with(&root)));
-        let allowed = match method {
-            Method::Delete => guard.check_in_root(&file.path, &location.root),
-            Method::Recycle => guard.check(&file.path),
+        // Judge the file where it really is, with links and short names
+        // resolved, as well as the way its path was written.
+        let Some(real) = resolve(&file.path) else {
+            outcome.refused += 1;
+            continue;
         };
-        if !inside || allowed.is_err() {
+        let allowed = match method {
+            Method::Delete => guard.check_in_root(&file.path, &location.root).and_then(|()| guard.check_in_root(&real, &root)),
+            Method::Recycle => guard.check(&file.path).and_then(|()| guard.check(&real)),
+        };
+        if !real.starts_with(&root) || allowed.is_err() {
             outcome.refused += 1;
             continue;
         }
@@ -353,7 +417,10 @@ pub fn remove(location: &Location, method: Method, guard: &Guard, progress: &Rem
 fn prune_emptied(directories: &[PathBuf], root: &Path) {
     for directory in directories {
         let mut current = directory.as_path();
-        while current != root && current.starts_with(root) && fs::remove_dir(current).is_ok() {
+        // `remove_dir` would also remove a junction whose target still has
+        // contents, so only real directories are considered.
+        let real_directory = |path: &Path| fs::symlink_metadata(path).is_ok_and(|meta| meta.is_dir() && !meta.file_type().is_symlink());
+        while current != root && current.starts_with(root) && real_directory(current) && fs::remove_dir(current).is_ok() {
             match current.parent() {
                 Some(parent) => current = parent,
                 None => break,

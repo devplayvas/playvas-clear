@@ -9,11 +9,18 @@ use playvas_clear_core::cleanup::{self, FileRef, Level, Location, Method, Remove
 use playvas_clear_core::env::Env;
 use playvas_clear_core::protect::Guard;
 
+/// The tests cannot create files in the past, so they move "now" into the
+/// future instead: every file a test writes was created `FUTURE_DAYS` days
+/// before the pretended present.
+const FUTURE_DAYS: u64 = 400;
+
 struct Sandbox {
     _dir: tempfile::TempDir,
     base: PathBuf,
     env: Env,
     guard: Guard,
+    /// The pretended present.
+    now: SystemTime,
 }
 
 impl Sandbox {
@@ -31,24 +38,28 @@ impl Sandbox {
             ("APPDATA", text(profile.join("AppData").join("Roaming"))),
         ]);
         let guard = Guard::new(&env, &[]).unwrap();
-        Sandbox { _dir: dir, base, env, guard }
+        let now = SystemTime::now() + Duration::from_secs(FUTURE_DAYS * 86_400);
+        Sandbox { _dir: dir, base, env, guard, now }
     }
 
     fn local(&self) -> PathBuf {
         self.base.join("Users").join("me").join("AppData").join("Local")
     }
 
+    /// Writes a file that, seen from the pretended present, was last
+    /// modified `age_days` days ago (and created `FUTURE_DAYS` days ago).
     fn write(&self, path: &Path, contents: &[u8], age_days: u64) -> PathBuf {
+        assert!(age_days < FUTURE_DAYS);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, contents).unwrap();
-        let modified = SystemTime::now() - Duration::from_secs(age_days * 86_400 + 60);
+        let modified = self.now - Duration::from_secs(age_days * 86_400 + 60);
         fs::File::options().write(true).open(path).unwrap().set_modified(modified).unwrap();
         path.to_path_buf()
     }
 
     fn find(&self) -> (Vec<Rule>, Vec<cleanup::Finding>) {
         let rules = cleanup::builtin_rules();
-        let findings = cleanup::find(&rules, &self.env, &self.guard, SystemTime::now());
+        let findings = cleanup::find(&rules, &self.env, &self.guard, self.now);
         (rules, findings)
     }
 }
@@ -106,7 +117,7 @@ fn built_in_rules_are_well_formed_and_stay_inside_the_cleanup_area() {
             for segment in concrete.split('/').skip(1) {
                 root.push(segment);
             }
-            sandbox.write(&root.join("sample.bin"), b"cache", 400);
+            sandbox.write(&root.join("sample.bin"), b"cache", 399);
             if rule.level == Level::Safe {
                 assert_eq!(sandbox.guard.check_cleanup_root(&root), Ok(()), "{pattern}");
             }
@@ -205,7 +216,7 @@ fn a_file_that_changed_after_it_was_found_is_left_alone() {
     let found = finding(&rules, &findings, "temp").unwrap();
 
     fs::write(&rewritten, b"the user saved something new here").unwrap();
-    fs::File::options().write(true).open(&touched).unwrap().set_modified(SystemTime::now()).unwrap();
+    fs::File::options().write(true).open(&touched).unwrap().set_modified(sandbox.now).unwrap();
     fs::remove_file(&gone).unwrap();
     let outcome = cleanup::remove(&found.locations[0], Method::Delete, &sandbox.guard, &RemoveProgress::default());
 
@@ -332,12 +343,12 @@ fn rule_files_that_could_destroy_user_data_are_rejected() {
 fn a_rule_pointing_outside_the_cleanup_area_finds_nothing() {
     let sandbox = Sandbox::new();
     let documents = sandbox.base.join("Users").join("me").join("Documents");
-    sandbox.write(&documents.join("thesis.docx"), b"years of work", 400);
-    sandbox.write(&sandbox.base.join("Windows").join("Temp").join("x.tmp"), b"system", 400);
+    sandbox.write(&documents.join("thesis.docx"), b"years of work", 399);
+    sandbox.write(&sandbox.base.join("Windows").join("Temp").join("x.tmp"), b"system", 399);
     let text = "[[rule]]\nid = \"bad\"\nlevel = \"safe\"\nmethod = \"delete\"\npaths = [\"%USERPROFILE%/Documents\", \"%SystemRoot%/Temp\", \"%MISSING%/Temp\", \"%LOCALAPPDATA%/../../Documents\"]\nname = { ko = \"a\", en = \"a\" }\ncontents = { ko = \"a\", en = \"a\" }\nafter = { ko = \"a\", en = \"a\" }\nkeeps = { ko = \"a\", en = \"a\" }\n";
     let rules = cleanup::parse_rules(text).unwrap();
 
-    let findings = cleanup::find(&rules, &sandbox.env, &sandbox.guard, SystemTime::now());
+    let findings = cleanup::find(&rules, &sandbox.env, &sandbox.guard, sandbox.now);
 
     assert!(findings.is_empty(), "{findings:?}");
 }
@@ -389,4 +400,118 @@ fn a_file_in_use_is_reported_and_left_in_place() {
     assert_eq!((outcome.removed_files, outcome.failed), (1, 1), "{outcome:?}");
     assert!(busy.exists() && !free.exists());
     assert_eq!(outcome.messages.len(), 1);
+}
+
+#[test]
+fn a_freshly_created_file_with_an_old_timestamp_is_not_old() {
+    // Unpacking or copying keeps the original modification time: an
+    // installer's files in Temp look years old the moment they appear.
+    let sandbox = Sandbox::new();
+    let temp = sandbox.local().join("Temp");
+    let unpacked = temp.join("_MEI12345").join("library.dat");
+    fs::create_dir_all(unpacked.parent().unwrap()).unwrap();
+    fs::write(&unpacked, b"needed by a running program").unwrap();
+    let long_ago = SystemTime::now() - Duration::from_secs(900 * 86_400);
+    fs::File::options().write(true).open(&unpacked).unwrap().set_modified(long_ago).unwrap();
+    let downloads = sandbox.base.join("Users").join("me").join("Downloads");
+    let received = downloads.join("from-phone.jpg");
+    fs::create_dir_all(&downloads).unwrap();
+    fs::write(&received, b"arrived today").unwrap();
+    fs::File::options().write(true).open(&received).unwrap().set_modified(long_ago).unwrap();
+
+    let rules = cleanup::builtin_rules();
+    let findings = cleanup::find(&rules, &sandbox.env, &sandbox.guard, SystemTime::now());
+
+    assert!(finding(&rules, &findings, "temp").is_none(), "{findings:?}");
+    assert!(finding(&rules, &findings, "downloads.old").is_none(), "{findings:?}");
+}
+
+#[test]
+fn a_temp_folder_with_anything_recent_is_left_alone_as_a_whole() {
+    let sandbox = Sandbox::new();
+    let temp = sandbox.local().join("Temp");
+    let stale_in_live_job = sandbox.write(&temp.join("live-job").join("old.dat"), b"old", 60);
+    sandbox.write(&temp.join("live-job").join("deep").join("new.dat"), b"new", 1);
+    let finished = sandbox.write(&temp.join("finished-job").join("a").join("old.dat"), b"old", 60);
+    let loose = sandbox.write(&temp.join("loose.tmp"), b"old", 60);
+
+    let (rules, findings) = sandbox.find();
+
+    let found = finding(&rules, &findings, "temp").unwrap();
+    let mut paths: Vec<_> = found.locations[0].files.iter().map(|file| file.path.clone()).collect();
+    paths.sort();
+    let mut expected = vec![finished, loose];
+    expected.sort();
+    assert_eq!(paths, expected);
+    assert!(!paths.contains(&stale_in_live_job));
+}
+
+#[test]
+fn old_downloads_never_include_the_folder_settings_file() {
+    let sandbox = Sandbox::new();
+    let downloads = sandbox.base.join("Users").join("me").join("Downloads");
+    sandbox.write(&downloads.join("desktop.ini"), b"[.ShellClassInfo]", 300);
+    sandbox.write(&downloads.join("Thumbs.db"), b"thumbs", 300);
+    let stale = sandbox.write(&downloads.join("setup.exe"), b"installer", 300);
+
+    let (rules, findings) = sandbox.find();
+
+    let found = finding(&rules, &findings, "downloads.old").unwrap();
+    assert_eq!(found.locations[0].files.iter().map(|file| file.path.clone()).collect::<Vec<_>>(), vec![stale]);
+}
+
+#[test]
+fn built_in_rule_directories_do_not_contain_each_other() {
+    let rules = cleanup::builtin_rules();
+    let patterns: Vec<&String> = rules.iter().flat_map(|rule| rule.paths.iter()).collect();
+    for (i, a) in patterns.iter().enumerate() {
+        for (j, b) in patterns.iter().enumerate() {
+            let (a, b): (Vec<&str>, Vec<&str>) = (a.split('/').collect(), b.split('/').collect());
+            let covers = a.len() <= b.len() && a.iter().zip(&b).all(|(x, y)| x.eq_ignore_ascii_case(y) || *x == "*" || *y == "*");
+            assert!(i == j || !covers, "{} contains {}", a.join("/"), b.join("/"));
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_rule_path_that_runs_through_a_link_is_judged_by_where_it_leads() {
+    use std::os::unix::fs::symlink;
+    let sandbox = Sandbox::new();
+    // %LOCALAPPDATA%/NVIDIA is a link to a folder in Documents.
+    let documents = sandbox.base.join("Users").join("me").join("Documents");
+    let project = sandbox.write(&documents.join("render").join("DXCache").join("scene.blend"), b"my project", 300);
+    fs::create_dir_all(sandbox.local()).unwrap();
+    symlink(documents.join("render"), sandbox.local().join("NVIDIA")).unwrap();
+
+    let (rules, findings) = sandbox.find();
+    assert!(finding(&rules, &findings, "shader.cache").is_none(), "{findings:?}");
+
+    // A forged request for the same place is refused as well.
+    let root = sandbox.local().join("NVIDIA").join("DXCache");
+    let forged = location(&root, &[&root.join("scene.blend")]);
+    let outcome = cleanup::remove(&forged, Method::Delete, &sandbox.guard, &RemoveProgress::default());
+    assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{outcome:?}");
+    assert_eq!(fs::read(&project).unwrap(), b"my project");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_user_protected_directory_is_honoured_behind_a_link() {
+    use std::os::unix::fs::symlink;
+    let sandbox = Sandbox::new();
+    let real = sandbox.base.join("Users").join("me").join("AppData").join("Roaming").join("MyApp");
+    let kept = sandbox.write(&real.join("DXCache").join("project").join("work.dat"), b"keep me", 300);
+    fs::create_dir_all(sandbox.local()).unwrap();
+    symlink(&real, sandbox.local().join("NVIDIA")).unwrap();
+    let guard = Guard::new(&sandbox.env, &[real.join("DXCache").join("project")]).unwrap();
+
+    let root = sandbox.local().join("NVIDIA").join("DXCache");
+    let through_link = root.join("project").join("work.dat");
+    assert_eq!(guard.check_in_root(&through_link, &root), Ok(()), "the written path alone looks harmless");
+    let forged = location(&root, &[&through_link]);
+    let outcome = cleanup::remove(&forged, Method::Delete, &guard, &RemoveProgress::default());
+
+    assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{outcome:?}");
+    assert_eq!(fs::read(&kept).unwrap(), b"keep me");
 }

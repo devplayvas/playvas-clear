@@ -2,8 +2,10 @@
 //! still running.
 
 /// Lower-case executable names of all running processes, e.g. `chrome.exe`.
+/// `None` when the process list cannot be read; callers must then assume
+/// that any program may be running.
 #[cfg(windows)]
-pub fn running_names() -> Vec<String> {
+pub fn running_names() -> Option<Vec<String>> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -14,7 +16,7 @@ pub fn running_names() -> Vec<String> {
     // structure carries its own size.
     unsafe {
         let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
-            return names;
+            return None;
         };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
@@ -30,10 +32,10 @@ pub fn running_names() -> Vec<String> {
     }
     names.sort();
     names.dedup();
-    names
+    Some(names)
 }
 
 #[cfg(not(windows))]
-pub fn running_names() -> Vec<String> {
-    Vec::new()
+pub fn running_names() -> Option<Vec<String>> {
+    Some(Vec::new())
 }

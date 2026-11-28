@@ -12,7 +12,9 @@ pub struct Env {
 impl Env {
     /// The environment of the running process.
     pub fn from_process() -> Env {
-        Env::from_pairs(std::env::vars())
+        // Variables that are not valid Unicode are left out instead of
+        // aborting, which `std::env::vars` would do.
+        Env::from_pairs(std::env::vars_os().filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))))
     }
 
     /// Variable names are compared without regard to case, as on Windows.
