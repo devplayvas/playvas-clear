@@ -15,8 +15,13 @@ pub const OTHER: u32 = u32::MAX;
 pub struct Tile {
     /// Node id, or [`OTHER`].
     pub id: u32,
-    /// Node id of the directory this tile lies in.
+    /// Id of the tile this tile lies in: the layout root for top-level tiles.
     pub parent: u32,
+    /// The directory whose contents are shown inside this tile. It differs
+    /// from `id` when a chain of directories that each hold a single
+    /// directory has been collapsed into this one tile. Equal to `id` for
+    /// files and for [`OTHER`].
+    pub enter: u32,
     pub x: f32,
     pub y: f32,
     pub w: f32,
@@ -40,6 +45,9 @@ pub struct Options {
     pub max_depth: u16,
     /// Upper bound of the number of tiles; the layout stops when it is reached.
     pub max_tiles: usize,
+    /// Show a chain of directories that each contain nothing but one
+    /// directory as a single tile instead of nesting one label per level.
+    pub collapse_chains: bool,
 }
 
 impl Default for Options {
@@ -50,6 +58,7 @@ impl Default for Options {
             padding: 2.0,
             max_depth: 32,
             max_tiles: 50_000,
+            collapse_chains: true,
         }
     }
 }
@@ -76,12 +85,25 @@ pub fn layout(tree: &Tree, root: u32, width: f32, height: f32, options: &Options
             w: width as f64,
             h: height as f64,
         };
-        place(tree, root, area, 0, options, &mut tiles);
+        place(tree, root, root, area, 0, options, &mut tiles);
     }
     tiles
 }
 
-fn place(tree: &Tree, dir: u32, area: Area, depth: u16, options: &Options, tiles: &mut Vec<Tile>) {
+/// The last directory of a chain of directories that each contain exactly
+/// one entry with a size, that entry being a directory.
+fn chain_end(tree: &Tree, mut dir: u32) -> u32 {
+    loop {
+        let mut sized = tree.children(dir).iter().copied().filter(|&id| tree.node(id).size > 0);
+        match (sized.next(), sized.next()) {
+            (Some(only), None) if tree.node(only).is_dir() => dir = only,
+            _ => return dir,
+        }
+    }
+}
+
+/// Lays out the contents of `dir` inside the tile `owner`.
+fn place(tree: &Tree, dir: u32, owner: u32, area: Area, depth: u16, options: &Options, tiles: &mut Vec<Tile>) {
     let mut items: Vec<(u32, u64)> = tree
         .children(dir)
         .iter()
@@ -107,9 +129,11 @@ fn place(tree: &Tree, dir: u32, area: Area, depth: u16, options: &Options, tiles
 
     let first = tiles.len();
     squarify(&items, total, area, |id, size, rect| {
+        let is_dir = id != OTHER && tree.node(id).is_dir();
         tiles.push(Tile {
             id,
-            parent: dir,
+            parent: owner,
+            enter: if is_dir && options.collapse_chains { chain_end(tree, id) } else { id },
             x: rect.x as f32,
             y: rect.y as f32,
             w: rect.w as f32,
@@ -139,7 +163,7 @@ fn place(tree: &Tree, dir: u32, area: Area, depth: u16, options: &Options, tiles
             h: tile.h as f64 - header - padding,
         };
         if inner.w >= options.min_side as f64 && inner.h >= options.min_side as f64 {
-            place(tree, tile.id, inner, depth + 1, options, tiles);
+            place(tree, tile.enter, tile.id, inner, depth + 1, options, tiles);
         }
     }
 }

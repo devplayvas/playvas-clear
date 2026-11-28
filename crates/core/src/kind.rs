@@ -19,6 +19,20 @@ pub enum Kind {
 impl Kind {
     pub const COUNT: usize = 8;
 
+    /// The category with the given index; unknown indexes map to `Other`.
+    pub fn from_index(index: u8) -> Kind {
+        match index {
+            0 => Kind::Video,
+            1 => Kind::Image,
+            2 => Kind::Audio,
+            3 => Kind::Document,
+            4 => Kind::Archive,
+            5 => Kind::Program,
+            6 => Kind::System,
+            _ => Kind::Other,
+        }
+    }
+
     /// Category of a file name. Only the last extension is considered and
     /// letter case is ignored.
     pub fn of_name(name: &OsStr) -> Kind {

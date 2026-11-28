@@ -337,3 +337,38 @@ fn a_drive_root_is_accepted_as_scan_root() {
     let tree = scan(Path::new(&format!(r"{drive}\")), 1, &progress).unwrap();
     assert!(tree.root_path().to_string_lossy().ends_with(&format!(r"{drive}\")));
 }
+
+#[test]
+fn directories_report_the_category_that_fills_them() {
+    use playvas_clear_core::kind::Kind;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("media/clip.mp4"), 9_000);
+    write(&root.join("media/cover.jpg"), 1_000);
+    write(&root.join("media/sub/song.mp3"), 500);
+    write(&root.join("papers/a.pdf"), 300);
+    write(&root.join("papers/b.pdf"), 300);
+    write(&root.join("papers/big.zip"), 500);
+    write(&root.join("zero/empty.mp4"), 0);
+    fs::create_dir_all(root.join("hollow")).unwrap();
+
+    let tree = scan(root, 4, &Progress::default()).unwrap();
+
+    let media = child(&tree, 0, "media");
+    assert_eq!(tree.node(child(&tree, media, "clip.mp4")).kind(), Kind::Video);
+    assert_eq!(tree.node(media).kind(), Kind::Video);
+    assert_eq!(tree.node(child(&tree, media, "sub")).kind(), Kind::Audio);
+    // Two documents of 300 bytes together outweigh one archive of 500.
+    assert_eq!(tree.node(child(&tree, 0, "papers")).kind(), Kind::Document);
+    assert_eq!(tree.node(child(&tree, 0, "zero")).kind(), Kind::Other);
+    assert_eq!(tree.node(child(&tree, 0, "hollow")).kind(), Kind::Other);
+    assert_eq!(tree.node(0).kind(), Kind::Video);
+
+    let totals = tree.stats.kind_bytes;
+    assert_eq!(totals[Kind::Video as usize], 9_000);
+    assert_eq!(totals[Kind::Image as usize], 1_000);
+    assert_eq!(totals[Kind::Audio as usize], 500);
+    assert_eq!(totals[Kind::Document as usize], 600);
+    assert_eq!(totals[Kind::Archive as usize], 500);
+    assert_eq!(totals.iter().sum::<u64>(), tree.stats.bytes);
+}

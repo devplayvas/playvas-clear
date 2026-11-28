@@ -199,3 +199,47 @@ fn tiles_are_reasonably_square() {
         assert!(ratio < 1.5, "{tile:?}");
     }
 }
+
+#[test]
+fn a_chain_of_single_directories_becomes_one_tile() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("Users/me/AppData/Local/cache.bin"), 5_000);
+    write(&root.join("Users/me/AppData/Local/data.bin"), 3_000);
+    write(&root.join("Users/me/AppData/Local/empty.bin"), 0);
+    write(&root.join("other.bin"), 4_000);
+    let tree = scan(root, 2, &Progress::default()).unwrap();
+    let users = child(&tree, 0, "Users");
+    let local = child(&tree, child(&tree, child(&tree, users, "me"), "AppData"), "Local");
+    let options = Options { min_side: 0.0, ..Options::default() };
+
+    let tiles = layout(&tree, 0, 800.0, 600.0, &options);
+
+    // Users, other.bin, and the two files of Local directly inside Users.
+    assert_eq!(tiles.len(), 4);
+    let tile = tiles.iter().find(|t| t.id == users).unwrap();
+    assert_eq!(tile.enter, local);
+    assert_eq!(tile.depth, 0);
+    let inside: Vec<_> = tiles.iter().filter(|t| t.parent == users).collect();
+    assert_eq!(inside.len(), 2);
+    assert!(inside.iter().all(|t| t.depth == 1 && t.enter == t.id));
+    assert_eq!(inside.iter().map(|t| t.size).sum::<u64>(), 8_000);
+    let file = tiles.iter().find(|t| t.id == child(&tree, 0, "other.bin")).unwrap();
+    assert_eq!(file.enter, file.id);
+
+    let nested = layout(&tree, 0, 800.0, 600.0, &Options { collapse_chains: false, ..options });
+    assert_eq!(nested.len(), 7); // Users, me, AppData, Local, two files, other.bin
+    assert!(nested.iter().all(|t| t.enter == t.id));
+    assert_eq!(nested.iter().map(|t| t.depth).max(), Some(4));
+}
+
+#[test]
+fn a_directory_with_a_file_beside_its_only_folder_is_not_collapsed() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("a/b/x.bin"), 100);
+    write(&dir.path().join("a/readme.txt"), 10);
+    let tree = scan(dir.path(), 2, &Progress::default()).unwrap();
+    let a = child(&tree, 0, "a");
+    let tiles = layout(&tree, 0, 800.0, 600.0, &Options { min_side: 0.0, ..Options::default() });
+    assert_eq!(tiles.iter().find(|t| t.id == a).unwrap().enter, a);
+}

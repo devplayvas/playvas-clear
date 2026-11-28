@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
+use crate::kind::Kind;
+
 /// Parent id of the root node.
 pub const NO_PARENT: u32 = u32::MAX;
 
@@ -35,9 +37,16 @@ pub struct Node {
     name_off: u32,
     name_len: u16,
     flags: u8,
+    kind: u8,
 }
 
 impl Node {
+    /// Category of a file, or for a directory the category that takes up
+    /// most of the space below it.
+    pub fn kind(&self) -> Kind {
+        Kind::from_index(self.kind)
+    }
+
     pub fn is_dir(&self) -> bool {
         self.flags & FLAG_DIR != 0
     }
@@ -80,6 +89,8 @@ pub struct Stats {
     pub errors: u64,
     /// Links and junctions that were recorded but not followed.
     pub links_skipped: u64,
+    /// `bytes` broken down by file category, indexed by [`Kind`].
+    pub kind_bytes: [u64; Kind::COUNT],
     pub cancelled: bool,
 }
 
@@ -188,6 +199,7 @@ struct Raw {
     parent: u32,
     size: u64,
     flags: u8,
+    kind: u8,
     name_off: u32,
     name_len: u16,
 }
@@ -327,6 +339,7 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
 }
 
 fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, name: &OsString) {
+    let kind = if flags & (FLAG_DIR | FLAG_LINK) == 0 { Kind::of_name(name) } else { Kind::Other };
     let bytes = name.as_encoded_bytes();
     let name_off = batch.names.len() as u32;
     batch.names.extend_from_slice(bytes);
@@ -335,6 +348,7 @@ fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, name: &Os
         parent,
         size,
         flags,
+        kind: kind as u8,
         name_off,
         name_len: bytes.len() as u16,
     });
@@ -390,6 +404,7 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
                 name_off: base + raw.name_off,
                 name_len: raw.name_len,
                 flags: raw.flags,
+                kind: raw.kind,
             };
         }
     }
@@ -398,6 +413,21 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
         nodes[id as usize].flags |= FLAG_UNREADABLE;
     }
 
+    // Per-directory byte totals by category, kept only while rolling up.
+    let mut slot = vec![u32::MAX; nodes.len()];
+    let mut directories = 0u32;
+    for (id, node) in nodes.iter().enumerate() {
+        if node.is_dir() && (id == 0 || node.parent != NO_PARENT) {
+            slot[id] = directories;
+            directories += 1;
+        }
+    }
+    let mut by_kind = vec![[0u64; Kind::COUNT]; directories as usize];
+    let dominant = |totals: &[u64; Kind::COUNT]| {
+        let (index, &most) = totals.iter().enumerate().max_by_key(|&(index, &bytes)| (bytes, std::cmp::Reverse(index))).unwrap();
+        if most == 0 { Kind::Other as u8 } else { index as u8 }
+    };
+
     // A child always has a larger id than its parent, so one reverse pass
     // rolls every size, and every "not fully read" mark, up to the root.
     for id in (1..nodes.len()).rev() {
@@ -405,10 +435,17 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
         if node.parent == NO_PARENT {
             continue;
         }
+        let parent_slot = slot[node.parent as usize] as usize;
         if node.is_dir() {
             stats.dirs += 1;
+            let totals = by_kind[slot[id] as usize];
+            nodes[id].kind = dominant(&totals);
+            for (sum, bytes) in by_kind[parent_slot].iter_mut().zip(totals) {
+                *sum += bytes;
+            }
         } else if !node.is_link() {
             stats.files += 1;
+            by_kind[parent_slot][node.kind as usize] += node.size;
         }
         let parent = &mut nodes[node.parent as usize];
         parent.size += node.size;
@@ -419,6 +456,8 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
     }
     stats.dirs += 1;
     stats.bytes = nodes[0].size;
+    stats.kind_bytes = by_kind[0];
+    nodes[0].kind = dominant(&by_kind[0]);
     let (child_start, child_ids) = index_children(&nodes);
     Ok(Tree {
         root: root.to_path_buf(),
