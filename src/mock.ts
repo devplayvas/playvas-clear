@@ -181,6 +181,7 @@ export function mockBackend(): Backend {
   const progress: ((event: ScanProgress) => void)[] = [];
   const done: ((event: ScanDone) => void)[] = [];
   let generation = 0;
+  const finished: ScanDone[] = [];
   return {
     drives: async () => [
       { root: "C:\\", label: "로컬 디스크", file_system: "NTFS", total_bytes: 476 * GB, free_bytes: 64 * GB, kind: "fixed" },
@@ -197,9 +198,23 @@ export function mockBackend(): Backend {
         progress.forEach((handler) => handler({ generation: current, drive, files: step * 48_211, dirs: step * 6_120, bytes: step * 21.5 * GB, seconds: step * 0.1 }));
         if (step >= 6 && !hold) {
           clearInterval(timer);
-          done.forEach((handler) =>
-            handler({ generation: current, drive, ok: true, cancelled: false, root: drive, files: countFiles(0), dirs: 14, bytes: nodes[0].size, cloud_only_bytes: 0, errors: 611, kind_bytes: [], seconds: 0.6, finished_at: Date.now() }),
-          );
+          const event: ScanDone = {
+            generation: current,
+            drive,
+            ok: true,
+            cancelled: false,
+            root: drive,
+            files: countFiles(0),
+            dirs: 14,
+            bytes: nodes[0].size,
+            cloud_only_bytes: 0,
+            errors: 611,
+            kind_bytes: [0.31, 0.1, 0, 0.03, 0.14, 0.21, 0.19, 0.02].map((share) => share * nodes[0].size),
+            seconds: 0.6,
+            finished_at: Date.now(),
+          };
+          finished.push(event);
+          done.forEach((handler) => handler(event));
           // A progress event that arrives after the result, as can happen
           // with real event delivery; the screen must ignore it.
           setTimeout(() => progress.forEach((handler) => handler({ generation: current, drive, files: 1, dirs: 1, bytes: 1, seconds: 9.9 })), 30);
@@ -208,7 +223,21 @@ export function mockBackend(): Backend {
       return current;
     },
     scanCancel: async () => {},
-    results: async () => [],
+    results: async () => finished,
+    overview: async () => ({
+      top: [
+        { id: 3, path: "Users\\user\\Videos", size: nodes[3].size, kind: 0 },
+        { id: nodes.findIndex((node) => node.name === "Program Files"), path: "Program Files", size: 56 * GB, kind: 5 },
+        { id: nodes.findIndex((node) => node.name === "Downloads"), path: "Users\\user\\Downloads", size: 26.7 * GB, kind: 4 },
+        { id: nodes.findIndex((node) => node.name === "2025 여행"), path: "Users\\user\\Pictures\\2025 여행", size: 27 * GB, kind: 1 },
+      ],
+      growth: [
+        { path: "Users\\user\\Videos", before: 62 * GB, after: 80.5 * GB },
+        { path: "Users\\user\\AppData\\Chrome", before: 5.7 * GB, after: 9.8 * GB },
+        { path: "Users\\user\\Downloads", before: 23.1 * GB, after: 26.7 * GB },
+      ],
+      previous_at: Date.now() - 14 * 86_400_000,
+    }),
     treemap: async (_drive, root, width, height) => {
       const tiles: Tile[] = [];
       place(root, root, { x: 0, y: 0, w: width, h: height }, 0, tiles);

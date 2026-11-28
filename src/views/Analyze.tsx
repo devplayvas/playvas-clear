@@ -36,7 +36,13 @@ function Marks({ entry }: { entry: Entry }) {
   );
 }
 
-export function Analyze({ visible }: { visible: boolean }) {
+interface Props {
+  visible: boolean;
+  /** A drive, and optionally one of its folders, to show. */
+  jump: { drive: string; folder?: number; request: number } | null;
+}
+
+export function Analyze({ visible, jump }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -113,6 +119,19 @@ export function Analyze({ visible }: { visible: boolean }) {
       stop.forEach((off) => off());
     };
   }, []);
+
+  // Follow a request from another screen.
+  const jumpRequest = jump?.request ?? 0;
+  useEffect(() => {
+    if (!jump) return;
+    setRoot(jump.drive);
+    if (jump.folder !== undefined) {
+      const folder = jump.folder;
+      setViews((current) => (current[jump.drive] ? { ...current, [jump.drive]: { ...current[jump.drive], dir: folder, selected: null } } : current));
+    }
+    // Only a new request counts, not a re-render with the same one.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpRequest]);
 
   const hasInfo = info !== null;
   useLayoutEffect(() => {

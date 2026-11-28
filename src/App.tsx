@@ -5,12 +5,13 @@ import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
+import { Home } from "./views/Home";
 import "./styles.css";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "analyze" | "lab";
+type View = "home" | "analyze" | "lab";
 
 interface Item {
   key: TextKey;
@@ -21,7 +22,7 @@ interface Item {
 const MENU: { group?: TextKey; items: Item[] }[] = [
   {
     items: [
-      { key: "home", icon: "home" },
+      { key: "home", icon: "home", view: "home" },
       { key: "analyze", icon: "map", view: "analyze" },
     ],
   },
@@ -49,7 +50,10 @@ const FOOT: Item[] = [
 ];
 
 function App() {
-  const [view, setView] = useState<View>("analyze");
+  const [view, setView] = useState<View>("home");
+  // A request from the home screen to show a drive (and folder) on the disk
+  // usage screen; the counter makes repeated requests distinct.
+  const [jump, setJump] = useState<{ drive: string; folder?: number; request: number } | null>(null);
 
   const entry = (item: Item) => (
     <a
@@ -78,9 +82,20 @@ function App() {
         {FOOT.map(entry)}
       </nav>
       <main className="main">
+        {view === "home" && (
+          <div className="screen">
+            <Home
+              visible
+              onOpen={(drive, folder) => {
+                setJump((current) => ({ drive, folder, request: (current?.request ?? 0) + 1 }));
+                setView("analyze");
+              }}
+            />
+          </div>
+        )}
         {/* Kept mounted so that scan results survive a visit to another screen. */}
         <div className="screen" hidden={view !== "analyze"}>
-          <Analyze visible={view === "analyze"} />
+          <Analyze visible={view === "analyze"} jump={jump} />
         </div>
         {view === "lab" && Lab && (
           <div className="screen">

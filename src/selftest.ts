@@ -146,9 +146,13 @@ export async function runUiSelftest(): Promise<void> {
     return true;
   };
 
+  const menu = (...labels: string[]) => [...document.querySelectorAll(".side a")].find((element) => labels.some((label) => element.textContent?.includes(label)));
   const report: Record<string, unknown> = { mode: "ui", drive };
   const pulse = setInterval(() => beat(`alive | ${text(".scanning") || text(".crumbrow").slice(0, 80) || "idle"}`), 500);
   try {
+    report.homeShown = await waitFor(".home .mini", 10_000);
+    report.titleBar = Boolean(document.querySelector(".tbar"));
+    press(menu("용량 분석", "Disk usage"));
     report.overviewShown = await waitFor(".drivecard", 10_000);
     const tab = [...document.querySelectorAll(".seg span")].find((element) => element.textContent?.startsWith(drive.replace(/\\$/, "")));
     report.driveTabPressed = press(tab);
@@ -191,15 +195,22 @@ export async function runUiSelftest(): Promise<void> {
       await pause(400);
       report.crumbsAfterUp = text(".crumb");
 
-      // Another screen and back: the result must still be there.
-      const menu = (label: string) => [...document.querySelectorAll(".side a")].find((element) => element.textContent?.includes(label));
-      const lab = menu("실험") ?? menu("Lab");
-      if (press(lab)) {
-        await waitFor(".labbox", 5_000);
-        press(document.querySelector(".side a:nth-child(2)") ?? menu("용량") ?? menu("Disk"));
-        await pause(400);
-        report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".treemap canvas")) && text(".crumb") === report.crumbsAfterUp;
-      }
+      // Home and back: the result must still be there.
+      press(menu("홈", "Home"));
+      report.homeAfterScan = await waitFor(".home .pair", 8_000);
+      await pause(400);
+      report.homeTopFolders = [...document.querySelectorAll(".home .cul .path")].map((element) => element.textContent ?? "");
+      report.homeGrowth = text(".home .pair .box:nth-child(2)").slice(0, 200);
+      report.homeLegend = document.querySelectorAll(".home .legend span").length;
+      press(document.querySelector(".home .cul"));
+      await waitFor(".treemap canvas", 5_000);
+      await pause(400);
+      report.crumbsAfterHomeJump = text(".crumb");
+      press(menu("홈", "Home"));
+      await pause(300);
+      press(menu("용량 분석", "Disk usage"));
+      await pause(400);
+      report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".treemap canvas")) && text(".crumb") === report.crumbsAfterHomeJump;
     }
     report.ok = Boolean(report.resultShown);
   } catch (error) {

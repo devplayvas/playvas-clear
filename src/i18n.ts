@@ -49,6 +49,20 @@ const ko = {
   layout: "응답",
   paint: "그리기",
   tiles: "칸",
+  topFolders: "용량 상위",
+  grownSince: "지난 검사 이후 증가",
+  noPrevious: "이전 검사 없음",
+  noGrowth: "증가 없음",
+  notScanned: "검사 전",
+  compared: "대비",
+  kindVideo: "영상",
+  kindImage: "사진",
+  kindAudio: "음악",
+  kindDocument: "문서",
+  kindArchive: "압축",
+  kindProgram: "프로그램",
+  kindSystem: "시스템",
+  kindOther: "기타",
 };
 
 const en: typeof ko = {
@@ -102,6 +116,20 @@ const en: typeof ko = {
   layout: "fetch",
   paint: "paint",
   tiles: "tiles",
+  topFolders: "Largest folders",
+  grownSince: "Grown since last scan",
+  noPrevious: "No earlier scan",
+  noGrowth: "No growth",
+  notScanned: "Not scanned",
+  compared: "compared with",
+  kindVideo: "Video",
+  kindImage: "Pictures",
+  kindAudio: "Music",
+  kindDocument: "Documents",
+  kindArchive: "Archives",
+  kindProgram: "Programs",
+  kindSystem: "System",
+  kindOther: "Other",
 };
 
 export type TextKey = keyof typeof ko;

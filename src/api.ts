@@ -83,12 +83,22 @@ export interface NodeInfo {
   crumbs: { id: number; name: string }[];
 }
 
+export interface Overview {
+  /** The folders that best explain where the space went, largest first. */
+  top: { id: number; path: string; size: number; kind: number }[];
+  /** Folders that grew since the previous scan of the same drive. */
+  growth: { path: string; before: number; after: number }[];
+  /** When that previous scan finished, if there was one. */
+  previous_at: number | null;
+}
+
 export interface Backend {
   drives(): Promise<Drive[]>;
   scanStart(drive: string): Promise<number>;
   scanCancel(): Promise<void>;
   /** Summaries of the scan results the core still holds. */
   results(): Promise<ScanDone[]>;
+  overview(drive: string): Promise<Overview>;
   treemap(drive: string, root: number, width: number, height: number): Promise<Tile[]>;
   children(drive: string, id: number, limit: number): Promise<Children>;
   node(drive: string, id: number): Promise<NodeInfo>;
@@ -108,6 +118,7 @@ async function tauriBackend(): Promise<Backend> {
     scanStart: (drive) => invoke("scan_start", { drive }),
     scanCancel: () => invoke("scan_cancel"),
     results: () => invoke("results"),
+    overview: (drive) => invoke("overview", { drive }),
     treemap: (drive, root, width, height) => invoke("treemap", { drive, root, width, height }),
     children: (drive, id, limit) => invoke("children", { drive, id, limit }),
     node: (drive, id) => invoke("node", { drive, id }),

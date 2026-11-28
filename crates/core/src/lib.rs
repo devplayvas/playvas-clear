@@ -1,6 +1,7 @@
 pub mod cleanup;
 pub mod drives;
 pub mod env;
+pub mod insight;
 pub mod kind;
 pub mod process;
 pub mod protect;

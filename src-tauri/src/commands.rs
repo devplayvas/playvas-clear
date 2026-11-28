@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use playvas_clear_core::drives as core_drives;
+use playvas_clear_core::insight::{self, Growth, Snapshot};
 use playvas_clear_core::scan::{self, NO_PARENT, Progress, Tree, display_path};
 use playvas_clear_core::treemap::{self, OTHER};
 use serde::Serialize;
@@ -30,6 +31,20 @@ struct ScanState {
 struct Stored {
     tree: Arc<Tree>,
     summary: DoneEvent,
+    /// What grew since the previous scan of the same location.
+    growth: Vec<Growth>,
+    /// When that previous scan finished, if there was one.
+    previous_at: Option<u64>,
+}
+
+const MIB: u64 = 1 << 20;
+
+/// File in which the summary of the latest scan of a location is kept.
+fn snapshot_file(app: &AppHandle, drive: &str) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?.join("scans");
+    std::fs::create_dir_all(&dir).ok()?;
+    let name: String = location_key(drive).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    (!name.is_empty()).then(|| dir.join(format!("{name}.json")))
 }
 
 /// Key under which the result for a scan location is stored.
@@ -179,11 +194,30 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, drive: String) -> 
             event.cloud_only_bytes = stats.cloud_only_bytes;
             event.errors = stats.errors;
             event.kind_bytes = stats.kind_bytes.to_vec();
+            // Compare with the previous scan of this location, then keep
+            // the summary of this one for the next comparison. A cancelled
+            // scan is incomplete and is neither compared nor kept.
+            let (mut growth, mut previous_at) = (Vec::new(), None);
+            if !stats.cancelled {
+                let taken = insight::snapshot(&tree, event.finished_at, 5, 20 * MIB, 4_000);
+                if let Some(path) = snapshot_file(&app, &drive) {
+                    let previous = std::fs::read_to_string(&path).ok().and_then(|text| serde_json::from_str::<Snapshot>(&text).ok());
+                    if let Some(previous) = previous {
+                        growth = insight::growth(&previous, &taken, 50 * MIB, 8);
+                        previous_at = Some(previous.finished_at);
+                    }
+                    if let Ok(text) = serde_json::to_string(&taken) {
+                        let _ = std::fs::write(&path, text);
+                    }
+                }
+            }
             guard.results.insert(
                 location_key(&drive),
                 Stored {
                     tree: Arc::new(tree),
                     summary: event.clone(),
+                    growth,
+                    previous_at,
                 },
             );
         }
@@ -207,6 +241,60 @@ pub fn scan_cancel(state: State<'_, AppState>) -> Result<(), String> {
 pub fn results(state: State<'_, AppState>) -> Result<Vec<DoneEvent>, String> {
     let scan = state.scan.lock().map_err(|e| e.to_string())?;
     Ok(scan.results.values().map(|stored| stored.summary.clone()).collect())
+}
+
+#[derive(Serialize)]
+pub struct TopFolderDto {
+    id: u32,
+    /// Path relative to the scanned location, parts joined with `\`.
+    path: String,
+    size: u64,
+    kind: u8,
+}
+
+#[derive(Serialize)]
+pub struct GrowthDto {
+    path: String,
+    before: u64,
+    after: u64,
+}
+
+#[derive(Serialize)]
+pub struct OverviewDto {
+    top: Vec<TopFolderDto>,
+    growth: Vec<GrowthDto>,
+    /// When the scan this one was compared with finished, if any.
+    previous_at: Option<u64>,
+}
+
+/// The folders that matter most in a scanned location and what grew since
+/// its previous scan.
+#[tauri::command]
+pub fn overview(state: State<'_, AppState>, drive: String) -> Result<OverviewDto, String> {
+    let scan = state.scan.lock().map_err(|e| e.to_string())?;
+    let stored = scan.results.get(&location_key(&drive)).ok_or("no scan result")?;
+    let tree = &stored.tree;
+    Ok(OverviewDto {
+        top: insight::top_folders(tree, 6)
+            .into_iter()
+            .map(|id| TopFolderDto {
+                id,
+                path: insight::relative_path(tree, id).replace('/', "\\"),
+                size: tree.node(id).size,
+                kind: tree.node(id).kind() as u8,
+            })
+            .collect(),
+        growth: stored
+            .growth
+            .iter()
+            .map(|item| GrowthDto {
+                path: item.path.replace('/', "\\"),
+                before: item.before,
+                after: item.after,
+            })
+            .collect(),
+        previous_at: stored.previous_at,
+    })
 }
 
 fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, String> {
