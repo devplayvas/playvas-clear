@@ -1,0 +1,65 @@
+//! Development laboratory commands. Compiled only with the `lab` feature.
+
+use std::path::PathBuf;
+
+/// Creates a small sample file in the temporary directory and starts
+/// dragging it out of the window, so that dropping onto File Explorer or the
+/// desktop can be tried without touching any real file.
+#[tauri::command]
+pub async fn lab_drag_out(app: tauri::AppHandle, window: tauri::Window) -> Result<String, String> {
+    let dir = std::env::temp_dir().join("PlayvasClear-lab");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let file: PathBuf = dir.join("PlayvasClear drag sample.txt");
+    std::fs::write(&file, b"PlayvasClear drag-out sample\r\n").map_err(|e| e.to_string())?;
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let shown = file.to_string_lossy().into_owned();
+    app.run_on_main_thread(move || {
+        let result = drag::start_drag(
+            &window,
+            drag::DragItem::Files(vec![file]),
+            drag::Image::Raw(Vec::new()),
+            |_, _| {},
+            drag::Options::default(),
+        );
+        let _ = sender.send(result.map_err(|e| e.to_string()));
+    })
+    .map_err(|e| e.to_string())?;
+    receiver.recv().map_err(|e| e.to_string())??;
+    Ok(shown)
+}
+
+fn argument_after(flag: &str) -> Option<String> {
+    let mut args = std::env::args();
+    args.find(|arg| arg == flag)?;
+    args.next()
+}
+
+/// The directory to scan when the application was started as
+/// `--selftest <directory> --selftest-out <report file>`.
+#[tauri::command]
+pub fn selftest_config() -> Option<String> {
+    argument_after("--selftest")
+}
+
+/// Stores the report of the automated self-test and quits.
+#[tauri::command]
+pub fn selftest_done(app: tauri::AppHandle, report: String) {
+    if let Some(path) = argument_after("--selftest-out") {
+        let _ = std::fs::write(path, report);
+    }
+    app.exit(0);
+}
+
+/// In self-test mode the window stays hidden; a watchdog ends the process if
+/// the test does not finish, so that no invisible instance is left behind.
+pub fn start_selftest_watchdog() -> bool {
+    if argument_after("--selftest").is_none() {
+        return false;
+    }
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(180));
+        std::process::exit(3);
+    });
+    true
+}

@@ -1,0 +1,198 @@
+// Stand-in for the application core, used only when the user interface runs
+// in a plain browser during development. Never part of a release build.
+import type { Backend, Entry, ScanDone, ScanProgress, Tile } from "./api";
+
+interface MockNode {
+  name: string;
+  size: number;
+  kind: number;
+  parent: number;
+  children: number[];
+  dir: boolean;
+  incomplete?: boolean;
+}
+
+const GB = 1024 ** 3;
+const nodes: MockNode[] = [];
+
+function add(parent: number, name: string, gigabytes: number, kind: number, dir = false, incomplete = false): number {
+  const id = nodes.length;
+  nodes.push({ name, size: Math.round(gigabytes * GB), kind, parent, children: [], dir, incomplete });
+  if (parent >= 0) nodes[parent].children.push(id);
+  return id;
+}
+
+function build() {
+  const root = add(-1, "C:\\", 0, 7, true);
+  const users = add(root, "Users", 0, 7, true);
+  const me = add(users, "user", 0, 7, true);
+  const videos = add(me, "Videos", 0, 7, true);
+  [11.8, 9.6, 8.9, 8.1, 7.4, 6.8, 6.2, 5.1, 4.6].forEach((g, i) => add(videos, `녹화_2026-1${i % 2}-${10 + i}.mp4`, g, 0));
+  for (let i = 0; i < 60; i += 1) add(videos, `clip-${i}.mp4`, 0.2, 0);
+  const downloads = add(me, "Downloads", 0, 7, true);
+  add(downloads, "Win11_25H2_Korean.iso", 6.9, 4);
+  add(downloads, "게임 설치.zip", 5.8, 4);
+  add(downloads, "프로젝트 백업.7z", 4.4, 4);
+  for (let i = 0; i < 120; i += 1) add(downloads, `setup-${i}.exe`, 0.08, 5);
+  const pictures = add(me, "Pictures", 0, 7, true);
+  const trip = add(pictures, "2025 여행", 0, 7, true);
+  for (let i = 0; i < 300; i += 1) add(trip, `IMG_${4000 + i}.HEIC`, 0.09, 1);
+  const appdata = add(me, "AppData", 0, 7, true, true);
+  add(appdata, "Chrome", 9.8, 6);
+  add(appdata, "Discord", 2.9, 6);
+  add(appdata, "Temp", 2.2, 6);
+  const documents = add(me, "Documents", 0, 7, true);
+  add(documents, "카카오톡 받은 파일.zip", 6.5, 4);
+  add(documents, "보고서.hwpx", 1.9, 3);
+  const programs = add(root, "Program Files", 0, 7, true);
+  for (let i = 0; i < 40; i += 1) add(programs, `app-${i}.dll`, 1.4, 5);
+  const windows = add(root, "Windows", 0, 7, true, true);
+  for (let i = 0; i < 80; i += 1) add(windows, `system-${i}.sys`, 0.45, 6);
+  add(root, "pagefile.sys", 18, 6);
+  add(root, "hiberfil.sys", 12.7, 6);
+  for (let id = nodes.length - 1; id > 0; id -= 1) nodes[nodes[id].parent].size += nodes[id].size;
+}
+build();
+
+function countFiles(id: number): number {
+  const node = nodes[id];
+  return node.dir ? node.children.reduce((sum, child) => sum + countFiles(child), 0) : 1;
+}
+
+function entry(id: number): Entry {
+  const node = nodes[id];
+  return {
+    id,
+    name: node.name,
+    size: node.size,
+    files: countFiles(id),
+    dir: node.dir,
+    link: false,
+    cloud_only: false,
+    incomplete: Boolean(node.incomplete),
+    kind: node.kind,
+  };
+}
+
+interface Area {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+function squarify(items: { id: number; size: number }[], area: Area, emit: (id: number, size: number, rect: Area) => void) {
+  let left = items.reduce((sum, item) => sum + item.size, 0);
+  let rest = items;
+  const box = { ...area };
+  while (rest.length && box.w > 0 && box.h > 0 && left > 0) {
+    const scale = (box.w * box.h) / left;
+    const short = Math.min(box.w, box.h);
+    const worst = (sum: number, big: number, small: number) => {
+      const row = sum * scale;
+      return Math.max((short * short * big * scale) / (row * row), (row * row) / (short * short * small * scale));
+    };
+    let sum = rest[0].size;
+    let n = 1;
+    while (n < rest.length && worst(sum + rest[n].size, rest[0].size, rest[n].size) <= worst(sum, rest[0].size, rest[n - 1].size)) {
+      sum += rest[n].size;
+      n += 1;
+    }
+    const thick = (sum * scale) / short;
+    let offset = 0;
+    for (const item of rest.slice(0, n)) {
+      const length = (item.size * scale) / thick;
+      emit(item.id, item.size, box.w >= box.h ? { x: box.x, y: box.y + offset, w: thick, h: length } : { x: box.x + offset, y: box.y, w: length, h: thick });
+      offset += length;
+    }
+    if (box.w >= box.h) {
+      box.x += thick;
+      box.w -= thick;
+    } else {
+      box.y += thick;
+      box.h -= thick;
+    }
+    left -= sum;
+    rest = rest.slice(n);
+  }
+}
+
+function place(dir: number, area: Area, depth: number, out: Tile[]) {
+  const items = nodes[dir].children.map((id) => ({ id, size: nodes[id].size })).filter((item) => item.size > 0);
+  items.sort((a, b) => b.size - a.size || a.id - b.id);
+  const total = items.reduce((sum, item) => sum + item.size, 0);
+  if (!total) return;
+  const scale = (area.w * area.h) / total;
+  const visible = items.filter((item) => item.size * scale >= 16);
+  const merged = total - visible.reduce((sum, item) => sum + item.size, 0);
+  if (merged > 0) {
+    const at = visible.findIndex((item) => item.size < merged);
+    visible.splice(at < 0 ? visible.length : at, 0, { id: -1, size: merged });
+  }
+  const first = out.length;
+  squarify(visible, area, (id, size, rect) => {
+    const node = id < 0 ? null : nodes[id];
+    out.push({ id, parent: dir, ...rect, depth, size, name: node?.name ?? "", dir: Boolean(node?.dir), kind: node?.kind ?? 7, incomplete: Boolean(node?.incomplete) });
+  });
+  const last = out.length;
+  for (let index = first; index < last; index += 1) {
+    const tile = out[index];
+    if (!tile.dir) continue;
+    const inner = { x: tile.x + 2, y: tile.y + 20, w: tile.w - 4, h: tile.h - 22 };
+    if (inner.w >= 4 && inner.h >= 4) place(tile.id, inner, depth + 1, out);
+  }
+}
+
+export function mockBackend(): Backend {
+  const progress: ((event: ScanProgress) => void)[] = [];
+  const done: ((event: ScanDone) => void)[] = [];
+  let generation = 0;
+  return {
+    drives: async () => [
+      { root: "C:\\", label: "로컬 디스크", file_system: "NTFS", total_bytes: 476 * GB, free_bytes: 64 * GB, kind: "fixed" },
+      { root: "D:\\", label: "데이터", file_system: "NTFS", total_bytes: 1800 * GB, free_bytes: 600 * GB, kind: "fixed" },
+      { root: "G:\\", label: "백업", file_system: "exFAT", total_bytes: 931 * GB, free_bytes: 621 * GB, kind: "fixed" },
+    ],
+    scanStart: async (root) => {
+      generation += 1;
+      const current = generation;
+      const hold = new URLSearchParams(location.search).has("hold");
+      let step = 0;
+      const timer = setInterval(() => {
+        step += 1;
+        progress.forEach((handler) => handler({ generation: current, files: step * 48_211, dirs: step * 6_120, bytes: step * 21.5 * GB, seconds: step * 0.1 }));
+        if (step >= 6 && !hold) {
+          clearInterval(timer);
+          done.forEach((handler) =>
+            handler({ generation: current, ok: true, cancelled: false, root, files: countFiles(0), dirs: 14, bytes: nodes[0].size, cloud_only_bytes: 0, errors: 611, seconds: 0.6 }),
+          );
+        }
+      }, 100);
+      return current;
+    },
+    scanCancel: async () => {},
+    treemap: async (root, width, height) => {
+      const tiles: Tile[] = [];
+      place(root, { x: 0, y: 0, w: width, h: height }, 0, tiles);
+      return tiles;
+    },
+    children: async (id, limit) => {
+      const ids = [...nodes[id].children].sort((a, b) => nodes[b].size - nodes[a].size);
+      return { total: ids.length, entries: ids.slice(0, limit).map(entry) };
+    },
+    node: async (id) => {
+      const crumbs = [];
+      for (let cursor = id; cursor >= 0; cursor = nodes[cursor].parent) crumbs.unshift({ id: cursor, name: nodes[cursor].name });
+      return { entry: entry(id), path: crumbs.length === 1 ? crumbs[0].name : crumbs.map((crumb) => crumb.name.replace(/\\$/, "")).join("\\"), crumbs };
+    },
+    onProgress: async (handler) => {
+      progress.push(handler);
+      return () => progress.splice(progress.indexOf(handler), 1);
+    },
+    onDone: async (handler) => {
+      done.push(handler);
+      return () => done.splice(done.indexOf(handler), 1);
+    },
+    reveal: async () => {},
+  };
+}

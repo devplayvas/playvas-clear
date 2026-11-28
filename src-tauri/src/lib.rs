@@ -1,0 +1,47 @@
+mod commands;
+#[cfg(feature = "lab")]
+mod lab;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .manage(commands::AppState::default());
+    #[cfg(not(feature = "lab"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::drives,
+        commands::scan_start,
+        commands::scan_cancel,
+        commands::treemap,
+        commands::children,
+        commands::node,
+    ]);
+    #[cfg(feature = "lab")]
+    let builder = builder.invoke_handler(tauri::generate_handler![
+        commands::drives,
+        commands::scan_start,
+        commands::scan_cancel,
+        commands::treemap,
+        commands::children,
+        commands::node,
+        lab::lab_drag_out,
+        lab::selftest_config,
+        lab::selftest_done,
+    ]);
+    builder
+        .setup(|app| {
+            // The window is created hidden and shown here, so that the
+            // automated self-test of laboratory builds can run without ever
+            // appearing on screen.
+            #[cfg(feature = "lab")]
+            let hidden = lab::start_selftest_watchdog();
+            #[cfg(not(feature = "lab"))]
+            let hidden = false;
+            if !hidden && let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                let _ = window.show();
+            }
+            Ok(())
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
