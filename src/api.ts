@@ -12,6 +12,7 @@ export interface Drive {
 
 export interface ScanProgress {
   generation: number;
+  drive: string;
   files: number;
   dirs: number;
   bytes: number;
@@ -20,6 +21,8 @@ export interface ScanProgress {
 
 export interface ScanDone {
   generation: number;
+  /** The location as it was requested, e.g. `C:\\`. */
+  drive: string;
   ok: boolean;
   cancelled: boolean;
   root: string;
@@ -28,13 +31,20 @@ export interface ScanDone {
   bytes: number;
   cloud_only_bytes: number;
   errors: number;
+  /** `bytes` by file kind, indexed like `Kind` in the core. */
+  kind_bytes: number[];
   seconds: number;
+  /** Milliseconds since the Unix epoch at which the scan finished. */
+  finished_at: number;
 }
 
 export interface Tile {
   /** Node id, or -1 for the tile that merges entries too small to draw. */
   id: number;
+  /** Id of the tile this tile lies in; the shown directory for top-level tiles. */
   parent: number;
+  /** The directory entered when the tile is opened; -1 for the merged tile. */
+  enter: number;
   x: number;
   y: number;
   w: number;
@@ -44,7 +54,7 @@ export interface Tile {
   name: string;
   dir: boolean;
   kind: number;
-  incomplete: boolean;
+  unreadable: boolean;
 }
 
 export interface Entry {
@@ -55,7 +65,10 @@ export interface Entry {
   dir: boolean;
   link: boolean;
   cloud_only: boolean;
-  incomplete: boolean;
+  /** The entry itself could not be read. */
+  unreadable: boolean;
+  /** Something below the entry could not be read. */
+  partial: boolean;
   kind: number;
 }
 
@@ -72,11 +85,13 @@ export interface NodeInfo {
 
 export interface Backend {
   drives(): Promise<Drive[]>;
-  scanStart(root: string): Promise<number>;
+  scanStart(drive: string): Promise<number>;
   scanCancel(): Promise<void>;
-  treemap(root: number, width: number, height: number): Promise<Tile[]>;
-  children(id: number, limit: number): Promise<Children>;
-  node(id: number): Promise<NodeInfo>;
+  /** Summaries of the scan results the core still holds. */
+  results(): Promise<ScanDone[]>;
+  treemap(drive: string, root: number, width: number, height: number): Promise<Tile[]>;
+  children(drive: string, id: number, limit: number): Promise<Children>;
+  node(drive: string, id: number): Promise<NodeInfo>;
   onProgress(handler: (event: ScanProgress) => void): Promise<() => void>;
   onDone(handler: (event: ScanDone) => void): Promise<() => void>;
   reveal(path: string): Promise<void>;
@@ -90,11 +105,12 @@ async function tauriBackend(): Promise<Backend> {
   const { revealItemInDir } = await import("@tauri-apps/plugin-opener");
   return {
     drives: () => invoke("drives"),
-    scanStart: (root) => invoke("scan_start", { root }),
+    scanStart: (drive) => invoke("scan_start", { drive }),
     scanCancel: () => invoke("scan_cancel"),
-    treemap: (root, width, height) => invoke("treemap", { root, width, height }),
-    children: (id, limit) => invoke("children", { id, limit }),
-    node: (id) => invoke("node", { id }),
+    results: () => invoke("results"),
+    treemap: (drive, root, width, height) => invoke("treemap", { drive, root, width, height }),
+    children: (drive, id, limit) => invoke("children", { drive, id, limit }),
+    node: (drive, id) => invoke("node", { drive, id }),
     onProgress: (handler) => listen<ScanProgress>("scan-progress", (event) => handler(event.payload)),
     onDone: (handler) => listen<ScanDone>("scan-done", (event) => handler(event.payload)),
     reveal: (path) => revealItemInDir(path),

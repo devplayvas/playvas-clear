@@ -75,11 +75,16 @@ function App() {
         {FOOT.map(entry)}
       </nav>
       <main className="main">
-        {view === "analyze" && <Analyze />}
+        {/* Kept mounted so that scan results survive a visit to another screen. */}
+        <div className="screen" hidden={view !== "analyze"}>
+          <Analyze visible={view === "analyze"} />
+        </div>
         {view === "lab" && Lab && (
-          <Suspense fallback={null}>
-            <Lab />
-          </Suspense>
+          <div className="screen">
+            <Suspense fallback={null}>
+              <Lab />
+            </Suspense>
+          </div>
         )}
       </main>
     </div>

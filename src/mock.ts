@@ -59,6 +59,25 @@ function countFiles(id: number): number {
   return node.dir ? node.children.reduce((sum, child) => sum + countFiles(child), 0) : 1;
 }
 
+function dominant(id: number): number {
+  const totals = new Array<number>(8).fill(0);
+  const walk = (current: number) => {
+    const node = nodes[current];
+    if (node.dir) node.children.forEach(walk);
+    else totals[node.kind] += node.size;
+  };
+  walk(id);
+  const most = Math.max(...totals);
+  return most > 0 ? totals.indexOf(most) : 7;
+}
+
+/** The last directory of a chain of directories with a single child. */
+function chainEnd(id: number): number {
+  let current = id;
+  while (nodes[current].children.length === 1 && nodes[nodes[current].children[0]].dir) current = nodes[current].children[0];
+  return current;
+}
+
 function entry(id: number): Entry {
   const node = nodes[id];
   return {
@@ -69,8 +88,9 @@ function entry(id: number): Entry {
     dir: node.dir,
     link: false,
     cloud_only: false,
-    incomplete: Boolean(node.incomplete),
-    kind: node.kind,
+    unreadable: Boolean(node.incomplete),
+    partial: false,
+    kind: node.dir ? dominant(id) : node.kind,
   };
 }
 
@@ -117,7 +137,7 @@ function squarify(items: { id: number; size: number }[], area: Area, emit: (id: 
   }
 }
 
-function place(dir: number, area: Area, depth: number, out: Tile[]) {
+function place(dir: number, owner: number, area: Area, depth: number, out: Tile[]) {
   const items = nodes[dir].children.map((id) => ({ id, size: nodes[id].size })).filter((item) => item.size > 0);
   items.sort((a, b) => b.size - a.size || a.id - b.id);
   const total = items.reduce((sum, item) => sum + item.size, 0);
@@ -132,14 +152,28 @@ function place(dir: number, area: Area, depth: number, out: Tile[]) {
   const first = out.length;
   squarify(visible, area, (id, size, rect) => {
     const node = id < 0 ? null : nodes[id];
-    out.push({ id, parent: dir, ...rect, depth, size, name: node?.name ?? "", dir: Boolean(node?.dir), kind: node?.kind ?? 7, incomplete: Boolean(node?.incomplete) });
+    const enter = node?.dir ? chainEnd(id) : id;
+    const names: string[] = [];
+    for (let cursor = enter; node?.dir && cursor !== id; cursor = nodes[cursor].parent) names.unshift(nodes[cursor].name);
+    out.push({
+      id,
+      parent: owner,
+      enter,
+      ...rect,
+      depth,
+      size,
+      name: node ? [node.name, ...names].join(" › ") : "",
+      dir: Boolean(node?.dir),
+      kind: node ? (node.dir ? dominant(id) : node.kind) : dominant(dir),
+      unreadable: Boolean(node?.incomplete),
+    });
   });
   const last = out.length;
   for (let index = first; index < last; index += 1) {
     const tile = out[index];
-    if (!tile.dir) continue;
+    if (!tile.dir || depth >= 2) continue;
     const inner = { x: tile.x + 2, y: tile.y + 20, w: tile.w - 4, h: tile.h - 22 };
-    if (inner.w >= 4 && inner.h >= 4) place(tile.id, inner, depth + 1, out);
+    if (inner.w >= 4 && inner.h >= 4) place(tile.enter, tile.id, inner, depth + 1, out);
   }
 }
 
@@ -153,34 +187,35 @@ export function mockBackend(): Backend {
       { root: "D:\\", label: "데이터", file_system: "NTFS", total_bytes: 1800 * GB, free_bytes: 600 * GB, kind: "fixed" },
       { root: "G:\\", label: "백업", file_system: "exFAT", total_bytes: 931 * GB, free_bytes: 621 * GB, kind: "fixed" },
     ],
-    scanStart: async (root) => {
+    scanStart: async (drive) => {
       generation += 1;
       const current = generation;
       const hold = new URLSearchParams(location.search).has("hold");
       let step = 0;
       const timer = setInterval(() => {
         step += 1;
-        progress.forEach((handler) => handler({ generation: current, files: step * 48_211, dirs: step * 6_120, bytes: step * 21.5 * GB, seconds: step * 0.1 }));
+        progress.forEach((handler) => handler({ generation: current, drive, files: step * 48_211, dirs: step * 6_120, bytes: step * 21.5 * GB, seconds: step * 0.1 }));
         if (step >= 6 && !hold) {
           clearInterval(timer);
           done.forEach((handler) =>
-            handler({ generation: current, ok: true, cancelled: false, root, files: countFiles(0), dirs: 14, bytes: nodes[0].size, cloud_only_bytes: 0, errors: 611, seconds: 0.6 }),
+            handler({ generation: current, drive, ok: true, cancelled: false, root: drive, files: countFiles(0), dirs: 14, bytes: nodes[0].size, cloud_only_bytes: 0, errors: 611, kind_bytes: [], seconds: 0.6, finished_at: Date.now() }),
           );
         }
       }, 100);
       return current;
     },
     scanCancel: async () => {},
-    treemap: async (root, width, height) => {
+    results: async () => [],
+    treemap: async (_drive, root, width, height) => {
       const tiles: Tile[] = [];
-      place(root, { x: 0, y: 0, w: width, h: height }, 0, tiles);
+      place(root, root, { x: 0, y: 0, w: width, h: height }, 0, tiles);
       return tiles;
     },
-    children: async (id, limit) => {
+    children: async (_drive, id, limit) => {
       const ids = [...nodes[id].children].sort((a, b) => nodes[b].size - nodes[a].size);
       return { total: ids.length, entries: ids.slice(0, limit).map(entry) };
     },
-    node: async (id) => {
+    node: async (_drive, id) => {
       const crumbs = [];
       for (let cursor = id; cursor >= 0; cursor = nodes[cursor].parent) crumbs.unshift({ id: cursor, name: nodes[cursor].name });
       return { entry: entry(id), path: crumbs.length === 1 ? crumbs[0].name : crumbs.map((crumb) => crumb.name.replace(/\\$/, "")).join("\\"), crumbs };

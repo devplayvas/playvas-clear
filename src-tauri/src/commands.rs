@@ -1,16 +1,16 @@
 //! Commands the user interface can invoke. All of them are read-only.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use playvas_clear_core::kind::Kind;
-use playvas_clear_core::scan::{self, Progress, Tree, display_path};
+use playvas_clear_core::drives as core_drives;
+use playvas_clear_core::scan::{self, NO_PARENT, Progress, Tree, display_path};
 use playvas_clear_core::treemap::{self, OTHER};
-use playvas_clear_core::{drives as core_drives, scan::NO_PARENT};
 use serde::Serialize;
-use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 pub struct AppState {
@@ -19,10 +19,22 @@ pub struct AppState {
 
 #[derive(Default)]
 struct ScanState {
-    /// Incremented for every scan; results of older scans are discarded.
+    /// Incremented for every scan; results of superseded scans are discarded.
     generation: u64,
     running: Option<Arc<Progress>>,
-    tree: Option<Arc<Tree>>,
+    /// The latest result of every scanned location, so that switching
+    /// between drives does not lose what has been scanned.
+    results: HashMap<String, Stored>,
+}
+
+struct Stored {
+    tree: Arc<Tree>,
+    summary: DoneEvent,
+}
+
+/// Key under which the result for a scan location is stored.
+fn location_key(location: &str) -> String {
+    location.trim_end_matches(['\\', '/']).to_uppercase()
 }
 
 #[derive(Serialize)]
@@ -59,6 +71,7 @@ pub fn drives() -> Vec<DriveDto> {
 #[derive(Clone, Serialize)]
 struct ProgressEvent {
     generation: u64,
+    drive: String,
     files: u64,
     dirs: u64,
     bytes: u64,
@@ -66,23 +79,30 @@ struct ProgressEvent {
 }
 
 #[derive(Clone, Serialize)]
-struct DoneEvent {
+pub struct DoneEvent {
     generation: u64,
+    /// The location as it was requested, e.g. `C:\`.
+    drive: String,
     ok: bool,
     cancelled: bool,
+    /// The scanned location in display form.
     root: String,
     files: u64,
     dirs: u64,
     bytes: u64,
     cloud_only_bytes: u64,
     errors: u64,
+    kind_bytes: Vec<u64>,
     seconds: f64,
+    /// Milliseconds since the Unix epoch at which the scan finished.
+    finished_at: u64,
 }
 
 /// Starts a scan in the background and returns its generation number.
 /// Progress arrives as `scan-progress` events, the result as `scan-done`.
+/// A scan that is still running is cancelled first.
 #[tauri::command]
-pub fn scan_start(app: AppHandle, state: State<'_, AppState>, root: String) -> Result<u64, String> {
+pub fn scan_start(app: AppHandle, state: State<'_, AppState>, drive: String) -> Result<u64, String> {
     let progress = Arc::new(Progress::default());
     let generation = {
         let mut scan = state.scan.lock().map_err(|e| e.to_string())?;
@@ -94,72 +114,72 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, root: String) -> R
         scan.generation
     };
 
-    let ticker_progress = progress.clone();
-    let ticker_app = app.clone();
     let started = Instant::now();
-    let finished = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let ticker_finished = finished.clone();
-    std::thread::spawn(move || {
-        while !ticker_finished.load(Ordering::Relaxed) {
-            std::thread::sleep(Duration::from_millis(100));
-            let _ = ticker_app.emit(
-                "scan-progress",
-                ProgressEvent {
-                    generation,
-                    files: ticker_progress.files.load(Ordering::Relaxed),
-                    dirs: ticker_progress.dirs.load(Ordering::Relaxed),
-                    bytes: ticker_progress.bytes.load(Ordering::Relaxed),
-                    seconds: started.elapsed().as_secs_f64(),
-                },
-            );
-        }
-    });
+    let finished = Arc::new(AtomicBool::new(false));
+    {
+        let (app, progress, finished, drive) = (app.clone(), progress.clone(), finished.clone(), drive.clone());
+        std::thread::spawn(move || {
+            while !finished.load(Ordering::Relaxed) {
+                std::thread::sleep(Duration::from_millis(100));
+                let _ = app.emit(
+                    "scan-progress",
+                    ProgressEvent {
+                        generation,
+                        drive: drive.clone(),
+                        files: progress.files.load(Ordering::Relaxed),
+                        dirs: progress.dirs.load(Ordering::Relaxed),
+                        bytes: progress.bytes.load(Ordering::Relaxed),
+                        seconds: started.elapsed().as_secs_f64(),
+                    },
+                );
+            }
+        });
+    }
 
     std::thread::spawn(move || {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
-        let result = scan::scan(&PathBuf::from(&root), threads, &progress);
+        let result = scan::scan(&PathBuf::from(&drive), threads, &progress);
         finished.store(true, Ordering::Relaxed);
-        let seconds = started.elapsed().as_secs_f64();
-        let state = tauri::Manager::state::<AppState>(&app);
-        let mut guard = match state.scan.lock() {
-            Ok(guard) => guard,
-            Err(_) => return,
+        let mut event = DoneEvent {
+            generation,
+            drive: drive.clone(),
+            ok: false,
+            cancelled: false,
+            root: drive.clone(),
+            files: 0,
+            dirs: 0,
+            bytes: 0,
+            cloud_only_bytes: 0,
+            errors: 0,
+            kind_bytes: Vec::new(),
+            seconds: started.elapsed().as_secs_f64(),
+            finished_at: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64),
         };
+        let state = app.state::<AppState>();
+        let Ok(mut guard) = state.scan.lock() else { return };
         if guard.generation != generation {
             return; // superseded by a newer scan
         }
         guard.running = None;
-        let event = match result {
-            Ok(tree) => {
-                let stats = tree.stats;
-                let shown_root = display_path(tree.root_path());
-                guard.tree = Some(Arc::new(tree));
-                DoneEvent {
-                    generation,
-                    ok: true,
-                    cancelled: stats.cancelled,
-                    root: shown_root,
-                    files: stats.files,
-                    dirs: stats.dirs,
-                    bytes: stats.bytes,
-                    cloud_only_bytes: stats.cloud_only_bytes,
-                    errors: stats.errors,
-                    seconds,
-                }
-            }
-            Err(_) => DoneEvent {
-                generation,
-                ok: false,
-                cancelled: false,
-                root,
-                files: 0,
-                dirs: 0,
-                bytes: 0,
-                cloud_only_bytes: 0,
-                errors: 0,
-                seconds,
-            },
-        };
+        if let Ok(tree) = result {
+            let stats = tree.stats;
+            event.ok = true;
+            event.cancelled = stats.cancelled;
+            event.root = display_path(tree.root_path());
+            event.files = stats.files;
+            event.dirs = stats.dirs;
+            event.bytes = stats.bytes;
+            event.cloud_only_bytes = stats.cloud_only_bytes;
+            event.errors = stats.errors;
+            event.kind_bytes = stats.kind_bytes.to_vec();
+            guard.results.insert(
+                location_key(&drive),
+                Stored {
+                    tree: Arc::new(tree),
+                    summary: event.clone(),
+                },
+            );
+        }
         drop(guard);
         let _ = app.emit("scan-done", event);
     });
@@ -175,61 +195,100 @@ pub fn scan_cancel(state: State<'_, AppState>) -> Result<(), String> {
     Ok(())
 }
 
-fn current_tree(state: &State<'_, AppState>) -> Result<Arc<Tree>, String> {
+/// Summaries of all stored scan results.
+#[tauri::command]
+pub fn results(state: State<'_, AppState>) -> Result<Vec<DoneEvent>, String> {
     let scan = state.scan.lock().map_err(|e| e.to_string())?;
-    scan.tree.clone().ok_or_else(|| "no scan result".to_string())
+    Ok(scan.results.values().map(|stored| stored.summary.clone()).collect())
 }
 
-fn kind_of(tree: &Tree, id: u32) -> u8 {
-    Kind::of_name(tree.name(id)) as u8
+fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, String> {
+    let scan = state.scan.lock().map_err(|e| e.to_string())?;
+    scan.results
+        .get(&location_key(drive))
+        .map(|stored| stored.tree.clone())
+        .ok_or_else(|| "no scan result".to_string())
+}
+
+fn name_of(tree: &Tree, id: u32) -> String {
+    tree.name(id).to_string_lossy().into_owned()
 }
 
 #[derive(Serialize)]
 pub struct TileDto {
     /// Node id; -1 for the tile that merges entries too small to draw.
     id: i64,
+    /// Id of the tile this tile lies in; the layout root for top-level tiles.
     parent: u32,
+    /// The directory whose contents the tile shows; differs from `id` when a
+    /// chain of single directories is shown as one tile.
+    enter: i64,
     x: f32,
     y: f32,
     w: f32,
     h: f32,
     depth: u16,
     size: u64,
+    /// Display name; the names of a collapsed chain joined together.
     name: String,
     dir: bool,
     kind: u8,
-    incomplete: bool,
+    unreadable: bool,
 }
 
 /// Treemap of directory `root` for a drawing area of the given size.
 #[tauri::command]
-pub fn treemap(state: State<'_, AppState>, root: u32, width: f32, height: f32) -> Result<Vec<TileDto>, String> {
-    let tree = current_tree(&state)?;
+pub fn treemap(state: State<'_, AppState>, drive: String, root: u32, width: f32, height: f32) -> Result<Vec<TileDto>, String> {
+    let tree = stored_tree(&state, &drive)?;
     let options = treemap::Options {
         min_side: 4.0,
         header: 20.0,
         padding: 2.0,
-        max_depth: 32,
+        max_depth: 3,
         max_tiles: 20_000,
+        collapse_chains: true,
     };
     Ok(treemap::layout(&tree, root, width, height, &options)
         .into_iter()
         .map(|tile| {
-            let other = tile.id == OTHER;
-            let node = (!other).then(|| tree.node(tile.id));
+            if tile.id == OTHER {
+                return TileDto {
+                    id: -1,
+                    parent: tile.parent,
+                    enter: -1,
+                    x: tile.x,
+                    y: tile.y,
+                    w: tile.w,
+                    h: tile.h,
+                    depth: tile.depth,
+                    size: tile.size,
+                    name: String::new(),
+                    dir: false,
+                    kind: tree.node(tile.parent).kind() as u8,
+                    unreadable: false,
+                };
+            }
+            // Names and state along a collapsed chain, from `id` to `enter`.
+            let mut chain = vec![tile.enter];
+            while *chain.last().unwrap() != tile.id {
+                chain.push(tree.node(*chain.last().unwrap()).parent);
+            }
+            chain.reverse();
+            let node = tree.node(tile.id);
             TileDto {
-                id: if other { -1 } else { tile.id as i64 },
+                id: tile.id as i64,
                 parent: tile.parent,
+                enter: tile.enter as i64,
                 x: tile.x,
                 y: tile.y,
                 w: tile.w,
                 h: tile.h,
                 depth: tile.depth,
                 size: tile.size,
-                name: if other { String::new() } else { tree.name(tile.id).to_string_lossy().into_owned() },
-                dir: node.is_some_and(|n| n.is_dir()),
-                kind: if other || node.is_some_and(|n| n.is_dir()) { Kind::Other as u8 } else { kind_of(&tree, tile.id) },
-                incomplete: node.is_some_and(|n| n.is_incomplete()),
+                name: chain.iter().map(|&id| name_of(&tree, id)).collect::<Vec<_>>().join(" › "),
+                dir: node.is_dir(),
+                kind: node.kind() as u8,
+                unreadable: chain.iter().any(|&id| tree.node(id).is_unreadable()),
             }
         })
         .collect())
@@ -244,7 +303,10 @@ pub struct EntryDto {
     dir: bool,
     link: bool,
     cloud_only: bool,
-    incomplete: bool,
+    /// The entry itself could not be read.
+    unreadable: bool,
+    /// Something below the entry could not be read.
+    partial: bool,
     kind: u8,
 }
 
@@ -252,14 +314,15 @@ fn entry(tree: &Tree, id: u32) -> EntryDto {
     let node = tree.node(id);
     EntryDto {
         id,
-        name: tree.name(id).to_string_lossy().into_owned(),
+        name: name_of(tree, id),
         size: node.size,
         files: node.files,
         dir: node.is_dir(),
         link: node.is_link(),
         cloud_only: node.is_cloud_only(),
-        incomplete: node.is_incomplete(),
-        kind: if node.is_dir() { Kind::Other as u8 } else { kind_of(tree, id) },
+        unreadable: node.is_unreadable(),
+        partial: node.is_incomplete() && !node.is_unreadable(),
+        kind: node.kind() as u8,
     }
 }
 
@@ -271,8 +334,8 @@ pub struct ChildrenDto {
 
 /// The largest `limit` children of a directory, largest first.
 #[tauri::command]
-pub fn children(state: State<'_, AppState>, id: u32, limit: usize) -> Result<ChildrenDto, String> {
-    let tree = current_tree(&state)?;
+pub fn children(state: State<'_, AppState>, drive: String, id: u32, limit: usize) -> Result<ChildrenDto, String> {
+    let tree = stored_tree(&state, &drive)?;
     if id as usize >= tree.len() {
         return Err("unknown entry".to_string());
     }
@@ -299,17 +362,13 @@ pub struct NodeDto {
 }
 
 #[tauri::command]
-pub fn node(state: State<'_, AppState>, id: u32) -> Result<NodeDto, String> {
-    let tree = current_tree(&state)?;
+pub fn node(state: State<'_, AppState>, drive: String, id: u32) -> Result<NodeDto, String> {
+    let tree = stored_tree(&state, &drive)?;
     let path = tree.path(id).ok_or_else(|| "unknown entry".to_string())?;
     let mut crumbs = Vec::new();
     let mut cursor = id;
     loop {
-        let name = if cursor == 0 {
-            display_path(tree.root_path())
-        } else {
-            tree.name(cursor).to_string_lossy().into_owned()
-        };
+        let name = if cursor == 0 { display_path(tree.root_path()) } else { name_of(&tree, cursor) };
         crumbs.push(CrumbDto { id: cursor, name });
         let parent = tree.node(cursor).parent;
         if parent == NO_PARENT {

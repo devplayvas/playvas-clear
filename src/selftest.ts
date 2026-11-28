@@ -48,9 +48,9 @@ export async function runSelftestIfRequested(): Promise<boolean> {
     report.progressEvents = progressEvents;
 
     const [width, height] = [1160, 720];
-    const root = await api.node(0);
-    const list = await api.children(0, 300);
-    let tiles = await api.treemap(0, width, height);
+    const root = await api.node(directory, 0);
+    const list = await api.children(directory, 0, 300);
+    let tiles = await api.treemap(directory, 0, width, height);
     report.root = { path: root.path, size: root.entry.size, files: root.entry.files, crumbs: root.crumbs.length };
     report.children = {
       total: list.total,
@@ -58,11 +58,13 @@ export async function runSelftestIfRequested(): Promise<boolean> {
       sortedBySize: list.entries.every((item, index) => index === 0 || list.entries[index - 1].size >= item.size),
     };
     report.tiles = tiles.length;
+    report.maxDepth = Math.max(...tiles.map((tile) => tile.depth));
+    report.collapsedChains = tiles.filter((tile) => tile.enter !== tile.id).length;
     report.tilesInsideArea = tiles.every(
       (tile) => tile.x >= -0.01 && tile.y >= -0.01 && tile.x + tile.w <= width + 0.01 && tile.y + tile.h <= height + 0.01,
     );
     report.treemapFetchMs = await best(async () => {
-      tiles = await api.treemap(0, width, height);
+      tiles = await api.treemap(directory, 0, width, height);
     });
 
     const canvas = document.createElement("canvas");
@@ -79,15 +81,20 @@ export async function runSelftestIfRequested(): Promise<boolean> {
 
     const folder = list.entries.find((item) => item.dir && item.size > 0);
     if (folder) {
-      const inside = await api.node(folder.id);
-      const insideTiles = await api.treemap(folder.id, width, height);
+      const inside = await api.node(directory, folder.id);
+      const insideTiles = await api.treemap(directory, folder.id, width, height);
       report.folder = {
         crumbs: inside.crumbs.length,
         pathInsideRoot: inside.path.startsWith(root.path.replace(/\\$/, "")),
         tiles: insideTiles.length,
       };
     }
-    report.unknownIdRejected = await api.node(4_000_000_000).then(
+    report.storedResults = (await api.results()).map((result) => result.drive);
+    report.unknownDriveRejected = await api.node("no-such-drive", 0).then(
+      () => false,
+      () => true,
+    );
+    report.unknownIdRejected = await api.node(directory, 4_000_000_000).then(
       () => false,
       () => true,
     );
