@@ -42,6 +42,25 @@ pub fn selftest_config() -> Option<String> {
     argument_after("--selftest")
 }
 
+/// Whether the self-test should drive the real user interface instead of
+/// calling the commands directly (`--selftest-ui`).
+#[tauri::command]
+pub fn selftest_ui() -> bool {
+    std::env::args().any(|arg| arg == "--selftest-ui")
+}
+
+/// Appends one line to the heartbeat log next to the report. The log shows
+/// how far the user interface got if it stops responding.
+#[tauri::command]
+pub fn selftest_beat(line: String) {
+    use std::io::Write;
+    if let Some(path) = argument_after("--selftest-out") {
+        if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{path}.beat")) {
+            let _ = writeln!(file, "{line}");
+        }
+    }
+}
+
 /// Stores the report of the automated self-test and quits.
 #[tauri::command]
 pub fn selftest_done(app: tauri::AppHandle, report: String) {

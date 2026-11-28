@@ -89,10 +89,14 @@ export function Analyze({ visible }: { visible: boolean }) {
       });
       stop.push(
         await api.onProgress((event) => {
-          if (event.generation === generation.current) setScanning({ drive: event.drive, progress: event });
+          // Progress only updates a scan that is shown as running; it never
+          // brings one back, so a late event cannot undo a finished scan.
+          if (event.generation !== generation.current) return;
+          setScanning((current) => (current && current.drive === event.drive ? { ...current, progress: event } : current));
         }),
         await api.onDone((event) => {
           if (event.generation !== generation.current) return;
+          generation.current = 0; // this scan is over; ignore anything else it sends
           setScanning(null);
           if (event.ok) {
             setFailed(null);

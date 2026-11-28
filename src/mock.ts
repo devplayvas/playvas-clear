@@ -200,6 +200,9 @@ export function mockBackend(): Backend {
           done.forEach((handler) =>
             handler({ generation: current, drive, ok: true, cancelled: false, root: drive, files: countFiles(0), dirs: 14, bytes: nodes[0].size, cloud_only_bytes: 0, errors: 611, kind_bytes: [], seconds: 0.6, finished_at: Date.now() }),
           );
+          // A progress event that arrives after the result, as can happen
+          // with real event delivery; the screen must ignore it.
+          setTimeout(() => progress.forEach((handler) => handler({ generation: current, drive, files: 1, dirs: 1, bytes: 1, seconds: 9.9 })), 30);
         }
       }, 100);
       return current;

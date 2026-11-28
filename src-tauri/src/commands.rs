@@ -116,11 +116,14 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, drive: String) -> 
 
     let started = Instant::now();
     let finished = Arc::new(AtomicBool::new(false));
-    {
+    let ticker = {
         let (app, progress, finished, drive) = (app.clone(), progress.clone(), finished.clone(), drive.clone());
         std::thread::spawn(move || {
-            while !finished.load(Ordering::Relaxed) {
+            loop {
                 std::thread::sleep(Duration::from_millis(100));
+                if finished.load(Ordering::Relaxed) {
+                    break;
+                }
                 let _ = app.emit(
                     "scan-progress",
                     ProgressEvent {
@@ -133,13 +136,17 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, drive: String) -> 
                     },
                 );
             }
-        });
-    }
+        })
+    };
 
     std::thread::spawn(move || {
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(8);
         let result = scan::scan(&PathBuf::from(&drive), threads, &progress);
+        // The progress thread must have stopped before the result is
+        // announced: a progress event arriving after `scan-done` would make
+        // the user interface believe that the scan is still running.
         finished.store(true, Ordering::Relaxed);
+        let _ = ticker.join();
         let mut event = DoneEvent {
             generation,
             drive: drive.clone(),

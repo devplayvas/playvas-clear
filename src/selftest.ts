@@ -16,7 +16,14 @@ async function best(run: () => Promise<void> | void, rounds = 7): Promise<number
   return Number(fastest.toFixed(2));
 }
 
-export async function runSelftestIfRequested(): Promise<boolean> {
+/** Which self-test, if any, the application was started for. */
+export async function requestedMode(): Promise<"none" | "commands" | "ui"> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  if (!(await invoke<string | null>("selftest_config"))) return "none";
+  return (await invoke<boolean>("selftest_ui")) ? "ui" : "commands";
+}
+
+export async function runCommandSelftest(): Promise<boolean> {
   const { invoke } = await import("@tauri-apps/api/core");
   const directory = await invoke<string | null>("selftest_config");
   if (!directory) return false;
@@ -105,4 +112,101 @@ export async function runSelftestIfRequested(): Promise<boolean> {
   }
   await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
   return true;
+}
+
+const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+
+/**
+ * Drives the real user interface: selects the drive, presses the scan
+ * button and follows the screen until the result is shown. A heartbeat is
+ * written while it runs, so a user interface that stops responding leaves a
+ * trace of where it stopped.
+ */
+export async function runUiSelftest(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const drive = (await invoke<string | null>("selftest_config")) ?? "";
+  const started = performance.now();
+  const seconds = () => ((performance.now() - started) / 1000).toFixed(1);
+  const errors: string[] = [];
+  window.addEventListener("error", (event) => errors.push(`error: ${event.message}`));
+  window.addEventListener("unhandledrejection", (event) => errors.push(`rejection: ${String(event.reason)}`));
+  const text = (selector: string) => document.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  const beat = (note: string) => void invoke("selftest_beat", { line: `${seconds()}s ${note}` });
+  const waitFor = async (selector: string, limit: number) => {
+    const deadline = performance.now() + limit;
+    while (performance.now() < deadline) {
+      if (document.querySelector(selector)) return true;
+      await pause(50);
+    }
+    return false;
+  };
+  const press = (element: Element | null | undefined) => {
+    if (!element) return false;
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    return true;
+  };
+
+  const report: Record<string, unknown> = { mode: "ui", drive };
+  const pulse = setInterval(() => beat(`alive | ${text(".scanning") || text(".crumbrow").slice(0, 80) || "idle"}`), 500);
+  try {
+    report.overviewShown = await waitFor(".drivecard", 10_000);
+    const tab = [...document.querySelectorAll(".seg span")].find((element) => element.textContent?.startsWith(drive.replace(/\\$/, "")));
+    report.driveTabPressed = press(tab);
+    await pause(200);
+    report.scanPressed = press(document.querySelector(".btn.pri.large"));
+    beat("scan pressed");
+
+    const samples = new Set<string>();
+    const deadline = performance.now() + 150_000;
+    while (performance.now() < deadline && !document.querySelector(".treemap canvas")) {
+      const line = text(".scanning");
+      if (line) samples.add(line);
+      await pause(50);
+    }
+    report.progressTextsSeen = samples.size;
+    report.lastProgressText = [...samples].pop() ?? "";
+    report.resultShown = Boolean(document.querySelector(".treemap canvas"));
+    report.resultAfterSeconds = Number(seconds());
+    beat(`result shown: ${String(report.resultShown)}`);
+
+    if (report.resultShown) {
+      await pause(600);
+      report.crumbs = text(".crumb");
+      report.summary = text(".crumbrow .tag");
+      report.rows = document.querySelectorAll(".list .it").length;
+      report.unreadableRows = document.querySelectorAll(".list .it .tag.lock").length;
+      const canvas = document.querySelector<HTMLCanvasElement>(".treemap canvas");
+      report.canvas = canvas ? [canvas.width, canvas.height] : null;
+
+      const firstFolder = [...document.querySelectorAll(".list .it")].find((row) => row.querySelector(".dot.dir"));
+      press(firstFolder);
+      await pause(200);
+      report.rowSelected = Boolean(document.querySelector(".list .it.on"));
+      report.detail = text(".info .nm");
+      firstFolder?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      await pause(500);
+      report.crumbsAfterOpen = text(".crumb");
+      report.rowsAfterOpen = document.querySelectorAll(".list .it").length;
+      press(document.querySelector(".btn.icon"));
+      await pause(400);
+      report.crumbsAfterUp = text(".crumb");
+
+      // Another screen and back: the result must still be there.
+      const menu = (label: string) => [...document.querySelectorAll(".side a")].find((element) => element.textContent?.includes(label));
+      const lab = menu("실험") ?? menu("Lab");
+      if (press(lab)) {
+        await waitFor(".labbox", 5_000);
+        press(document.querySelector(".side a:nth-child(2)") ?? menu("용량") ?? menu("Disk"));
+        await pause(400);
+        report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".treemap canvas")) && text(".crumb") === report.crumbsAfterUp;
+      }
+    }
+    report.ok = Boolean(report.resultShown);
+  } catch (error) {
+    report.ok = false;
+    report.error = String(error);
+  }
+  clearInterval(pulse);
+  report.errors = errors;
+  await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
 }

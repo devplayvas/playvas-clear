@@ -29,6 +29,8 @@ pub fn run() {
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,
+        lab::selftest_ui,
+        lab::selftest_beat,
     ]);
     builder
         .setup(|app| {

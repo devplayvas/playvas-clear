@@ -4,15 +4,22 @@ import App from "./App";
 import { insideApp } from "./api";
 
 async function start() {
+  let afterRender: (() => void) | undefined;
   if (import.meta.env.VITE_PC_LAB === "1" && insideApp) {
-    const { runSelftestIfRequested } = await import("./selftest");
-    if (await runSelftestIfRequested()) return;
+    const selftest = await import("./selftest");
+    const mode = await selftest.requestedMode();
+    if (mode === "commands") {
+      await selftest.runCommandSelftest();
+      return;
+    }
+    if (mode === "ui") afterRender = () => void selftest.runUiSelftest();
   }
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <App />
     </React.StrictMode>,
   );
+  afterRender?.();
 }
 
 void start();
