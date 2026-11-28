@@ -2793,7 +2793,9 @@ name = "playvas-clear-core"
 version = "0.1.0"
 dependencies = [
  "rayon",
+ "serde",
  "tempfile",
+ "toml 0.8.2",
  "trash",
  "windows 0.62.2",
  "windows-core 0.62.2",

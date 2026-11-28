@@ -23,7 +23,15 @@ body {
   font: 14px/1.45 "Pretendard", "Segoe UI", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-.body { display: grid; grid-template-columns: 212px 1fr; height: 100%; }
+.win { display: grid; grid-template-rows: 38px 1fr; height: 100%; border: 1px solid var(--line); }
+.tbar { display: flex; align-items: center; background: var(--side); border-bottom: 1px solid var(--line); padding-left: 14px; font-size: 13px; }
+.tbar .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, #2563eb, #22c3a6); margin-right: 9px; }
+.tbar b { font-weight: 600; }
+.tbar .wb { width: 46px; height: 37px; display: grid; place-items: center; border: 0; background: none; color: var(--sub); padding: 0; }
+.tbar .wb svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.2; }
+.tbar .wb:hover { background: var(--hover); color: var(--ink); }
+.tbar .wb.close:hover { background: #e5484d; color: #fff; }
+.body { display: grid; grid-template-columns: 212px 1fr; min-height: 0; }
 .side { background: var(--side); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
 .side .sec { display: flex; flex-direction: column; gap: 2px; }
 .side .grp { font-size: 11.5px; color: var(--faint); padding: 12px 10px 5px; font-weight: 600; }

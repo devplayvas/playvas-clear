@@ -1,5 +1,9 @@
+pub mod cleanup;
 pub mod drives;
+pub mod env;
 pub mod kind;
+pub mod process;
+pub mod protect;
 pub mod recycle;
 pub mod scan;
 pub mod treemap;

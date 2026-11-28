@@ -1,0 +1,147 @@
+# Built-in cleanup rules.
+#
+# level   "safe"   - regenerated automatically; selected by default
+#         "review" - may be user data; never selected by default
+# method  "delete"  - removed permanently (safe rules only)
+#         "recycle" - moved to the Recycle Bin
+# paths   directories whose contents are removed; the directories stay.
+#         %NAME% is an environment variable, a path segment "*" matches any
+#         one directory name. Safe rules may only point into the per-user
+#         application data directories.
+# running executables that must not be running while the rule is applied.
+
+[[rule]]
+id = "temp"
+level = "safe"
+method = "delete"
+paths = ["%LOCALAPPDATA%/Temp"]
+min_age_days = 7
+name = { ko = "임시 파일", en = "Temporary files" }
+contents = { ko = "프로그램이 작업 중 만든 파일", en = "Files programs create while working" }
+after = { ko = "변화 없음", en = "No visible change" }
+keeps = { ko = "최근 7일 파일 · 사용 중인 파일", en = "Files from the last 7 days and files in use" }
+
+[[rule]]
+id = "chrome.cache"
+level = "safe"
+method = "delete"
+paths = [
+  "%LOCALAPPDATA%/Google/Chrome/User Data/*/Cache",
+  "%LOCALAPPDATA%/Google/Chrome/User Data/*/Code Cache",
+  "%LOCALAPPDATA%/Google/Chrome/User Data/*/GPUCache",
+]
+running = ["chrome.exe"]
+name = { ko = "Chrome 캐시", en = "Chrome cache" }
+contents = { ko = "방문한 사이트의 이미지 · 스크립트 사본", en = "Copies of images and scripts from visited sites" }
+after = { ko = "사이트 첫 접속 느려짐 · 자동 재생성", en = "Sites load slower once; rebuilt automatically" }
+keeps = { ko = "로그인 · 비밀번호 · 방문 기록 · 북마크", en = "Sign-ins, passwords, history and bookmarks" }
+
+[[rule]]
+id = "edge.cache"
+level = "safe"
+method = "delete"
+paths = [
+  "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Cache",
+  "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/Code Cache",
+  "%LOCALAPPDATA%/Microsoft/Edge/User Data/*/GPUCache",
+]
+running = ["msedge.exe"]
+name = { ko = "Edge 캐시", en = "Edge cache" }
+contents = { ko = "방문한 사이트의 이미지 · 스크립트 사본", en = "Copies of images and scripts from visited sites" }
+after = { ko = "사이트 첫 접속 느려짐 · 자동 재생성", en = "Sites load slower once; rebuilt automatically" }
+keeps = { ko = "로그인 · 비밀번호 · 방문 기록 · 즐겨찾기", en = "Sign-ins, passwords, history and favorites" }
+
+[[rule]]
+id = "whale.cache"
+level = "safe"
+method = "delete"
+paths = [
+  "%LOCALAPPDATA%/Naver/Naver Whale/User Data/*/Cache",
+  "%LOCALAPPDATA%/Naver/Naver Whale/User Data/*/Code Cache",
+  "%LOCALAPPDATA%/Naver/Naver Whale/User Data/*/GPUCache",
+]
+running = ["whale.exe"]
+name = { ko = "웨일 캐시", en = "Whale cache" }
+contents = { ko = "방문한 사이트의 이미지 · 스크립트 사본", en = "Copies of images and scripts from visited sites" }
+after = { ko = "사이트 첫 접속 느려짐 · 자동 재생성", en = "Sites load slower once; rebuilt automatically" }
+keeps = { ko = "로그인 · 비밀번호 · 방문 기록 · 북마크", en = "Sign-ins, passwords, history and bookmarks" }
+
+[[rule]]
+id = "brave.cache"
+level = "safe"
+method = "delete"
+paths = [
+  "%LOCALAPPDATA%/BraveSoftware/Brave-Browser/User Data/*/Cache",
+  "%LOCALAPPDATA%/BraveSoftware/Brave-Browser/User Data/*/Code Cache",
+  "%LOCALAPPDATA%/BraveSoftware/Brave-Browser/User Data/*/GPUCache",
+]
+running = ["brave.exe"]
+name = { ko = "Brave 캐시", en = "Brave cache" }
+contents = { ko = "방문한 사이트의 이미지 · 스크립트 사본", en = "Copies of images and scripts from visited sites" }
+after = { ko = "사이트 첫 접속 느려짐 · 자동 재생성", en = "Sites load slower once; rebuilt automatically" }
+keeps = { ko = "로그인 · 비밀번호 · 방문 기록 · 북마크", en = "Sign-ins, passwords, history and bookmarks" }
+
+[[rule]]
+id = "vscode.cache"
+level = "safe"
+method = "delete"
+paths = ["%APPDATA%/Code/Cache", "%APPDATA%/Code/CachedData", "%APPDATA%/Code/Code Cache", "%APPDATA%/Code/GPUCache"]
+running = ["code.exe"]
+name = { ko = "VS Code 캐시", en = "VS Code cache" }
+contents = { ko = "편집기 화면 · 확장 실행 캐시", en = "Editor and extension caches" }
+after = { ko = "첫 실행 느려짐 · 자동 재생성", en = "First start is slower; rebuilt automatically" }
+keeps = { ko = "설정 · 확장 · 작업 기록", en = "Settings, extensions and workspace history" }
+
+[[rule]]
+id = "shader.cache"
+level = "safe"
+method = "delete"
+paths = ["%LOCALAPPDATA%/D3DSCache", "%LOCALAPPDATA%/NVIDIA/DXCache", "%LOCALAPPDATA%/NVIDIA/GLCache"]
+name = { ko = "그래픽 셰이더 캐시", en = "Graphics shader cache" }
+contents = { ko = "게임 · 프로그램의 화면 처리 캐시", en = "Compiled shaders of games and programs" }
+after = { ko = "게임 첫 실행 느려짐 · 자동 재생성", en = "Games start slower once; rebuilt automatically" }
+keeps = { ko = "게임 저장 파일 · 설정", en = "Game saves and settings" }
+
+[[rule]]
+id = "steam.webcache"
+level = "safe"
+method = "delete"
+paths = ["%LOCALAPPDATA%/Steam/htmlcache"]
+running = ["steam.exe", "steamwebhelper.exe"]
+name = { ko = "Steam 웹 캐시", en = "Steam web cache" }
+contents = { ko = "Steam 상점 · 커뮤니티 화면 캐시", en = "Cache of the Steam store and community pages" }
+after = { ko = "Steam 첫 화면 느려짐 · 자동 재생성", en = "Steam pages load slower once; rebuilt automatically" }
+keeps = { ko = "게임 · 저장 파일 · 로그인", en = "Games, saves and sign-in" }
+
+[[rule]]
+id = "crash.dumps"
+level = "safe"
+method = "delete"
+paths = ["%LOCALAPPDATA%/CrashDumps"]
+name = { ko = "오류 덤프", en = "Crash dumps" }
+contents = { ko = "프로그램 오류 시 저장된 메모리 기록", en = "Memory snapshots saved when a program crashed" }
+after = { ko = "변화 없음", en = "No visible change" }
+keeps = { ko = "프로그램 · 설정", en = "Programs and settings" }
+
+[[rule]]
+id = "npm.cache"
+level = "safe"
+method = "delete"
+paths = ["%LOCALAPPDATA%/npm-cache/_cacache"]
+running = ["node.exe"]
+name = { ko = "npm 캐시", en = "npm cache" }
+contents = { ko = "내려받은 패키지 사본", en = "Copies of downloaded packages" }
+after = { ko = "다음 설치 시 다시 내려받음", en = "Packages are downloaded again on the next install" }
+keeps = { ko = "프로젝트 · 설치된 패키지", en = "Projects and installed packages" }
+
+[[rule]]
+id = "downloads.old"
+level = "review"
+method = "recycle"
+paths = ["%USERPROFILE%/Downloads"]
+min_age_days = 90
+recursive = false
+name = { ko = "다운로드 · 90일 지난 파일", en = "Downloads older than 90 days" }
+contents = { ko = "내려받은 지 90일 지난 파일", en = "Files downloaded more than 90 days ago" }
+after = { ko = "휴지통 이동 · 복원 가능", en = "Moved to the Recycle Bin; can be restored" }
+keeps = { ko = "폴더 · 최근 90일 파일", en = "Folders and files from the last 90 days" }

@@ -3,6 +3,7 @@ import { t } from "./i18n";
 import type { TextKey } from "./i18n";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
+import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
 import "./styles.css";
 
@@ -62,7 +63,9 @@ function App() {
   );
 
   return (
-    <div className="body">
+    <div className="win">
+      <Titlebar />
+      <div className="body">
       <nav className="side">
         {MENU.map((section, index) => (
           <div key={index} className="sec">
@@ -87,6 +90,7 @@ function App() {
           </div>
         )}
       </main>
+      </div>
     </div>
   );
 }
