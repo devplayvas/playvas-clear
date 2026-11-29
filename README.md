@@ -14,7 +14,7 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 | Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress, as a tab of the disk usage screen: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
 | Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
-| Startup programs | Enable or disable startup entries; every change can be reverted | Planned |
+| Startup programs | Enable or disable startup entries; every change can be reverted | In progress: entries of the `Run` keys and the startup folders with their publisher; switching of per-user entries the way Task Manager does it, and reverting. Entries registered for all users, parts of Windows and security programs are shown but locked. Start-up impact, signatures, scheduled tasks and services are not included yet |
 
 ## Safety model
 
@@ -39,6 +39,8 @@ The protected list is built into the application and cannot be disabled. It cove
 Files in the per-user application data directories are only ever removed by cleanup rules, which name what is regenerated; they cannot be picked from the lists of large files and duplicates, because messenger and mail stores, device backups and saved games are kept there.
 
 Two kinds of files are removable but need a confirmation of their own in addition to the summary: files in cloud-synchronized folders, because removing them removes them on every device, and documents, because they may hold personal information. Such files are never selected in bulk and never covered by a cleanup rule. Synchronization folders are recognised by their registration with Windows, wherever they are located.
+
+Turning a startup program off removes nothing: only the record Windows itself keeps of whether a registered program starts is written, and it is written back exactly as it was when a change is reverted.
 
 The following are intentionally not included: registry cleaning, memory "boosters", one-click cleanup, forced uninstallation, and manual modification of the Windows component store.
 

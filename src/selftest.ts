@@ -267,6 +267,45 @@ export async function runCommandSelftest(): Promise<boolean> {
         syncedRemoved: synced.removed_files,
       };
 
+      // Startup programs: made-up entries below a key of this application
+      // are turned on and off and reverted. The real startup settings are
+      // not involved.
+      await invoke("lab_startup_seed");
+      try {
+        const shownAs = (list: { entries: { name: string; enabled: boolean; lock: string | null; changed: boolean }[] }) =>
+          list.entries.map((entry) => `${entry.name}:${entry.enabled ? "on" : "off"}${entry.lock ? `/${entry.lock}` : ""}${entry.changed ? "*" : ""}`).sort();
+        const seeded = await api.startupList();
+        const idOf = (name: string) => seeded.entries.find((entry) => entry.name === name)?.id ?? "";
+        const afterOff = await api.startupSet(idOf("Sample Chat"), false);
+        const afterOn = await api.startupSet(idOf("Sample Updater"), true);
+        const again = await api.startupSet(idOf("Sample Chat"), false);
+        // Turned off and on again, an entry is as it was and is no longer marked.
+        const backOn = await api.startupSet(idOf("Sample Chat"), true);
+        const offAgain = await api.startupSet(idOf("Sample Chat"), false);
+        const lockedSecurity = await rejected(api.startupSet(idOf("Sample Guard"), false));
+        const lockedMachine = await rejected(api.startupSet(idOf("Sample Driver"), false));
+        const missing = await rejected(api.startupSet("user/run/No Such Program", false));
+        const reverted = await api.startupUndo();
+        report.startup = {
+          seeded: shownAs(seeded),
+          ids: seeded.entries.map((entry) => entry.id).sort(),
+          paths: seeded.entries.map((entry) => entry.path).sort(),
+          afterOff: shownAs(afterOff),
+          afterOn: shownAs(afterOn),
+          changes: [afterOff.changes, afterOn.changes, again.changes, backOn.changes, offAgain.changes],
+          unmarkedWhenBack: shownAs(backOn).filter((row) => row.startsWith("Sample Chat")),
+          lockedSecurity,
+          lockedMachine,
+          missing,
+          reverted: { restored: reverted.restored, kept: reverted.kept, failed: reverted.failed, list: shownAs(reverted.list), changes: reverted.list.changes, undoable: reverted.list.undoable },
+          sameAsSeeded: shownAs(reverted.list).join("|") === shownAs(seeded).join("|"),
+        };
+      } finally {
+        // Whatever happens above, the key of the test does not stay behind.
+        await invoke("lab_startup_clear");
+      }
+      report.startupAfterClear = (await api.startupList()).entries.length;
+
       // Disk cleanup against the made-up profile.
       const found = await api.cleanupScan();
       const chosen = found.items.filter((item) => item.running.length === 0);
@@ -623,6 +662,24 @@ export async function runUiSelftest(): Promise<void> {
       report.looks = looks;
       report.settingsRestored = KEYS.map((key) => localStorage.getItem(key));
       report.menuAsRail = all(".side a").every((element) => element.scrollWidth <= element.clientWidth + 1);
+
+      // Startup programs: the real list is only read. No switch is pressed.
+      press(menu("시작 프로그램", "Startup"));
+      const startupShown = await waitFor(".screen:not([hidden]) .lrow.start, .screen:not([hidden]) .lbody .none", 10_000);
+      await pause(300);
+      const startRows = [...(shown()?.querySelectorAll(".lrow.start") ?? [])];
+      report.startupScreen = {
+        shown: startupShown,
+        rows: startRows.length,
+        on: startRows.filter((row) => row.querySelector(".sw.on")).length,
+        locked: startRows.filter((row) => (row.querySelector(".sw") as HTMLButtonElement | null)?.disabled).length,
+        locks: [...new Set(startRows.map((row) => flat(row.querySelector(".tag.lock"))).filter(Boolean))],
+        withPublisher: startRows.filter((row) => flat(row.querySelectorAll(".pt")[0])).length,
+        changed: startRows.filter((row) => row.querySelector(".tag.p")).length,
+        revertDisabled: (shown()?.querySelector(".head .btn") as HTMLButtonElement | null)?.disabled ?? null,
+        head: flat(shown()?.querySelector(".head")),
+        overflowing: startRows.some((row) => row.scrollWidth > row.clientWidth + 1),
+      };
 
       // History and the folder organizer are only opened and read.
       press(menu("기록", "History"));

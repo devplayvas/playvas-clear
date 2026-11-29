@@ -1,0 +1,63 @@
+// Stand-in for the startup programs of the computer, used only when the
+// user interface runs in a plain browser during development.
+import type { Backend, StartupEntry, StartupList } from "./api";
+
+type Row = [name: string, publisher: string, command: string, scope: "user" | "machine", source: "run" | "run32" | "folder", enabled: boolean, lock: StartupEntry["lock"]];
+
+const ROWS: Row[] = [
+  ["카카오톡", "Kakao Corp.", '"C:\\Program Files\\Kakao\\KakaoTalk\\KakaoTalk.exe" -bystartup', "user", "run", true, null],
+  ["Steam", "Valve Corporation", '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent', "user", "run", false, null],
+  ["Discord", "Discord Inc.", '"C:\\Users\\user\\AppData\\Local\\Discord\\Update.exe" --processStart Discord.exe', "user", "run", true, null],
+  ["Microsoft OneDrive", "Microsoft Corporation", '"C:\\Program Files\\Microsoft OneDrive\\OneDrive.exe" /background', "user", "run", true, null],
+  ["Microsoft Teams", "Microsoft Corporation", '"C:\\Users\\user\\AppData\\Local\\Microsoft\\WindowsApps\\ms-teams.exe" msteams:system-initiated', "user", "run", false, null],
+  ["Epic Games Launcher", "Epic Games, Inc.", '"C:\\Program Files\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe" -silent', "user", "run", true, null],
+  ["updater_x64.exe", "", "C:\\Users\\user\\AppData\\Roaming\\Updater\\updater_x64.exe", "user", "run", true, null],
+  ["wsl-autostart.vbs", "", "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\wsl-autostart.vbs", "user", "folder", true, null],
+  ["V3 Lite", "AhnLab, Inc.", '"C:\\Program Files\\AhnLab\\V3Lite40\\V3LTray.exe"', "user", "run", true, "security"],
+  ["Windows Security notification icon", "Microsoft Corporation", "C:\\WINDOWS\\system32\\SecurityHealthSystray.exe", "machine", "run", true, "admin"],
+  ["Realtek HD Audio Universal Service", "Realtek Semiconductor", '"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\realtekservice.inf_amd64\\RtkAudUService64.exe" -background', "machine", "run", false, "admin"],
+  ["AnySign4PC", "Hancom Secure Inc.", '"C:\\Program Files (x86)\\SoftForum\\XecureWeb\\AnySign\\dll\\AnySign4PC.exe"', "machine", "run32", true, "admin"],
+];
+
+export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "startupUndo"> {
+  const entries: StartupEntry[] = ROWS.map(([name, publisher, command, scope, source, enabled, lock], index) => ({
+    id: `${scope}/${source}/${index}`,
+    name,
+    publisher,
+    command,
+    path: /"([^"]+)"/.exec(command)?.[1] ?? command.split(" --")[0],
+    scope,
+    source,
+    enabled,
+    lock,
+    changed: false,
+  }));
+  // The state each changed entry had before, oldest change first.
+  const changes: { id: string; enabled: boolean }[] = [];
+  const list = (): StartupList => {
+    const shown = entries.map((entry) => ({ ...entry, changed: changes.find((change) => change.id === entry.id)?.enabled === !entry.enabled }));
+    return { entries: shown, changes: shown.filter((entry) => entry.changed).length, undoable: changes.length > 0 };
+  };
+  return {
+    startupList: async () => list(),
+    startupSet: async (id, enabled) => {
+      const entry = entries.find((other) => other.id === id);
+      if (!entry) throw "missing";
+      if (entry.lock) throw "locked";
+      if (entry.enabled !== enabled) {
+        changes.push({ id, enabled: entry.enabled });
+        entry.enabled = enabled;
+      }
+      return list();
+    },
+    startupUndo: async () => {
+      const restored = changes.length;
+      for (const change of changes.reverse()) {
+        const entry = entries.find((other) => other.id === change.id);
+        if (entry) entry.enabled = change.enabled;
+      }
+      changes.length = 0;
+      return { list: list(), restored, kept: 0, failed: 0 };
+    },
+  };
+}

@@ -2,6 +2,7 @@
 // in a plain browser during development. Never part of a release build.
 import { mockCleaner, removedItem } from "./mockClean";
 import { mockOrganizer } from "./mockOrganize";
+import { mockStartup } from "./mockStartup";
 import type { Backend, DupeGroup, Dupes, DupesProgress, Entry, FoundFile, ScanDone, ScanProgress, Tile } from "./api";
 
 interface MockNode {
@@ -223,6 +224,7 @@ export function mockBackend(): Backend {
   });
   return {
     ...mockOrganizer(),
+    ...mockStartup(),
     ...cleaner.api,
     filesRemove: async (_drive, _generation, ids, confirmed) => {
       const picked = ids.map((id) => found(id, ""));

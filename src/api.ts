@@ -262,6 +262,32 @@ export interface RemoveProgress {
   bytes: number;
 }
 
+/** A program that starts with Windows. */
+export interface StartupEntry {
+  /** Names the entry in requests; made by the core. */
+  id: string;
+  name: string;
+  publisher: string;
+  command: string;
+  /** The program file, if the command names one. */
+  path: string | null;
+  scope: "user" | "machine";
+  source: "run" | "run32" | "folder";
+  enabled: boolean;
+  /** Why the entry cannot be switched, if it cannot. */
+  lock: "admin" | "system" | "security" | "unknown" | null;
+  /** Differs from what it was when the application started. */
+  changed: boolean;
+}
+
+export interface StartupList {
+  entries: StartupEntry[];
+  /** Number of entries that differ from what they were. */
+  changes: number;
+  /** Whether there is anything to take back. */
+  undoable: boolean;
+}
+
 /** A personal folder or a drive, for the folder tree of the organizer. */
 export interface OrgPlace {
   /** `desktop`, `downloads`, `documents`, `pictures`, `videos`, `music`, or `drive`. */
@@ -358,6 +384,13 @@ export interface Backend {
   onRemoveDone(handler: (event: RemoveResult) => void): Promise<() => void>;
   /** Past removals, newest first. */
   history(): Promise<RemoveResult[]>;
+  /** The programs that start with Windows. Read-only. */
+  startupList(): Promise<StartupList>;
+  /** Turns a startup program on or off; rejects with a short code such as `locked`. */
+  startupSet(id: string, enabled: boolean): Promise<StartupList>;
+  /** Takes back every change made since the application started. */
+  /** `kept` were changed by something else and given up; `failed` can be tried again. */
+  startupUndo(): Promise<{ list: StartupList; restored: number; kept: number; failed: number }>;
   orgPlaces(): Promise<OrgPlace[]>;
   /** Rejects with a short code if the folder cannot be read. */
   orgList(path: string): Promise<OrgList>;
@@ -407,6 +440,9 @@ async function tauriBackend(): Promise<Backend> {
     onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
     onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),
     history: () => invoke("history"),
+    startupList: () => invoke("startup_list"),
+    startupSet: (id, enabled) => invoke("startup_set", { id, enabled }),
+    startupUndo: () => invoke("startup_undo"),
     orgPlaces: () => invoke("org_places"),
     orgList: (path) => invoke("org_list", { path }),
     orgMove: (items, to, keepBoth, step) => invoke("org_move", { items, to, keepBoth, step }),

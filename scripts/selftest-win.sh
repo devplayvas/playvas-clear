@@ -106,6 +106,9 @@ if [ "$sandboxed" = 1 ]; then
     check kept "$run_dir/sample/docs/deep/other.mp4"
     check kept "$run_dir/sample/docs/deep/note.pdf"
   fi
+  # The startup test works below a registry key of its own and removes it.
+  left="$(powershell.exe -NoProfile -Command "Test-Path 'HKCU:\\Software\\PlayvasClear'" </dev/null 2>/dev/null | tr -d '\r')"
+  if [ "$left" = "False" ]; then echo "ok    gone  registry key of the startup test"; else echo "WRONG kept (expected gone)  registry key of the startup test"; status=1; fi
   echo "--- history written by the run"
   cat "$profile/history.jsonl" 2>/dev/null | cut -c1-400 || true
 fi

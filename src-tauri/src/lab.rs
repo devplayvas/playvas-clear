@@ -121,3 +121,34 @@ pub fn sandbox_environment() -> Option<playvas_clear_core::env::Env> {
         ("APPDATA", text(profile.join("AppData").join("Roaming"))),
     ]))
 }
+
+/// Registers made-up startup programs below the key of the self-test, so
+/// that turning them on and off can be exercised without touching the real
+/// startup settings. Only available with a made-up profile.
+#[tauri::command]
+pub fn lab_startup_seed() -> Result<(), String> {
+    if sandbox_environment().is_none() {
+        return Err("no made-up profile".to_string());
+    }
+    #[cfg(windows)]
+    {
+        use playvas_clear_core::startup::{Places, Registry, WindowsRegistry};
+        let registry = WindowsRegistry;
+        registry.remove_own_tree(crate::startup_cmd::SELFTEST_KEY)?;
+        let places = Places::below(crate::startup_cmd::SELFTEST_KEY, None, None);
+        registry.set_text(places.user_run.0, &places.user_run.1, "Sample Chat", r#""C:\Program Files\Sample\chat.exe" --tray"#)?;
+        registry.set_text(places.user_run.0, &places.user_run.1, "Sample Updater ", r"C:\Tools\Sample Updater\update.exe /background")?;
+        registry.set_binary(places.user_approved.0, &format!(r"{}\Run", places.user_approved.1), "Sample Updater ", &[3, 0, 0, 0, 0x7D, 0x19, 0xE5, 0x65, 0x46, 0xE1, 0xDC, 0x01])?;
+        registry.set_text(places.user_run.0, &places.user_run.1, "Sample Guard", r#""C:\Program Files\AhnLab\Sample\guard.exe""#)?;
+        registry.set_text(places.machine_run.0, &places.machine_run.1, "Sample Driver", r"C:\Windows\System32\sample.exe")?;
+    }
+    Ok(())
+}
+
+/// Removes what [`lab_startup_seed`] created, with the keys above it that are empty then.
+#[tauri::command]
+pub fn lab_startup_clear() -> Result<(), String> {
+    #[cfg(windows)]
+    playvas_clear_core::startup::WindowsRegistry.remove_own_tree(crate::startup_cmd::SELFTEST_KEY)?;
+    Ok(())
+}

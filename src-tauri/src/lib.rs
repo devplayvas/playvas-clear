@@ -2,6 +2,7 @@ mod cleanup_cmd;
 mod commands;
 mod find_cmd;
 mod organize_cmd;
+mod startup_cmd;
 #[cfg(feature = "lab")]
 mod lab;
 
@@ -12,7 +13,8 @@ pub fn run() {
         .manage(commands::AppState::default())
         .manage(cleanup_cmd::CleanupState::default())
         .manage(find_cmd::FindState::default())
-        .manage(organize_cmd::OrganizeState::default());
+        .manage(organize_cmd::OrganizeState::default())
+        .manage(startup_cmd::StartupState::default());
     #[cfg(not(feature = "lab"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         commands::drives,
@@ -43,6 +45,9 @@ pub fn run() {
         organize_cmd::org_undo,
         organize_cmd::org_summary,
         organize_cmd::org_open,
+        startup_cmd::startup_list,
+        startup_cmd::startup_set,
+        startup_cmd::startup_undo,
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -74,6 +79,9 @@ pub fn run() {
         organize_cmd::org_undo,
         organize_cmd::org_summary,
         organize_cmd::org_open,
+        startup_cmd::startup_list,
+        startup_cmd::startup_set,
+        startup_cmd::startup_undo,
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,
@@ -81,6 +89,8 @@ pub fn run() {
         lab::selftest_clean,
         lab::selftest_sandbox,
         lab::lab_restore,
+        lab::lab_startup_seed,
+        lab::lab_startup_clear,
         lab::selftest_beat,
     ]);
     builder

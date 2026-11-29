@@ -9,12 +9,13 @@ import { Clean } from "./views/Clean";
 import { History } from "./views/History";
 import { Organize } from "./views/Organize";
 import { Settings } from "./views/Settings";
+import { Startup } from "./views/Startup";
 import "./styles.css";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "analyze" | "clean" | "organize" | "history" | "settings" | "lab";
+type View = "analyze" | "clean" | "organize" | "startup" | "history" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -38,7 +39,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
     group: "groupManage",
     items: [
       { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6" },
-      { key: "startup", short: "navStartup", icon: "boot", color: "#f97316" },
+      { key: "startup", short: "navStartup", icon: "boot", color: "#f97316", view: "startup" },
     ],
   },
 ];
@@ -153,6 +154,11 @@ function App() {
         <div className="screen" hidden={view !== "organize"}>
           <Organize visible={view === "organize"} backRef={organizeBack} />
         </div>
+        {view === "startup" && (
+          <div className="screen">
+            <Startup />
+          </div>
+        )}
         {view === "history" && (
           <div className="screen">
             <History />
