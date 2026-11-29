@@ -3,7 +3,7 @@
 // directory through the real command interface while its window stays hidden,
 // writes a report and quits.
 import { backend } from "./api";
-import type { ScanDone } from "./api";
+import type { Backend, RemoveResult, RemoveSource, ScanDone } from "./api";
 import { paintTiles } from "./views/Treemap";
 
 async function best(run: () => Promise<void> | void, rounds = 7): Promise<number> {
@@ -17,11 +17,31 @@ async function best(run: () => Promise<void> | void, rounds = 7): Promise<number
 }
 
 /** Which self-test, if any, the application was started for. */
-export async function requestedMode(): Promise<"none" | "commands" | "ui"> {
+export async function requestedMode(): Promise<"none" | "commands" | "ui" | "clean"> {
   const { invoke } = await import("@tauri-apps/api/core");
   if (!(await invoke<string | null>("selftest_config"))) return "none";
+  if (await invoke<boolean>("selftest_clean")) return "clean";
   return (await invoke<boolean>("selftest_ui")) ? "ui" : "commands";
 }
+
+/** Starts a removal and waits for its result. */
+async function removal(api: Backend, source: RemoveSource, start: () => Promise<void>): Promise<RemoveResult> {
+  let settle: (result: RemoveResult) => void = () => {};
+  const finished = new Promise<RemoveResult>((resolve) => {
+    settle = resolve;
+  });
+  const stop = await api.onRemoveDone((event) => {
+    if (event.source === source) settle(event);
+  });
+  try {
+    await start();
+    return await finished;
+  } finally {
+    stop();
+  }
+}
+
+const rejected = (run: Promise<unknown>) => run.then(() => "accepted", (reason) => String(reason));
 
 export async function runCommandSelftest(): Promise<boolean> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -163,6 +183,81 @@ export async function runCommandSelftest(): Promise<boolean> {
       summaryAfterUndo: undone.summary,
       sameAsBefore: after.join("|") === before.join("|"),
     };
+    // Removing files picked from the lists. Everything removed lies in the
+    // sample directory or in the made-up profile, and is taken back out of
+    // the Recycle Bin at the end.
+    const sandbox = await invoke<string | null>("selftest_sandbox");
+    // Never on anything but the sample tree this run created.
+    if (sandbox && !/\\playvas-clear-selftest\\sample\\?$/i.test(directory)) throw new Error("removal is only tested on the sample tree");
+    if (sandbox) {
+      const recycled: string[] = [];
+      const names = async (path: string) => (await api.orgList(path)).items.map((item) => item.name).sort();
+      let removeProgress = 0;
+      const stopRemoveProgress = await api.onRemoveProgress(() => {
+        removeProgress += 1;
+      });
+
+      const other = largest.find((item) => item.name === "other.mp4");
+      const aFolder = list.entries.find((item) => item.dir);
+      if (!other || !aFolder) throw new Error("sample files are missing");
+      const large = await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id, other.id]));
+      recycled.push(...large.items.flatMap((item) => item.paths));
+      report.removeLarge = {
+        olderScan: await rejected(api.filesRemove(directory, done.generation + 1000, [other.id])),
+        folder: await rejected(api.filesRemove(directory, done.generation, [aFolder.id])),
+        unknownId: await rejected(api.filesRemove(directory, done.generation, [4_000_000_000])),
+        nothing: await rejected(api.filesRemove(directory, done.generation, [])),
+        result: { files: large.removed_files, bytes: large.removed_bytes, cancelled: large.cancelled, items: large.items.map((item) => `${item.rule}/${item.method}`) },
+        stillListed: (await api.largeFiles(directory, null)).some((item) => item.id === other.id),
+        folderAfter: await names(`${base}\\docs\\deep`),
+        again: await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id])).then((result) => `${result.removed_files} removed, ${result.items[0]?.missing} missing`),
+      };
+
+      const group = dupes?.groups.findIndex((item) => item.files.some((file) => file.name === "video copy.mp4")) ?? -1;
+      if (!dupes || group < 0) throw new Error("the sample duplicate was not found");
+      const copy = dupes.groups[group].files.findIndex((file) => file.name === "video copy.mp4");
+      const everyCopy = await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: dupes.groups[group].files.map((_, at) => at) }]));
+      const copies = await removal(api, "dupes", () => api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }]));
+      recycled.push(...copies.items.flatMap((item) => item.paths));
+      const afterCopies = await api.dupesResult();
+      report.removeDupes = {
+        everyCopy,
+        olderResult: await rejected(api.dupesRemove(dupes.generation + 1000, dupes.revision, [{ group, files: [copy] }])),
+        unknownGroup: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group: 99, files: [0] }])),
+        result: { files: copies.removed_files, bytes: copies.removed_bytes },
+        revisions: [dupes.revision, afterCopies?.revision],
+        oldRevision: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }])),
+        groupsAfter: afterCopies?.total_groups,
+        reclaimableAfter: afterCopies?.reclaimable,
+        docsAfter: await names(`${base}\\docs`),
+        topAfter: (await names(base)).includes("video.mp4"),
+      };
+
+      // Disk cleanup against the made-up profile.
+      const found = await api.cleanupScan();
+      const chosen = found.items.filter((item) => item.running.length === 0);
+      const pages = await api.cleanupFiles(chosen[0].id, chosen[0].locations[0].index, 0, 3);
+      const cleaned = await removal(api, "cleanup", () =>
+        api.cleanupRun(
+          found.scan,
+          chosen.map((item) => ({ rule: item.id, locations: item.locations.map((location) => location.index) })),
+        ),
+      );
+      recycled.push(`${sandbox}\\Users\\me\\Downloads\\old-setup.exe`);
+      report.cleanup = {
+        found: found.items.map((item) => `${item.id} ${item.level}/${item.method} files=${item.files} locations=${item.locations.length}${item.running.length ? " running" : ""}`),
+        filePage: `${pages.files.length}/${pages.total}`,
+        usedScan: await rejected(api.cleanupRun(found.scan, [{ rule: chosen[0].id, locations: [0] }])),
+        result: cleaned.items.map((item) => `${item.rule} ${item.method} removed=${item.removed_files} failed=${item.failed} refused=${item.refused} changed=${item.changed}${item.skipped_running ? " skipped" : ""}`),
+        freed: cleaned.removed_bytes,
+        foundAfter: (await api.cleanupScan()).items.filter((item) => item.running.length === 0).map((item) => `${item.id} files=${item.files}`),
+      };
+      stopRemoveProgress();
+      report.removeProgressEvents = removeProgress;
+      report.history = (await api.history()).map((entry) => `${entry.source} files=${entry.removed_files}`);
+      report.restoredFromRecycleBin = `${await invoke<number>("lab_restore", { paths: recycled })}/${recycled.length}`;
+    }
+
     report.unknownDriveRejected = await api.node("no-such-drive", 0).then(
       () => false,
       () => true,
@@ -338,6 +433,7 @@ export async function runUiSelftest(): Promise<void> {
       // Large files, duplicates, and the back button of the mouse.
       press(menu("큰 파일", "Large files"));
       report.largeRows = (await waitFor(".lrow", 8_000)) ? document.querySelectorAll(".lrow").length : 0;
+      await pause(200);
       report.largeFirst = text(".lrow .nm") + " | " + text(".lrow b.num");
       report.largeStatus = text(".statusbar");
       press(menu("중복 파일", "Duplicates"));
@@ -375,6 +471,29 @@ export async function runUiSelftest(): Promise<void> {
       report.organizerCounts = [...(shown()?.querySelectorAll(".opane .ofoot") ?? [])].map((element) => (element.textContent ?? "").replace(/\s+/g, " ").trim());
       report.organizerTree = [...(shown()?.querySelectorAll(".otree .tnode") ?? [])].map((element) => element.textContent ?? "");
       report.organizerFoot = (shown()?.querySelector(".orgfoot")?.textContent ?? "").replace(/\s+/g, " ").trim();
+      // Disk cleanup and history are only opened and read here: what the
+      // cleanup screen lists is real. The confirmation window is cancelled.
+      press(menu("디스크 정리", "Disk cleanup"));
+      const cleanShown = await waitFor(".screen:not([hidden]) .crow, .screen:not([hidden]) .empty", 30_000);
+      await pause(300);
+      report.clean = {
+        shown: cleanShown,
+        rows: [...(shown()?.querySelectorAll(".crow") ?? [])].map((row) => (row.textContent ?? "").replace(/\s+/g, " ").trim()),
+        checked: shown()?.querySelectorAll(".crow .chk:checked").length ?? 0,
+        reviewChecked: [...(shown()?.querySelectorAll(".group") ?? [])].filter((group) => group.querySelector(".ghead .tag.warn")).reduce((sum, group) => sum + group.querySelectorAll(".chk:checked").length, 0),
+        selection: (shown()?.querySelector(".pickbar")?.textContent ?? "").replace(/\s+/g, " ").trim(),
+        status: text(".statusbar"),
+      };
+      if (press(shown()?.querySelector(".pickbar .btn.review:not(:disabled)"))) {
+        await waitFor(".removal", 3_000);
+        report.cleanConfirm = { focus: document.activeElement?.textContent ?? "", figures: text(".removal .figures"), rows: document.querySelectorAll(".removal .planrow").length };
+        press(document.activeElement);
+        await pause(200);
+        report.cleanConfirmCancelled = !document.querySelector(".removal");
+      }
+      press(menu("기록", "History"));
+      report.historyShown = await waitFor(".screen:not([hidden]) .lhead.hist", 5_000);
+      report.historyRows = shown()?.querySelectorAll(".lrow.hist").length ?? 0;
       press(menu("중복 파일", "Duplicates"));
       await pause(300);
       const back = () => {
@@ -394,6 +513,90 @@ export async function runUiSelftest(): Promise<void> {
     report.error = String(error);
   }
   clearInterval(pulse);
+  report.errors = errors;
+  await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
+}
+
+/**
+ * Drives the disk cleanup screen through a whole removal. Only used with a
+ * made-up profile (`PLAYVAS_CLEAR_SANDBOX`); refuses to run without one.
+ */
+export async function runCleanSelftest(): Promise<void> {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const sandbox = await invoke<string | null>("selftest_sandbox");
+  const report: Record<string, unknown> = { mode: "clean", sandbox };
+  const errors: string[] = [];
+  window.addEventListener("error", (event) => errors.push(`error: ${event.message}`));
+  window.addEventListener("unhandledrejection", (event) => errors.push(`rejection: ${String(event.reason)}`));
+  const started = performance.now();
+  const beat = (note: string) => void invoke("selftest_beat", { line: `${((performance.now() - started) / 1000).toFixed(1)}s ${note}` });
+  const shown = () => document.querySelector(".screen:not([hidden])");
+  const flat = (element: Element | null | undefined) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const waitFor = async (selector: string, limit: number) => {
+    const deadline = performance.now() + limit;
+    while (performance.now() < deadline) {
+      if (document.querySelector(selector)) return true;
+      await pause(50);
+    }
+    return false;
+  };
+  const press = (element: Element | null | undefined) => {
+    if (!element) return false;
+    (element as HTMLElement).click();
+    return true;
+  };
+  const menu = (...labels: string[]) => [...document.querySelectorAll(".side a")].find((element) => labels.some((label) => element.textContent?.includes(label)));
+  const rows = () => [...(shown()?.querySelectorAll(".crow") ?? [])].map(flat);
+  try {
+    if (!sandbox) throw new Error("no made-up profile; nothing was touched");
+    await waitFor(".home", 10_000);
+    press(menu("디스크 정리", "Disk cleanup"));
+    report.listShown = await waitFor(".screen:not([hidden]) .crow", 30_000);
+    await pause(300);
+    report.rows = rows();
+    report.presetChecked = shown()?.querySelectorAll(".crow .chk:checked").length ?? 0;
+    report.presetSelection = flat(shown()?.querySelector(".pickbar"));
+    const groups = [...(shown()?.querySelectorAll(".group") ?? [])];
+    const review = groups.find((group) => group.querySelector(".ghead .tag.warn"));
+    report.reviewPreset = review?.querySelectorAll(".chk:checked").length ?? -1;
+    // The reviewable rule is selected by hand, as a user would.
+    press(review?.querySelector(".crow .chk"));
+    await pause(150);
+    report.detail = flat(shown()?.querySelector(".detail .dhead"));
+    report.selection = flat(shown()?.querySelector(".pickbar"));
+    press(shown()?.querySelector(".dbtns .btn:last-child"));
+    report.fileList = (await waitFor(".filerow", 5_000)) ? document.querySelectorAll(".filerow").length : 0;
+    press(document.querySelector(".removal .askbtns .btn"));
+    await pause(150);
+
+    press(shown()?.querySelector(".pickbar .btn.review"));
+    report.confirmShown = await waitFor(".removal .planrow", 3_000);
+    report.confirmFocus = document.activeElement?.textContent ?? "";
+    report.confirmFigures = flat(document.querySelector(".removal .figures"));
+    report.confirmRows = [...document.querySelectorAll(".removal .planrow")].map(flat);
+    report.confirmAssure = Boolean(document.querySelector(".removal .assure"));
+    beat("removal confirmed");
+    press(document.querySelector(".removal .askbtns .btn.pri"));
+    report.doneShown = await waitFor(".removal .outrow", 60_000);
+    report.done = flat(document.querySelector(".removal"));
+    press(document.querySelector(".removal .askbtns .btn.pri"));
+    await pause(1_500);
+    report.rowsAfter = rows();
+    report.selectionAfter = flat(shown()?.querySelector(".pickbar")) || flat(shown()?.querySelector(".empty"));
+
+    press(menu("기록", "History"));
+    report.historyShown = await waitFor(".screen:not([hidden]) .lrow.hist", 5_000);
+    report.historyRows = [...(shown()?.querySelectorAll(".lrow.hist") ?? [])].map(flat);
+    press(shown()?.querySelector(".lrow.hist"));
+    await pause(150);
+    report.historyOpen = flat(shown()?.querySelector(".hopen"));
+    report.historyTotal = flat(shown()?.querySelector(".usage"));
+    report.restoredFromRecycleBin = await invoke<number>("lab_restore", { paths: [`${sandbox}\\Users\\me\\Downloads\\old-setup.exe`] });
+    report.ok = Boolean(report.doneShown);
+  } catch (error) {
+    report.ok = false;
+    report.error = String(error);
+  }
   report.errors = errors;
   await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
 }

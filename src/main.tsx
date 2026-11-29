@@ -16,6 +16,7 @@ async function start() {
       return;
     }
     if (mode === "ui") afterRender = () => void selftest.runUiSelftest();
+    if (mode === "clean") afterRender = () => void selftest.runCleanSelftest();
   }
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>

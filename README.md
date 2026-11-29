@@ -2,16 +2,16 @@
 
 PlayvasClear is a free and open-source disk usage analyzer and cleanup utility for Windows 10 and Windows 11 (64-bit).
 
-> **Status:** early development. No release is available yet. The table below shows what is implemented so far; everything implemented at this stage is read-only.
+> **Status:** early development. No release is available yet. The table below shows what is implemented so far.
 
 ## Features
 
 | Area | Description | Status |
 |---|---|---|
 | Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: scan; treemap coloured by file kind or age, table and file-kind views; advice per entry; cleanup findings per folder; home overview with largest folders and growth since the previous scan |
-| Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: protected list, rules and removal engine; no screen yet |
-| Large files | Files ranked by size, filtered by type, ordered by size or age | In progress: read-only list |
-| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress: detection and read-only list of groups |
+| Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files, and for old downloads; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
+| Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented: list, selection, confirmation and removal to the Recycle Bin |
+| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
 | Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
 | Startup programs | Enable or disable startup entries; every change can be reverted | Planned |
@@ -98,6 +98,7 @@ Setting `PC_LAB=1` builds an edition with experimental screens and an automated 
 ```bash
 PC_LAB=1 pnpm build:win --no-bundle
 bash scripts/selftest-win.sh          # runs the application with a hidden window and prints a report
+bash scripts/selftest-win.sh --clean  # drives the disk cleanup screen through a removal in a made-up profile
 ```
 
 ## Repository layout
@@ -106,7 +107,7 @@ bash scripts/selftest-win.sh          # runs the application with a hidden windo
 |---|---|
 | `src/` | User interface (React, TypeScript) |
 | `src-tauri/` | Application shell (Tauri, Rust) |
-| `crates/core/` | Scanning, treemap layout, large files, duplicate detection, folder organizer, protected list, cleanup rules and removal; independent of the user interface |
+| `crates/core/` | Scanning, treemap layout, large files, duplicate detection, folder organizer, protected list, cleanup rules, and removal by rule or of files picked from a list; independent of the user interface |
 | `crates/core/rules.toml` | Built-in cleanup rules |
 | `crates/probe/` | Command-line tool for measuring scan performance |
 | `scripts/` | Build and test scripts |

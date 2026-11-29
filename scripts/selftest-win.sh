@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Runs the automated self-test of a laboratory build on the Windows host. The
 # application window stays hidden. Build first: PC_LAB=1 pnpm build:win --no-bundle
-# Usage: scripts/selftest-win.sh [--ui] [directory to scan, Windows path]
+# Usage: scripts/selftest-win.sh [--ui | --clean] [directory to scan, Windows path]
 #        Without an argument a small sample tree is created and scanned.
+#        Removal is only ever exercised on that sample tree and on a made-up
+#        user profile, both inside the temporary directory of this run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 exe=target/x86_64-pc-windows-msvc/release/playvas-clear.exe
@@ -19,13 +21,52 @@ head -c 50000 /dev/zero > "$run_dir/sample/docs/deep/note.pdf"
 # One real duplicate, and one file of the same size with other content.
 cp "$run_dir/sample/video.mp4" "$run_dir/sample/docs/video copy.mp4"
 head -c 300000 /dev/urandom > "$run_dir/sample/docs/deep/other.mp4"
+# A made-up user profile for disk cleanup: caches to remove, old and recent
+# temporary files and downloads, and files that must survive.
+profile="$run_dir/profile"
+me="$profile/Users/me"
+local_data="$me/AppData/Local"
+mkdir -p "$profile/Windows" "$local_data/D3DSCache" "$local_data/CrashDumps" "$local_data/Temp/old-job" "$local_data/Temp/new-job" \
+  "$local_data/Google/Chrome/User Data/Default/Cache/Cache_Data" "$me/Downloads" "$me/Documents"
+for i in $(seq 1 30); do head -c $((4000 + i * 100)) /dev/urandom > "$local_data/D3DSCache/shader$i.bin"; done
+head -c 90000 /dev/urandom > "$local_data/CrashDumps/app.dmp"
+for i in $(seq 1 20); do head -c 3000 /dev/urandom > "$local_data/Google/Chrome/User Data/Default/Cache/Cache_Data/f_$i"; done
+echo secret > "$local_data/Google/Chrome/User Data/Default/Login Data"
+echo secret > "$local_data/Google/Chrome/User Data/Default/Cookies"
+head -c 20000 /dev/urandom > "$local_data/Temp/old.tmp"
+head -c 20000 /dev/urandom > "$local_data/Temp/old-job/part.tmp"
+head -c 20000 /dev/urandom > "$local_data/Temp/new.tmp"
+head -c 20000 /dev/urandom > "$local_data/Temp/new-job/part.tmp"
+head -c 70000 /dev/urandom > "$me/Downloads/old-setup.exe"
+head -c 70000 /dev/urandom > "$me/Downloads/recent.zip"
+echo thesis > "$me/Documents/thesis.docx"
+# Cleanup rules with an age limit look at both the creation and the
+# modification time; only Windows itself can set the former.
+win_profile="$win_temp\\playvas-clear-selftest\\profile"
+powershell.exe -NoProfile -Command "\$old = (Get-Date).AddDays(-200); foreach (\$path in '$win_profile\\Users\\me\\AppData\\Local\\Temp\\old.tmp', '$win_profile\\Users\\me\\AppData\\Local\\Temp\\old-job\\part.tmp', '$win_profile\\Users\\me\\Downloads\\old-setup.exe') { \$item = Get-Item -LiteralPath \$path; \$item.CreationTime = \$old; \$item.LastWriteTime = \$old }" </dev/null
+
 # With --ui the real screen is driven (the target must be a drive root such
-# as 'C:\'); otherwise the commands are called directly.
-ui=()
-if [ "${1:-}" = "--ui" ]; then ui=(--selftest-ui); shift; fi
+# as 'C:\') and nothing is removed. With --clean the disk cleanup screen is
+# driven through a removal in the made-up profile. Otherwise the commands
+# are called directly, including removal in the sample tree and the profile.
+mode=()
+sandboxed=1
+case "${1:-}" in
+  --ui) mode=(--selftest-ui); sandboxed=0; shift ;;
+  --clean) mode=(--selftest-clean); shift ;;
+esac
 target="${1:-$win_temp\\playvas-clear-selftest\\sample}"
 status=0
-(cd "$run_dir" && ./playvas-clear.exe --selftest "$target" --selftest-out "$win_temp\\playvas-clear-selftest\\report.json" "${ui[@]}") || status=$?
+if [ "$sandboxed" = 1 ] && [ $# -gt 0 ]; then
+  echo "only --ui takes a location; the other modes move and remove files and run on the sample tree" >&2
+  rm -rf "$run_dir"
+  exit 2
+fi
+if [ "$sandboxed" = 1 ]; then
+  export PLAYVAS_CLEAR_SANDBOX="$win_profile"
+  export WSLENV="PLAYVAS_CLEAR_SANDBOX${WSLENV:+:$WSLENV}"
+fi
+(cd "$run_dir" && ./playvas-clear.exe --selftest "$target" --selftest-out "$win_temp\\playvas-clear-selftest\\report.json" "${mode[@]}") || status=$?
 if [ -f "$run_dir/report.json.beat" ]; then echo "--- heartbeat (last lines)"; tail -n 12 "$run_dir/report.json.beat"; echo "---"; fi
 if [ -f "$run_dir/report.json" ]; then
   cat "$run_dir/report.json"
@@ -33,6 +74,36 @@ if [ -f "$run_dir/report.json" ]; then
 else
   echo "no report was written (exit code $status)" >&2
   status=1
+fi
+if [ "$sandboxed" = 1 ]; then
+  # What the removal must have taken and what it must have left, read from
+  # the file system itself rather than from the report.
+  echo "--- files after the run"
+  check() { # check <gone|kept> <path>
+    if [ -e "$2" ]; then state=kept; else state=gone; fi
+    if [ "$state" = "$1" ]; then echo "ok    $1  ${2#"$run_dir"/}"; else echo "WRONG $state (expected $1)  ${2#"$run_dir"/}"; status=1; fi
+  }
+  check gone "$local_data/D3DSCache/shader1.bin"
+  check gone "$local_data/CrashDumps/app.dmp"
+  check gone "$local_data/Temp/old.tmp"
+  check gone "$local_data/Temp/old-job/part.tmp"
+  check kept "$local_data/Temp/new.tmp"
+  check kept "$local_data/Temp/new-job/part.tmp"
+  check kept "$local_data/D3DSCache"
+  check kept "$local_data/Google/Chrome/User Data/Default/Login Data"
+  check kept "$local_data/Google/Chrome/User Data/Default/Cookies"
+  check kept "$me/Downloads/recent.zip"
+  check kept "$me/Documents/thesis.docx"
+  # Moved to the Recycle Bin by the run and taken back out at its end.
+  check kept "$me/Downloads/old-setup.exe"
+  if [ "${#mode[@]}" = 0 ]; then
+    check kept "$run_dir/sample/video.mp4"
+    check kept "$run_dir/sample/docs/video copy.mp4"
+    check kept "$run_dir/sample/docs/deep/other.mp4"
+    check kept "$run_dir/sample/docs/deep/note.pdf"
+  fi
+  echo "--- history written by the run"
+  cat "$profile/history.jsonl" 2>/dev/null | cut -c1-400 || true
 fi
 rm -rf "$run_dir"
 exit $status
