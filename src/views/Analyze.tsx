@@ -16,7 +16,11 @@ interface View {
   done: ScanDone;
   dir: number;
   selected: number | null;
+  /** Directories visited before the current one, for going back. */
+  history: number[];
 }
+
+const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocument", "kindArchive", "kindProgram", "kindSystem", "kindOther"];
 
 function driveName(drive: Drive): string {
   const letter = drive.root.replace(/\\$/, "");
@@ -91,9 +95,11 @@ interface Props {
   visible: boolean;
   /** A drive, and optionally one of its folders, to show. */
   jump: { drive: string; folder?: number; request: number } | null;
+  /** Reports what the status bar of the window should show. */
+  onStatus: (parts: string[]) => void;
 }
 
-export function Analyze({ visible, jump }: Props) {
+export function Analyze({ visible, jump, onStatus }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -111,7 +117,7 @@ export function Analyze({ visible, jump }: Props) {
   /** List row under the pointer, mirrored in the treemap. */
   const [rowHover, setRowHover] = useState<number | null>(null);
   /** Treemap or expandable table. */
-  const [mode, setMode] = useState<"map" | "table">("map");
+  const [mode, setMode] = useState<"map" | "table" | "kinds">("map");
   /** What the side list shows: the folder's entries or cleanable folders. */
   const [panel, setPanel] = useState<"entries" | "cleanable">("entries");
   const [cleanable, setCleanable] = useState<Cleanable[]>([]);
@@ -146,7 +152,7 @@ export function Analyze({ visible, jump }: Props) {
       setRoot((current) => current ?? found[0]?.root ?? null);
       setViews((current) => {
         const next = { ...current };
-        for (const done of stored) if (!next[done.drive]) next[done.drive] = { done, dir: 0, selected: null };
+        for (const done of stored) if (!next[done.drive]) next[done.drive] = { done, dir: 0, selected: null, history: [] };
         return next;
       });
       stop.push(
@@ -162,7 +168,7 @@ export function Analyze({ visible, jump }: Props) {
           setScanning(null);
           if (event.ok) {
             setFailed(null);
-            setViews((current) => ({ ...current, [event.drive]: { done: event, dir: 0, selected: null } }));
+            setViews((current) => ({ ...current, [event.drive]: { done: event, dir: 0, selected: null, history: [] } }));
           } else {
             setFailed(event.drive);
           }
@@ -183,7 +189,10 @@ export function Analyze({ visible, jump }: Props) {
     setRoot(jump.drive);
     if (jump.folder !== undefined) {
       const folder = jump.folder;
-      setViews((current) => (current[jump.drive] ? { ...current, [jump.drive]: { ...current[jump.drive], dir: folder, selected: null } } : current));
+      setViews((current) => {
+        const shown = current[jump.drive];
+        return shown ? { ...current, [jump.drive]: { ...shown, dir: folder, selected: null, history: [...shown.history, shown.dir].slice(-50) } } : current;
+      });
     }
     // Only a new request counts, not a re-render with the same one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -293,6 +302,25 @@ export function Analyze({ visible, jump }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [visible, update]);
 
+  const doneAt = view?.done.finished_at ?? 0;
+  useEffect(() => {
+    if (!visible) return;
+    if (!ready || !view) {
+      onStatus([]);
+      return;
+    }
+    const parts = [
+      `${t("scanned")} ${when(view.done.finished_at)}`,
+      `${view.done.seconds.toFixed(1)} ${t("seconds")}`,
+      `${t("files")} ${count(view.done.files)}`,
+      `${t("folders")} ${count(view.done.dirs)}`,
+    ];
+    if (LAB && mode === "map") parts.push(`${t("layout")} ${timing.fetch.toFixed(1)} ms`, `${t("paint")} ${timing.paint.toFixed(1)} ms`, `${count(tiles.length)} ${t("tiles")}`);
+    onStatus(parts);
+    // `view` and `onStatus` are stable enough for the values listed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible, ready, doneAt, mode, timing.fetch, timing.paint, tiles.length]);
+
   const start = useCallback(async () => {
     if (!root) return;
     const api = await backend;
@@ -301,10 +329,22 @@ export function Analyze({ visible, jump }: Props) {
     generation.current = await api.scanStart(root);
   }, [root]);
 
-  const open = (id: number) => update({ dir: id, selected: null });
+  const open = (id: number) => {
+    if (id === dir) return;
+    update({ dir: id, selected: null, history: [...(view?.history ?? []), dir].slice(-50) });
+  };
   const select = (id: number | null) => update({ selected: id !== null && id === selected ? null : id });
 
   const parent = info && info.crumbs.length > 1 ? info.crumbs[info.crumbs.length - 2].id : null;
+  // Back returns to the directory shown before; without one, to the parent.
+  const previous = view && view.history.length > 0 ? view.history[view.history.length - 1] : parent;
+  const back = () => {
+    if (!view || previous === null) return;
+    update({ dir: previous, selected: null, history: view.history.slice(0, -1) });
+  };
+  // A long path keeps its first and its last parts; the middle is folded.
+  const crumbs = info?.crumbs ?? [];
+  const folded = crumbs.length > 4 ? [crumbs[0], null, ...crumbs.slice(-3)] : crumbs;
   const shown = detail ?? info;
   const drive = drives.find((item) => item.root === root);
   const used = drive ? drive.total_bytes - drive.free_bytes : 0;
@@ -449,15 +489,21 @@ export function Analyze({ visible, jump }: Props) {
         {ready && view && info && (
           <>
             <div className="row crumbrow">
-              <button className="btn icon" disabled={parent === null} title={t("up")} onClick={() => parent !== null && open(parent)}>
-                <Icon name="up" />
+              <button className="btn icon" disabled={previous === null} title={t("back")} onClick={back}>
+                <Icon name="back" />
               </button>
               <div className="crumb">
-                {info.crumbs.map((crumb, index) => (
-                  <span key={crumb.id} className={index === info.crumbs.length - 1 ? "cur" : ""} onClick={() => open(crumb.id)}>
-                    {crumb.name}
-                  </span>
-                ))}
+                {folded.map((crumb, index) =>
+                  crumb === null ? (
+                    <span key="fold" className="fold" onClick={() => open(crumbs[crumbs.length - 4].id)}>
+                      …
+                    </span>
+                  ) : (
+                    <span key={crumb.id} className={index === folded.length - 1 ? "cur" : ""} title={crumb.name} onClick={() => open(crumb.id)}>
+                      {crumb.name}
+                    </span>
+                  ),
+                )}
               </div>
               <span className="tag p num">
                 {size(info.entry.size)} · {t("files")} {count(info.entry.files)}
@@ -473,26 +519,38 @@ export function Analyze({ visible, jump }: Props) {
                   {t("cleanable")} {size(freeable)}
                 </span>
               )}
-              <span className="sp" />
-              <span className="sub num small">
-                {t("scanned")} {when(view.done.finished_at)} · {view.done.seconds.toFixed(1)} {t("seconds")}
-              </span>
-              <div className="seg">
-                <span className={mode === "map" ? "on" : ""} onClick={() => setMode("map")}>
-                  {t("viewMap")}
-                </span>
-                <span className={mode === "table" ? "on" : ""} onClick={() => setMode("table")}>
-                  {t("viewTable")}
-                </span>
-              </div>
-              {LAB && mode === "map" && (
-                <span className="sub num small">
-                  {t("layout")} {timing.fetch.toFixed(1)} ms · {t("paint")} {timing.paint.toFixed(1)} ms · {count(tiles.length)} {t("tiles")}
-                </span>
-              )}
             </div>
             <div className="split">
-              <div className="card stage" ref={stage}>
+              <div className="card stage">
+                <div className="stagebar">
+                  <div className="seg">
+                    {(["map", "table", "kinds"] as const).map((option) => (
+                      <span key={option} className={mode === option ? "on" : ""} onClick={() => setMode(option)}>
+                        {t(option === "map" ? "viewMap" : option === "table" ? "viewTable" : "viewKinds")}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <div className="stagebody" ref={stage}>
+                {mode === "kinds" && (
+                  <div className="kinds">
+                    {view.done.kind_bytes
+                      .map((bytes, kind) => ({ bytes, kind }))
+                      .filter((item) => item.bytes > 0)
+                      .sort((a, b) => b.bytes - a.bytes)
+                      .map((item) => (
+                        <div key={item.kind} className="kindrow">
+                          <i className="dot" style={{ background: KIND_COLORS[item.kind] }} />
+                          <b>{t(KIND_NAMES[item.kind])}</b>
+                          <span className="bar">
+                            <i style={{ width: `${percent(item.bytes, view.done.bytes)}%`, background: KIND_COLORS[item.kind] }} />
+                          </span>
+                          <span className="num sub">{percent(item.bytes, view.done.bytes).toFixed(1)}%</span>
+                          <b className="num">{size(item.bytes)}</b>
+                        </div>
+                      ))}
+                  </div>
+                )}
                 {mode === "table" && root && (
                   <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={scanId} selected={selected} onSelect={(id) => select(id)} onOpen={open} />
                 )}
@@ -509,6 +567,7 @@ export function Analyze({ visible, jump }: Props) {
                     onPaint={LAB ? (paint) => setTiming((current) => (Math.abs(current.paint - paint) < 0.05 ? current : { ...current, paint })) : undefined}
                   />
                 )}
+                </div>
               </div>
               <div className="card side2">
                 <div className="hd">

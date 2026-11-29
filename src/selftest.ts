@@ -207,11 +207,32 @@ export async function runUiSelftest(): Promise<void> {
       report.cleanable = cleanable.map((item) => `${item.name.en}${item.whole ? "" : " (partly)"}: ${Math.round(item.size / 1048576)} MB`);
       report.cleanableChip = text(".crumbrow .tag.safe");
       report.usage = text(".usage");
-      press([...document.querySelectorAll(".crumbrow .seg span")][1]);
+      press([...document.querySelectorAll(".stagebar .seg span")][1]);
       report.tableShown = await waitFor(".frow", 5_000);
       report.tableRows = document.querySelectorAll(".frow").length;
-      press([...document.querySelectorAll(".crumbrow .seg span")][0]);
+      press([...document.querySelectorAll(".stagebar .seg span")][2]);
+      report.kindRows = (await waitFor(".kindrow", 5_000)) ? document.querySelectorAll(".kindrow").length : 0;
+      press([...document.querySelectorAll(".stagebar .seg span")][0]);
       await pause(300);
+
+      // A deep path must not push the rest of the row around.
+      const rowHeight = () => Math.round(document.querySelector(".crumbrow")?.getBoundingClientRect().height ?? 0);
+      const shallowRow = rowHeight();
+      for (let level = 0; level < 7; level += 1) {
+        const folder = [...document.querySelectorAll(".list:not([hidden]) .it")].find((row) => row.querySelector(".dot.dir"));
+        if (!folder) break;
+        folder.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await pause(350);
+      }
+      report.deepCrumbs = [...document.querySelectorAll(".crumb span")].map((element) => element.textContent ?? "");
+      report.rowHeights = [shallowRow, rowHeight()];
+      report.overflowing = document.documentElement.scrollWidth > window.innerWidth;
+      report.statusBar = text(".statusbar");
+      for (let step = 0; step < 3; step += 1) {
+        press(document.querySelector(".crumbrow .btn.icon"));
+        await pause(250);
+      }
+      report.crumbsAfterBackThrice = text(".crumb");
 
       // Home and back: the result must still be there.
       press(menu("홈", "Home"));

@@ -41,8 +41,13 @@ pub struct Options {
     pub header: f32,
     /// Gap between a directory tile and its contents on the other three sides.
     pub padding: f32,
-    /// Number of levels to lay out; 1 lays out the direct children only.
+    /// Number of levels that are always laid out; 1 lays out the direct
+    /// children only.
     pub max_depth: u16,
+    /// Beyond `max_depth`, a directory is still descended into while the
+    /// area inside its tile is at least this wide and high, so that a tile
+    /// filling much of the view does not stay a blank block. 0 disables it.
+    pub deep_side: f32,
     /// Upper bound of the number of tiles; the layout stops when it is reached.
     pub max_tiles: usize,
     /// Show a chain of directories that each contain nothing but one
@@ -57,6 +62,7 @@ impl Default for Options {
             header: 20.0,
             padding: 2.0,
             max_depth: 32,
+            deep_side: 0.0,
             max_tiles: 50_000,
             collapse_chains: true,
         }
@@ -144,9 +150,9 @@ fn place(tree: &Tree, dir: u32, owner: u32, area: Area, depth: u16, options: &Op
     });
     let last = tiles.len();
 
-    if depth + 1 >= options.max_depth {
-        return;
-    }
+    // Levels beyond this many are laid out for roomy tiles only.
+    const DEEPEST: u16 = 16;
+    let always = depth + 1 < options.max_depth;
     let (header, padding) = (options.header as f64, options.padding as f64);
     for index in first..last {
         if tiles.len() >= options.max_tiles {
@@ -162,7 +168,8 @@ fn place(tree: &Tree, dir: u32, owner: u32, area: Area, depth: u16, options: &Op
             w: tile.w as f64 - 2.0 * padding,
             h: tile.h as f64 - header - padding,
         };
-        if inner.w >= options.min_side as f64 && inner.h >= options.min_side as f64 {
+        let roomy = options.deep_side > 0.0 && inner.w.min(inner.h) >= options.deep_side as f64 && depth + 1 < DEEPEST;
+        if (always || roomy) && inner.w >= options.min_side as f64 && inner.h >= options.min_side as f64 {
             place(tree, tile.enter, tile.id, inner, depth + 1, options, tiles);
         }
     }

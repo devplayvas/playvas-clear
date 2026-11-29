@@ -49,6 +49,15 @@ const ko = {
   layout: "응답",
   paint: "그리기",
   tiles: "칸",
+  back: "뒤로",
+  viewKinds: "종류",
+  language: "언어",
+  theme: "테마",
+  system: "시스템 설정",
+  light: "밝게",
+  dark: "어둡게",
+  korean: "한국어",
+  english: "English",
   viewMap: "사각형",
   viewTable: "표",
   share: "비율",
@@ -145,6 +154,15 @@ const en: typeof ko = {
   layout: "fetch",
   paint: "paint",
   tiles: "tiles",
+  back: "Back",
+  viewKinds: "Kinds",
+  language: "Language",
+  theme: "Theme",
+  system: "System",
+  light: "Light",
+  dark: "Dark",
+  korean: "한국어",
+  english: "English",
   viewMap: "Treemap",
   viewTable: "Table",
   share: "Share",
@@ -192,7 +210,19 @@ const en: typeof ko = {
 
 export type TextKey = keyof typeof ko;
 
-const table = navigator.language.toLowerCase().startsWith("ko") ? ko : en;
+function chosen(): typeof ko {
+  let stored: string | null = null;
+  try {
+    stored = localStorage.getItem("playvas-clear.language");
+  } catch {
+    // Without storage the system language decides.
+  }
+  if (stored === "ko") return ko;
+  if (stored === "en") return en;
+  return navigator.language.toLowerCase().startsWith("ko") ? ko : en;
+}
+
+const table = chosen();
 
 export function t(key: TextKey): string {
   return table[key];

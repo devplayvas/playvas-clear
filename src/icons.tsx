@@ -54,6 +54,7 @@ const PATHS = {
   ),
   open: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   lab: <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8" />,
 };
 

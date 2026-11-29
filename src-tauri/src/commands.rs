@@ -490,6 +490,7 @@ pub fn treemap(state: State<'_, AppState>, drive: String, root: u32, width: f32,
         header: 20.0,
         padding: 2.0,
         max_depth: 3,
+        deep_side: 110.0,
         max_tiles: 20_000,
         collapse_chains: true,
     };

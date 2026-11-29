@@ -54,11 +54,11 @@ impl Kind {
             "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma" | "aiff" | "mid" | "midi" => Kind::Audio,
             "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "hwp" | "hwpx" | "txt" | "md" | "rtf"
             | "csv" | "odt" | "ods" | "odp" | "epub" | "json" | "xml" | "html" | "htm" => Kind::Document,
-            "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" | "zst" | "iso" | "img" | "cab" | "egg" | "alz"
-            | "vhd" | "vhdx" | "vmdk" | "vdi" => Kind::Archive,
+            "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" | "zst" | "iso" | "img" | "cab" | "egg" | "alz" => Kind::Archive,
             "exe" | "msi" | "msix" | "appx" | "dll" | "bat" | "cmd" | "ps1" | "jar" | "apk" | "pak" | "bin"
             | "dat" | "so" | "node" => Kind::Program,
-            "sys" | "drv" | "mui" | "cat" | "inf" | "manifest" | "etl" | "dmp" | "log" | "tmp" | "cache" => Kind::System,
+            // Virtual disks count as system data rather than as archives.
+            "sys" | "drv" | "mui" | "cat" | "inf" | "manifest" | "etl" | "dmp" | "log" | "tmp" | "cache" | "vhd" | "vhdx" | "vmdk" | "vdi" => Kind::System,
             _ => Kind::Other,
         }
     }
@@ -77,6 +77,7 @@ mod tests {
         assert_eq!(Kind::of_name("setup.exe".as_ref()), Kind::Program);
         assert_eq!(Kind::of_name("pagefile.sys".as_ref()), Kind::System);
         assert_eq!(Kind::of_name("song.flac".as_ref()), Kind::Audio);
+        assert_eq!(Kind::of_name("ext4.vhdx".as_ref()), Kind::System);
     }
 
     #[test]

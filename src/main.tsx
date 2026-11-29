@@ -2,6 +2,9 @@ import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { insideApp } from "./api";
+import { applyTheme } from "./settings";
+
+applyTheme();
 
 async function start() {
   let afterRender: (() => void) | undefined;

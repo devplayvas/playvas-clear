@@ -243,3 +243,35 @@ fn a_directory_with_a_file_beside_its_only_folder_is_not_collapsed() {
     let tiles = layout(&tree, 0, 800.0, 600.0, &Options { min_side: 0.0, ..Options::default() });
     assert_eq!(tiles.iter().find(|t| t.id == a).unwrap().enter, a);
 }
+
+#[test]
+fn roomy_tiles_are_laid_out_beyond_the_depth_limit() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // One branch takes nearly the whole area and goes deep; another is tiny.
+    for i in 0..6 {
+        write(&root.join(format!("big/x{i}/y/z/w/f{i}.bin")), 50_000 + i * 10);
+        write(&root.join(format!("big/x{i}/y/sibling{i}.bin")), 20_000);
+    }
+    for i in 0..4 {
+        write(&root.join(format!("small/a{i}/b/c/d/f{i}.bin")), 40);
+        write(&root.join(format!("small/a{i}/b/sibling{i}.bin")), 40);
+    }
+    let tree = scan(root, 2, &Progress::default()).unwrap();
+    let limited = Options { min_side: 0.0, max_depth: 2, ..Options::default() };
+    let roomy = Options { deep_side: 60.0, ..limited };
+
+    let shallow = layout(&tree, 0, 1200.0, 800.0, &limited);
+    let deep = layout(&tree, 0, 1200.0, 800.0, &roomy);
+
+    assert_eq!(shallow.iter().map(|t| t.depth).max(), Some(1));
+    assert!(deep.iter().map(|t| t.depth).max().unwrap() >= 2);
+    // Everything deeper than the limit sits inside the large branch.
+    let big = child(&tree, 0, "big");
+    let big_tile = *deep.iter().find(|t| t.id == big).unwrap();
+    for tile in deep.iter().filter(|t| t.depth >= 2) {
+        assert!(tile.x >= big_tile.x - 0.01 && tile.x + tile.w <= big_tile.x + big_tile.w + 0.01, "{tile:?}");
+        assert!(tile.w.min(tile.h) > 0.0);
+    }
+    assert!(deep.len() > shallow.len());
+}

@@ -7,7 +7,7 @@
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #12161d; --panel: #1b212b; --side: #161b23; --ink: #e8edf4; --sub: #9aa6b8; --faint: #6d7889;
     --line: #2a323f; --hover: #232b37; --p: #5b8dff; --p-soft: #1f2c4a; --p-ink: #0d1320;
     --safe: #3fc586; --safe-bg: #163326; --warn: #e6ad3c; --warn-bg: #3a2e12;
@@ -16,6 +16,15 @@
     color-scheme: dark;
   }
 }
+:root[data-theme="dark"] {
+  --bg: #12161d; --panel: #1b212b; --side: #161b23; --ink: #e8edf4; --sub: #9aa6b8; --faint: #6d7889;
+  --line: #2a323f; --hover: #232b37; --p: #5b8dff; --p-soft: #1f2c4a; --p-ink: #0d1320;
+  --safe: #3fc586; --safe-bg: #163326; --warn: #e6ad3c; --warn-bg: #3a2e12;
+  --lock: #8893a4; --lock-bg: #252c37; --danger: #ff6b6b; --danger-bg: #3d1d1d;
+  --shadow: 0 1px 2px #0006, 0 8px 24px #0005;
+  color-scheme: dark;
+}
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -23,7 +32,9 @@ body {
   font: 14px/1.45 "Pretendard", "Segoe UI", "Malgun Gothic", "Noto Sans CJK KR", sans-serif;
   -webkit-font-smoothing: antialiased;
 }
-.win { display: grid; grid-template-rows: 38px 1fr; height: 100%; border: 1px solid var(--line); }
+.win { display: grid; grid-template-rows: 38px 1fr 26px; height: 100%; border: 1px solid var(--line); }
+.statusbar { display: flex; align-items: center; gap: 0; padding: 0 14px; background: var(--side); border-top: 1px solid var(--line); font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; }
+.statusbar span + span::before { content: "·"; margin: 0 8px; color: var(--faint); }
 .tbar { display: flex; align-items: center; background: var(--side); border-bottom: 1px solid var(--line); padding-left: 14px; font-size: 13px; }
 .tbar .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(135deg, #2563eb, #22c3a6); margin-right: 9px; }
 .tbar b { font-weight: 600; }
@@ -213,3 +224,38 @@ body {
 .fshare { display: flex; align-items: center; gap: 8px; }
 .fshare .bar { flex: 1; height: 6px; }
 .fshare .num { width: 44px; text-align: right; font-size: 12.5px; color: var(--sub); }
+
+/* Layout that holds when the path grows */
+.seg span { white-space: nowrap; }
+.crumbrow { flex-wrap: nowrap; }
+.crumbrow > .btn, .crumbrow > .tag { flex: none; }
+.crumb { flex: 1 1 0; min-width: 0; }
+.crumb span { flex: 0 1 auto; min-width: 28px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.crumb span.cur { flex: 0 2 auto; }
+.crumb span.fold { flex: none; min-width: 0; color: var(--faint); }
+.stage { display: flex; flex-direction: column; }
+.stagebar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.stagebar .seg span { padding: 4px 12px; font-size: 12.5px; }
+.stagebar .here { font-size: 13px; color: var(--sub); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.stagebody { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.kinds { padding: 8px 18px; overflow-y: auto; height: 100%; }
+.kindrow { display: grid; grid-template-columns: 12px 110px 1fr 56px 90px; gap: 12px; align-items: center; height: 44px; border-bottom: 1px solid var(--line); }
+.kindrow:last-child { border-bottom: 0; }
+.kindrow .bar { height: 8px; }
+.kindrow > .num { text-align: right; }
+/* Settings */
+.options { padding: 6px 20px; max-width: 640px; }
+.option { display: flex; align-items: center; justify-content: space-between; height: 56px; border-bottom: 1px solid var(--line); }
+.option:last-child { border-bottom: 0; }
+
+/* The header never wraps: the usage text gives way first. */
+.head { flex-wrap: nowrap; }
+.head h1 { white-space: nowrap; flex: none; }
+.head .seg, .head > .btn { flex: none; }
+.usage { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; }
+.usage .bar { flex: none; }
+.usage .sub { overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1150px) {
+  .usage .sub { display: none; }
+  .usage .bar { width: 90px; }
+}
