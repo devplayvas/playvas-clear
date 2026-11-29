@@ -5,7 +5,9 @@ import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
+import { Clean } from "./views/Clean";
 import { Dupes } from "./views/Dupes";
+import { History } from "./views/History";
 import { Home } from "./views/Home";
 import { Large } from "./views/Large";
 import { Organize } from "./views/Organize";
@@ -15,7 +17,7 @@ import "./styles.css";
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "home" | "analyze" | "large" | "dupes" | "organize" | "settings" | "lab";
+type View = "home" | "analyze" | "clean" | "large" | "dupes" | "organize" | "history" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -33,7 +35,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
   {
     group: "groupClean",
     items: [
-      { key: "diskClean", icon: "clean" },
+      { key: "diskClean", icon: "clean", view: "clean" },
       { key: "bigFiles", icon: "big", view: "large" },
       { key: "duplicates", icon: "dup", view: "dupes" },
       { key: "organize", icon: "folder", view: "organize" },
@@ -49,7 +51,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
 ];
 
 const FOOT: Item[] = [
-  { key: "history", icon: "log" },
+  { key: "history", icon: "log", view: "history" },
   { key: "settings", icon: "set", view: "settings" },
 ];
 
@@ -63,9 +65,11 @@ function App() {
   // cannot overwrite what the visible one reports.
   const report = useMemo(() => {
     const of = (screen: View) => (parts: string[]) => setStatus((current) => ({ ...current, [screen]: parts }));
-    return { analyze: of("analyze"), large: of("large"), dupes: of("dupes") };
+    return { analyze: of("analyze"), clean: of("clean"), large: of("large"), dupes: of("dupes") };
   }, []);
   const [jump, setJump] = useState<{ drive: string; folder?: number; scan?: boolean; request: number } | null>(null);
+  // A request from the disk usage screen to show a cleanup rule on the disk cleanup screen.
+  const [cleanFocus, setCleanFocus] = useState<{ rule: string; request: number } | null>(null);
 
   // Screens shown before the current one, and the folder trail of the disk
   // usage screen: the back button of the mouse and Alt+Left step through both.
@@ -79,6 +83,8 @@ function App() {
   };
   const stepBack = useRef(() => {});
   stepBack.current = () => {
+    // A window that asks or reports is open; it has to be answered first.
+    if (document.querySelector(".veil")) return;
     if (view === "analyze" && analyzeBack.current?.()) return;
     if (view === "organize" && organizeBack.current?.()) return;
     const previous = trail.current.pop();
@@ -151,7 +157,20 @@ function App() {
         )}
         {/* Kept mounted so that scan results survive a visit to another screen. */}
         <div className="screen" hidden={view !== "analyze"}>
-          <Analyze visible={view === "analyze"} jump={jump} onStatus={report.analyze} backRef={analyzeBack} />
+          <Analyze
+            visible={view === "analyze"}
+            jump={jump}
+            onStatus={report.analyze}
+            backRef={analyzeBack}
+            onClean={(rule) => {
+              if (rule) setCleanFocus((current) => ({ rule, request: (current?.request ?? 0) + 1 }));
+              go("clean");
+            }}
+          />
+        </div>
+        {/* Kept mounted so that what was found and selected survives a visit to another screen. */}
+        <div className="screen" hidden={view !== "clean"}>
+          <Clean visible={view === "clean"} onStatus={report.clean} focus={cleanFocus} />
         </div>
         {view === "large" && (
           <div className="screen">
@@ -166,6 +185,11 @@ function App() {
         <div className="screen" hidden={view !== "organize"}>
           <Organize visible={view === "organize"} backRef={organizeBack} />
         </div>
+        {view === "history" && (
+          <div className="screen">
+            <History />
+          </div>
+        )}
         {view === "settings" && (
           <div className="screen">
             <Settings />

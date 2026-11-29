@@ -32,6 +32,20 @@ struct Inner {
     running: Option<Arc<RemoveProgress>>,
 }
 
+impl CleanupState {
+    /// Reserves the removal slot: only one removal runs at a time, whichever
+    /// screen started it.
+    pub(crate) fn claim(&self) -> Result<Arc<RemoveProgress>, String> {
+        let mut inner = self.inner.lock().map_err(|e| e.to_string())?;
+        if inner.running.is_some() {
+            return Err("a removal is already running".to_string());
+        }
+        let progress = Arc::new(RemoveProgress::default());
+        inner.running = Some(progress.clone());
+        Ok(progress)
+    }
+}
+
 /// The environment the protected list and the rules are evaluated in.
 pub(crate) fn environment() -> Env {
     #[cfg(feature = "lab")]
@@ -197,6 +211,7 @@ pub struct Selection {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ItemResult {
+    /// Id of the cleanup rule, or `large` / `dupes` for files picked from a list.
     rule: String,
     name_ko: String,
     name_en: String,
@@ -210,10 +225,63 @@ pub struct ItemResult {
     /// The rule was skipped because one of its programs was running.
     skipped_running: bool,
     messages: Vec<String>,
+    /// The first files that were removed; kept for files picked from a list.
+    #[serde(default)]
+    paths: Vec<String>,
+}
+
+/// Most removed files an entry of the history names.
+const PATHS_KEPT: usize = 200;
+
+impl ItemResult {
+    pub(crate) fn new(rule: &str, name_ko: &str, name_en: &str, method: &str) -> ItemResult {
+        ItemResult {
+            rule: rule.to_string(),
+            name_ko: name_ko.to_string(),
+            name_en: name_en.to_string(),
+            method: method.to_string(),
+            removed_files: 0,
+            removed_bytes: 0,
+            missing: 0,
+            changed: 0,
+            refused: 0,
+            failed: 0,
+            skipped_running: false,
+            messages: Vec::new(),
+            paths: Vec::new(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, outcome: Outcome) {
+        self.removed_files += outcome.removed_files;
+        self.removed_bytes += outcome.removed_bytes;
+        self.missing += outcome.missing;
+        self.changed += outcome.changed;
+        self.refused += outcome.refused;
+        self.failed += outcome.failed;
+        self.messages.extend(outcome.messages.into_iter().take(5usize.saturating_sub(self.messages.len())));
+    }
+
+    pub(crate) fn refuse(&mut self, files: u64) {
+        self.refused += files;
+    }
+
+    pub(crate) fn name_removed(&mut self, path: &std::path::Path) {
+        if self.paths.len() < PATHS_KEPT {
+            self.paths.push(display_path(path));
+        }
+    }
+}
+
+fn cleanup_source() -> String {
+    "cleanup".to_string()
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RunResult {
+    /// Which screen the removal was started from: `cleanup`, `large` or `dupes`.
+    #[serde(default = "cleanup_source")]
+    source: String,
     finished_at: u64,
     cancelled: bool,
     removed_files: u64,
@@ -223,35 +291,45 @@ pub struct RunResult {
 
 #[derive(Clone, Serialize)]
 struct RunProgress {
+    source: &'static str,
     files: u64,
     bytes: u64,
 }
 
+/// What a removal did.
+pub(crate) struct Finished {
+    pub(crate) items: Vec<ItemResult>,
+    pub(crate) cancelled: bool,
+}
+
 fn history_file(app: &AppHandle) -> Option<PathBuf> {
+    // A self-test against a made-up profile keeps its history there, not
+    // among the real entries.
+    #[cfg(feature = "lab")]
+    if let Some(base) = std::env::var_os("PLAYVAS_CLEAR_SANDBOX") {
+        return Some(PathBuf::from(base).join("history.jsonl"));
+    }
     let dir = app.path().app_data_dir().ok()?;
     std::fs::create_dir_all(&dir).ok()?;
     Some(dir.join("history.jsonl"))
 }
 
-/// Removes the selected locations of the scan with the given id in the
-/// background. Progress arrives as `cleanup-progress`, the result as
-/// `cleanup-done`. The scan is used up by this call.
-#[tauri::command]
-pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, selection: Vec<Selection>) -> Result<(), String> {
-    let progress = Arc::new(RemoveProgress::default());
-    let (rules, findings) = {
-        let mut inner = state.inner.lock().map_err(|e| e.to_string())?;
-        if inner.running.is_some() {
-            return Err("a cleanup is already running".to_string());
+/// Runs a removal in the background. `progress` must come from
+/// [`CleanupState::claim`]. Progress arrives as `cleanup-progress`, the
+/// result as `cleanup-done`; the result is also appended to the history.
+///
+/// Without a protected list nothing is judged safe to remove: the call then
+/// fails, releases the slot and removes nothing.
+pub(crate) fn spawn_removal(app: AppHandle, source: &'static str, progress: Arc<RemoveProgress>, work: impl FnOnce(&Guard, &RemoveProgress) -> Finished + Send + 'static) -> Result<(), String> {
+    let guard = match Guard::new(&environment(), &[]) {
+        Ok(guard) => guard,
+        Err(err) => {
+            if let Ok(mut inner) = app.state::<CleanupState>().inner.lock() {
+                inner.running = None;
+            }
+            return Err(err);
         }
-        if scan != inner.scan || scan == 0 {
-            return Err("the selection belongs to an older scan".to_string());
-        }
-        inner.scan += 1; // the findings are consumed
-        inner.running = Some(progress.clone());
-        (std::mem::take(&mut inner.rules), std::mem::take(&mut inner.findings))
     };
-
     let finished = Arc::new(AtomicBool::new(false));
     let ticker = {
         let (app, progress, finished) = (app.clone(), progress.clone(), finished.clone());
@@ -264,6 +342,7 @@ pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, se
                 let _ = app.emit(
                     "cleanup-progress",
                     RunProgress {
+                        source,
                         files: progress.files.load(Ordering::Relaxed),
                         bytes: progress.bytes.load(Ordering::Relaxed),
                     },
@@ -273,63 +352,15 @@ pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, se
     };
 
     std::thread::spawn(move || {
-        let mut result = RunResult {
-            finished_at: 0,
-            cancelled: false,
-            removed_files: 0,
-            removed_bytes: 0,
-            items: Vec::new(),
+        let done = work(&guard, &progress);
+        let result = RunResult {
+            source: source.to_string(),
+            finished_at: now_ms(),
+            cancelled: done.cancelled,
+            removed_files: done.items.iter().map(|item| item.removed_files).sum(),
+            removed_bytes: done.items.iter().map(|item| item.removed_bytes).sum(),
+            items: done.items,
         };
-        // Without a guard nothing is judged safe to remove.
-        if let Ok(guard) = Guard::new(&environment(), &[]) {
-            let running = process::running_names();
-            for chosen in &selection {
-                let Some(finding) = findings.iter().find(|finding| rules[finding.rule].id == chosen.rule) else {
-                    continue;
-                };
-                let rule = &rules[finding.rule];
-                let mut item = ItemResult {
-                    rule: rule.id.clone(),
-                    name_ko: rule.name.ko.clone(),
-                    name_en: rule.name.en.clone(),
-                    method: method_name(rule.method).to_string(),
-                    removed_files: 0,
-                    removed_bytes: 0,
-                    missing: 0,
-                    changed: 0,
-                    refused: 0,
-                    failed: 0,
-                    skipped_running: rule.running.iter().any(|name| running.as_ref().is_none_or(|list| list.contains(name))),
-                    messages: Vec::new(),
-                };
-                if !item.skipped_running {
-                    let mut seen = Vec::new();
-                    for &index in &chosen.locations {
-                        if seen.contains(&index) {
-                            continue;
-                        }
-                        seen.push(index);
-                        let Some(location) = finding.locations.get(index) else { continue };
-                        let outcome: Outcome = cleanup::remove(location, rule.method, &guard, &progress);
-                        item.removed_files += outcome.removed_files;
-                        item.removed_bytes += outcome.removed_bytes;
-                        item.missing += outcome.missing;
-                        item.changed += outcome.changed;
-                        item.refused += outcome.refused;
-                        item.failed += outcome.failed;
-                        item.messages.extend(outcome.messages.into_iter().take(5usize.saturating_sub(item.messages.len())));
-                        result.cancelled |= outcome.cancelled;
-                    }
-                }
-                result.removed_files += item.removed_files;
-                result.removed_bytes += item.removed_bytes;
-                result.items.push(item);
-                if result.cancelled {
-                    break;
-                }
-            }
-        }
-        result.finished_at = now_ms();
 
         if let Some(path) = history_file(&app) {
             if let Ok(line) = serde_json::to_string(&result) {
@@ -348,6 +379,56 @@ pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, se
         let _ = app.emit("cleanup-done", result);
     });
     Ok(())
+}
+
+/// Removes the selected locations of the scan with the given id in the
+/// background. The scan is used up by this call.
+#[tauri::command]
+pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, selection: Vec<Selection>) -> Result<(), String> {
+    let progress = Arc::new(RemoveProgress::default());
+    let (rules, findings) = {
+        let mut inner = state.inner.lock().map_err(|e| e.to_string())?;
+        if inner.running.is_some() {
+            return Err("a removal is already running".to_string());
+        }
+        if scan != inner.scan || scan == 0 {
+            return Err("the selection belongs to an older scan".to_string());
+        }
+        inner.scan += 1; // the findings are consumed
+        inner.running = Some(progress.clone());
+        (std::mem::take(&mut inner.rules), std::mem::take(&mut inner.findings))
+    };
+
+    spawn_removal(app, "cleanup", progress, move |guard, progress| {
+        let mut done = Finished { items: Vec::new(), cancelled: false };
+        let running = process::running_names();
+        for chosen in &selection {
+            let Some(finding) = findings.iter().find(|finding| rules[finding.rule].id == chosen.rule) else {
+                continue;
+            };
+            let rule = &rules[finding.rule];
+            let mut item = ItemResult::new(&rule.id, &rule.name.ko, &rule.name.en, method_name(rule.method));
+            item.skipped_running = rule.running.iter().any(|name| running.as_ref().is_none_or(|list| list.contains(name)));
+            if !item.skipped_running {
+                let mut seen = Vec::new();
+                for &index in &chosen.locations {
+                    if seen.contains(&index) {
+                        continue;
+                    }
+                    seen.push(index);
+                    let Some(location) = finding.locations.get(index) else { continue };
+                    let outcome: Outcome = cleanup::remove(location, rule.method, guard, progress);
+                    done.cancelled |= outcome.cancelled;
+                    item.add(outcome);
+                }
+            }
+            done.items.push(item);
+            if done.cancelled {
+                break;
+            }
+        }
+        done
+    })
 }
 
 #[tauri::command]

@@ -1,4 +1,4 @@
-//! Commands the user interface can invoke. All of them are read-only.
+//! Commands of the disk usage screen. All of them are read-only.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -125,6 +125,8 @@ fn advise(advisor: Option<&Advisor>, path: &std::path::Path) -> AdviceDto {
 #[derive(Serialize)]
 pub struct CleanableDto {
     id: u32,
+    /// Id of the cleanup rule that covers the folder.
+    rule: String,
     name: NameDto,
     path: String,
     size: u64,
@@ -167,6 +169,7 @@ pub fn cleanable(state: State<'_, AppState>, drive: String, within: u32) -> Resu
             let node = tree.node(id);
             (node.size > 0 && (below(id, within) || below(within, id))).then(|| CleanableDto {
                 id,
+                rule: advisor.rules[*rule].id.clone(),
                 name: NameDto {
                     ko: advisor.rules[*rule].name.ko.clone(),
                     en: advisor.rules[*rule].name.en.clone(),
@@ -471,6 +474,15 @@ pub(crate) fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Ar
     scan.results
         .get(&location_key(drive))
         .map(|stored| stored.tree.clone())
+        .ok_or_else(|| "no scan result".to_string())
+}
+
+/// The stored tree of a scanned location and the generation of its scan.
+pub(crate) fn stored(state: &State<'_, AppState>, drive: &str) -> Result<(Arc<Tree>, u64), String> {
+    let scan = state.scan.lock().map_err(|e| e.to_string())?;
+    scan.results
+        .get(&location_key(drive))
+        .map(|stored| (stored.tree.clone(), stored.summary.generation))
         .ok_or_else(|| "no scan result".to_string())
 }
 

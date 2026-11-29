@@ -1,5 +1,6 @@
 // Stand-in for the application core, used only when the user interface runs
 // in a plain browser during development. Never part of a release build.
+import { mockCleaner, removedItem } from "./mockClean";
 import { mockOrganizer } from "./mockOrganize";
 import type { Backend, DupeGroup, Dupes, DupesProgress, Entry, FoundFile, ScanDone, ScanProgress, Tile } from "./api";
 
@@ -195,6 +196,9 @@ export function mockBackend(): Backend {
   let dupes: Dupes | null = null;
   let dupesRun = 0;
   let dupesTimer: ReturnType<typeof setInterval> | undefined;
+  const cleaner = mockCleaner();
+  // Files moved to the Recycle Bin, by node id.
+  const removed = new Set<number>();
   const folderOf = (id: number): string => {
     const parts: string[] = [];
     for (let at = nodes[id].parent; at >= 0; at = nodes[at].parent) parts.unshift(nodes[at].name.replace(/\\$/, ""));
@@ -202,20 +206,46 @@ export function mockBackend(): Backend {
   };
   const found = (id: number, drive: string): FoundFile => ({
     drive,
+    id,
     name: nodes[id].name,
     path: `${folderOf(id)}\\${nodes[id].name}`,
     folder: folderOf(id),
     size: nodes[id].size,
     modified: stamp(id),
     kind: nodes[id].kind,
-    protected: folderOf(id).includes("Windows"),
+    protected: folderOf(id).includes("Windows") || nodes[id].name.endsWith(".sys"),
   });
   return {
     ...mockOrganizer(),
+    ...cleaner.api,
+    filesRemove: async (_drive, _generation, ids) => {
+      const allowed = ids.filter((id) => !found(id, "").protected);
+      const bytes = allowed.reduce((sum, id) => sum + nodes[id].size, 0);
+      const item = { ...removedItem("large", { ko: "", en: "" }, "recycle", allowed.length, bytes), refused: ids.length - allowed.length, paths: allowed.map((id) => `${folderOf(id)}\\${nodes[id].name}`) };
+      cleaner.play("large", bytes, [item], () => allowed.forEach((id) => removed.add(id)));
+    },
+    dupesRemove: async (generation, revision, picks) => {
+      const result = dupes;
+      if (!result || result.generation !== generation || result.revision !== revision) throw new Error("the list belongs to an older comparison");
+      if (picks.some(({ group, files }) => files.length >= result.groups[group].files.length)) throw new Error("a group must keep one copy");
+      const files = picks.reduce((sum, pick) => sum + pick.files.length, 0);
+      const bytes = picks.reduce((sum, pick) => sum + result.groups[pick.group].size * pick.files.length, 0);
+      const paths = picks.flatMap(({ group, files: indices }) => indices.map((at) => result.groups[group].files[at].path));
+      cleaner.play("dupes", bytes, [{ ...removedItem("dupes", { ko: "", en: "" }, "recycle", files, bytes), paths }], () => {
+        const groups = result.groups
+          .map((group, index) => {
+            const gone = picks.find((pick) => pick.group === index)?.files ?? [];
+            const left = group.files.filter((_, at) => !gone.includes(at));
+            return { ...group, files: left, reclaimable: group.size * (left.length - 1) };
+          })
+          .filter((group) => group.files.length > 1);
+        dupes = { ...result, revision: result.revision + 1, groups, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0) };
+      });
+    },
     largeFiles: async (drive, kind) =>
       nodes
         .map((node, id) => ({ node, id }))
-        .filter(({ node }) => !node.dir && (kind === null || node.kind === kind))
+        .filter(({ node, id }) => !node.dir && !removed.has(id) && (kind === null || node.kind === kind))
         .sort((a, b) => b.node.size - a.node.size)
         .slice(0, 500)
         .map(({ id }) => found(id, drive)),
@@ -240,7 +270,7 @@ export function mockBackend(): Backend {
           return { size: node.size, reclaimable: node.size * (members.length - 1), kind: node.kind, files: members };
         });
         groups.sort((a, b) => b.reclaimable - a.reclaimable);
-        dupes = { generation: current, drives, cancelled: false, skipped: 2, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0), groups, seconds: 1.8, finished_at: Date.now() };
+        dupes = { generation: current, revision: 0, drives, cancelled: false, skipped: 2, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0), groups, seconds: 1.8, finished_at: Date.now() };
         dupesDone.forEach((handler) => handler(current));
       }, 150);
       return current;
@@ -301,8 +331,8 @@ export function mockBackend(): Backend {
     results: async () => finished,
     cleanable: async (_drive: string, within: number) =>
       [
-      { id: nodes.findIndex((node) => node.name === "Chrome"), name: { ko: "Chrome 캐시", en: "Chrome cache" }, path: "C:\\Users\\user\\AppData\\Chrome", size: 9.8 * GB, files: 48210, level: "safe" as const, whole: true },
-      { id: nodes.findIndex((node) => node.name === "Temp"), name: { ko: "임시 파일", en: "Temporary files" }, path: "C:\\Users\\user\\AppData\\Temp", size: 2.2 * GB, files: 12566, level: "safe" as const, whole: false },
+      { id: nodes.findIndex((node) => node.name === "Chrome"), rule: "chrome.cache", name: { ko: "Chrome 캐시", en: "Chrome cache" }, path: "C:\\Users\\user\\AppData\\Chrome", size: 9.8 * GB, files: 48210, level: "safe" as const, whole: true },
+      { id: nodes.findIndex((node) => node.name === "Temp"), rule: "temp", name: { ko: "임시 파일", en: "Temporary files" }, path: "C:\\Users\\user\\AppData\\Temp", size: 2.2 * GB, files: 12566, level: "safe" as const, whole: false },
       ].filter((item) => {
         // Kept when it lies at or below `within`, or when `within` lies in it.
         const inside = (id: number, top: number) => {

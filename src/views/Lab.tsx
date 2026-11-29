@@ -162,7 +162,7 @@ export function Lab() {
         </div>
       </div>
       {drag && (
-        <div className="ghost" style={{ left: drag.x + 12, top: drag.y + 12 }}>
+        <div className="dragghost" style={{ left: drag.x + 12, top: drag.y + 12 }}>
           {drag.items[0]}
           {drag.items.length > 1 && <i>{drag.items.length}</i>}
         </div>

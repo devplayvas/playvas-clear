@@ -108,9 +108,11 @@ interface Props {
   onStatus: (parts: string[]) => void;
   /** Receives a function that steps back to the folder shown before and tells whether there was one. */
   backRef: { current: (() => boolean) | null };
+  /** Opens the disk cleanup screen, at a cleanup rule if one is given. */
+  onClean: (rule: string | null) => void;
 }
 
-export function Analyze({ visible, jump, onStatus, backRef }: Props) {
+export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -660,11 +662,19 @@ export function Analyze({ visible, jump, onStatus, backRef }: Props) {
                   </span>
                 </div>
                 {panel === "cleanable" && (
+                  <div className="listact">
+                    <button className="btn pri" onClick={() => onClean(cleanableGroups[0]?.items[0].rule ?? null)}>
+                      <Icon name="clean" />
+                      {t("diskClean")}
+                    </button>
+                  </div>
+                )}
+                {panel === "cleanable" && (
                   <div className="list">
                     {cleanableGroups.map((group) => {
                       const first = group.items[0];
                       return (
-                        <div key={group.name} className="it" onClick={() => update({ dir: first.id, selected: null })}>
+                        <div key={group.name} className="it go" onClick={() => update({ dir: first.id, selected: null })}>
                           <i className="dot dir" style={{ background: first.level === "safe" ? "var(--safe)" : "var(--warn)" }} />
                           <div className="grow">
                             <div className="nm">
@@ -674,6 +684,16 @@ export function Analyze({ visible, jump, onStatus, backRef }: Props) {
                             <div className="path one">{group.items.length > 1 ? `${t("location")} ${count(group.items.length)}` : first.path}</div>
                           </div>
                           <b className="num">{size(group.size)}</b>
+                          <button
+                            className="btn icon ghost"
+                            title={t("diskClean")}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              onClean(first.rule);
+                            }}
+                          >
+                            <Icon name="clean" />
+                          </button>
                         </div>
                       );
                     })}

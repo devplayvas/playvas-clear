@@ -61,6 +61,27 @@ pub fn selftest_beat(line: String) {
     }
 }
 
+/// Whether the self-test should drive the disk cleanup screen against the
+/// made-up profile (`--selftest-clean`).
+#[tauri::command]
+pub fn selftest_clean() -> bool {
+    std::env::args().any(|arg| arg == "--selftest-clean")
+}
+
+/// The directory of the made-up profile, if one is in use.
+#[tauri::command]
+pub fn selftest_sandbox() -> Option<String> {
+    std::env::var("PLAYVAS_CLEAR_SANDBOX").ok()
+}
+
+/// Takes files a self-test moved to the Recycle Bin back out of it, so that
+/// nothing of the test stays there. Returns how many came back.
+#[tauri::command]
+pub fn lab_restore(paths: Vec<String>) -> Result<usize, String> {
+    let locations: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    playvas_clear_core::recycle::restore(&locations).map(|report| report.restored.len()).map_err(|err| err.to_string())
+}
+
 /// Stores the report of the automated self-test and quits.
 #[tauri::command]
 pub fn selftest_done(app: tauri::AppHandle, report: String) {

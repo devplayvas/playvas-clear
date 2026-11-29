@@ -33,6 +33,8 @@ pub fn run() {
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,
         find_cmd::dupes_result,
+        find_cmd::files_remove,
+        find_cmd::dupes_remove,
         organize_cmd::org_places,
         organize_cmd::org_list,
         organize_cmd::org_move,
@@ -62,6 +64,8 @@ pub fn run() {
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,
         find_cmd::dupes_result,
+        find_cmd::files_remove,
+        find_cmd::dupes_remove,
         organize_cmd::org_places,
         organize_cmd::org_list,
         organize_cmd::org_move,
@@ -74,6 +78,9 @@ pub fn run() {
         lab::selftest_config,
         lab::selftest_done,
         lab::selftest_ui,
+        lab::selftest_clean,
+        lab::selftest_sandbox,
+        lab::lab_restore,
         lab::selftest_beat,
     ]);
     builder

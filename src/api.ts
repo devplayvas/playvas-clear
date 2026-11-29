@@ -90,13 +90,15 @@ export interface Advice {
   /** Why it is protected. */
   reason: string | null;
   /** Name of the cleanup rule that covers it. */
-  rule: { ko: string; en: string } | null;
+  rule: Text | null;
   /** A well-known entry, such as the page file. */
   known: string | null;
 }
 
 export interface Cleanable {
   id: number;
+  /** Id of the cleanup rule that covers the folder. */
+  rule: string;
   name: { ko: string; en: string };
   path: string;
   size: number;
@@ -124,8 +126,9 @@ export interface Overview {
 
 /** A file listed by the large files or duplicate files screen. */
 export interface FoundFile {
-  /** Scanned location the file was found in. */
+  /** Scanned location the file was found in, and its id in that scan. */
   drive: string;
+  id: number;
   name: string;
   /** Full path of the file, and of the folder it lies in. */
   path: string;
@@ -149,6 +152,8 @@ export interface DupeGroup {
 
 export interface Dupes {
   generation: number;
+  /** Changes whenever files are removed from the result; places in the lists are valid for one revision. */
+  revision: number;
   drives: string[];
   cancelled: boolean;
   /** Files that could not be read or changed while they were compared. */
@@ -168,6 +173,90 @@ export interface DupesProgress {
   read_bytes: number;
   total_bytes: number;
   seconds: number;
+}
+
+export interface Text {
+  ko: string;
+  en: string;
+}
+
+/** One directory a cleanup rule found files in. */
+export interface CleanLocation {
+  index: number;
+  path: string;
+  bytes: number;
+  files: number;
+}
+
+/** What one cleanup rule found. */
+export interface CleanItem {
+  id: string;
+  /** `safe` is regenerated automatically; `review` may be user data. */
+  level: "safe" | "review";
+  /** Removed permanently, or moved to the Recycle Bin. */
+  method: "delete" | "recycle";
+  name: Text;
+  contents: Text;
+  after: Text;
+  keeps: Text;
+  bytes: number;
+  files: number;
+  /** Programs of the rule that are running; the rule is skipped while they are. */
+  running: string[];
+  locations: CleanLocation[];
+}
+
+export interface CleanScan {
+  /** A selection is valid only for the scan it was made from. */
+  scan: number;
+  items: CleanItem[];
+}
+
+export interface CleanFiles {
+  total: number;
+  files: { path: string; size: number }[];
+}
+
+export interface CleanSelection {
+  rule: string;
+  locations: number[];
+}
+
+export type RemoveSource = "cleanup" | "large" | "dupes";
+
+/** What a removal did for one cleanup rule, or for the files picked from a list. */
+export interface RemovedItem {
+  /** Id of the cleanup rule, or `large` / `dupes`. */
+  rule: string;
+  name_ko: string;
+  name_en: string;
+  method: "delete" | "recycle";
+  removed_files: number;
+  removed_bytes: number;
+  /** Gone already, changed since listed, refused by the protected list, in use. */
+  missing: number;
+  changed: number;
+  refused: number;
+  failed: number;
+  skipped_running: boolean;
+  messages: string[];
+  /** The first files that were removed, for files picked from a list. */
+  paths: string[];
+}
+
+export interface RemoveResult {
+  source: RemoveSource;
+  finished_at: number;
+  cancelled: boolean;
+  removed_files: number;
+  removed_bytes: number;
+  items: RemovedItem[];
+}
+
+export interface RemoveProgress {
+  source: RemoveSource;
+  files: number;
+  bytes: number;
 }
 
 /** A personal folder or a drive, for the folder tree of the organizer. */
@@ -250,6 +339,22 @@ export interface Backend {
   onDupesProgress(handler: (event: DupesProgress) => void): Promise<() => void>;
   /** Called with the generation of a comparison that ended, completed or cancelled. */
   onDupesDone(handler: (generation: number) => void): Promise<() => void>;
+  /** Looks for what the cleanup rules cover. Read-only. */
+  cleanupScan(): Promise<CleanScan>;
+  /** One page of the files a rule found in one location, largest first. */
+  cleanupFiles(rule: string, location: number, offset: number, limit: number): Promise<CleanFiles>;
+  /** Removes the selected locations of a scan; the scan is used up. */
+  cleanupRun(scan: number, selection: CleanSelection[]): Promise<void>;
+  /** Moves files of a scanned drive to the Recycle Bin, by their ids in that scan. */
+  filesRemove(drive: string, generation: number, ids: number[]): Promise<void>;
+  /** Moves copies of duplicate files to the Recycle Bin, by group and file index. */
+  dupesRemove(generation: number, revision: number, picks: { group: number; files: number[] }[]): Promise<void>;
+  /** Stops the removal that is running, whichever screen started it. */
+  removeCancel(): Promise<void>;
+  onRemoveProgress(handler: (event: RemoveProgress) => void): Promise<() => void>;
+  onRemoveDone(handler: (event: RemoveResult) => void): Promise<() => void>;
+  /** Past removals, newest first. */
+  history(): Promise<RemoveResult[]>;
   orgPlaces(): Promise<OrgPlace[]>;
   /** Rejects with a short code if the folder cannot be read. */
   orgList(path: string): Promise<OrgList>;
@@ -290,6 +395,15 @@ async function tauriBackend(): Promise<Backend> {
     dupesResult: () => invoke("dupes_result"),
     onDupesProgress: (handler) => listen<DupesProgress>("dupes-progress", (event) => handler(event.payload)),
     onDupesDone: (handler) => listen<number>("dupes-done", (event) => handler(event.payload)),
+    cleanupScan: () => invoke("cleanup_scan"),
+    cleanupFiles: (rule, location, offset, limit) => invoke("cleanup_files", { rule, location, offset, limit }),
+    cleanupRun: (scan, selection) => invoke("cleanup_run", { scan, selection }),
+    filesRemove: (drive, generation, ids) => invoke("files_remove", { drive, generation, ids }),
+    dupesRemove: (generation, revision, picks) => invoke("dupes_remove", { generation, revision, picks }),
+    removeCancel: () => invoke("cleanup_cancel"),
+    onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
+    onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),
+    history: () => invoke("history"),
     orgPlaces: () => invoke("org_places"),
     orgList: (path) => invoke("org_list", { path }),
     orgMove: (items, to, keepBoth, step) => invoke("org_move", { items, to, keepBoth, step }),
