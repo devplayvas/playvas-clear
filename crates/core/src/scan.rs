@@ -370,7 +370,7 @@ fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, modified:
 }
 
 #[cfg(windows)]
-fn is_cloud_only(meta: &fs::Metadata) -> bool {
+pub(crate) fn is_cloud_only(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const FILE_ATTRIBUTE_OFFLINE: u32 = 0x0000_1000;
     const FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS: u32 = 0x0040_0000;
@@ -378,7 +378,7 @@ fn is_cloud_only(meta: &fs::Metadata) -> bool {
 }
 
 #[cfg(not(windows))]
-fn is_cloud_only(_meta: &fs::Metadata) -> bool {
+pub(crate) fn is_cloud_only(_meta: &fs::Metadata) -> bool {
     false
 }
 
