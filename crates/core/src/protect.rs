@@ -31,6 +31,10 @@ pub enum Reason {
     Credentials,
     /// Virtual disks and mail archives.
     DataStore,
+    /// What a program keeps for itself in the per-user application data
+    /// directories: messenger and mail stores, device backups, wallets.
+    /// Only cleanup rules, which name what is regenerated, remove there.
+    AppData,
     /// A directory the user asked to protect.
     UserProtected,
     /// A cleanup rule points outside the area cleanup rules may cover.
@@ -59,7 +63,13 @@ const SYSTEM_NAMES: [&str; 6] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys",
 
 /// File names holding sign-in data that are never removed, wherever they
 /// are. Their database side files (`-journal`, `-wal`, `-shm`) count too.
-const CREDENTIAL_NAMES: [&str; 17] = [
+const CREDENTIAL_NAMES: [&str; 23] = [
+    "wallet.dat",
+    "id_rsa",
+    "id_dsa",
+    "id_ecdsa",
+    "id_ed25519",
+    "authorized_keys",
     "login data",
     "login data for account",
     "web data",
@@ -79,11 +89,20 @@ const CREDENTIAL_NAMES: [&str; 17] = [
     "formhistory.sqlite",
 ];
 
-/// File extensions that are never removed: virtual disks, mail archives,
-/// password databases and key material.
-const DENIED_EXTENSIONS: [&str; 13] = [
-    "vhd", "vhdx", "vmdk", "vdi", "pst", "ost", "kdbx", "wallet", "pfx", "p12", "pem", "key", "ppk",
+/// File extensions of virtual disks, virtual machine state and mail
+/// archives. Never removed.
+const DATA_STORE_EXTENSIONS: [&str; 16] = [
+    "vhd", "vhdx", "avhd", "avhdx", "vmdk", "vdi", "qcow2", "vmem", "vmsn", "vmss", "nvram", "pst", "ost", "nst", "mbox", "edb",
 ];
+
+/// File extensions of password databases, certificates and key material.
+/// Never removed.
+const CREDENTIAL_EXTENSIONS: [&str; 19] = [
+    "kdbx", "kdb", "wallet", "pfx", "p12", "p8", "p7b", "pem", "key", "ppk", "jks", "keystore", "cer", "crt", "der", "gpg", "pgp", "asc", "ovpn",
+];
+
+/// Directory names that hold keys wherever they are.
+const CREDENTIAL_DIRECTORIES: [&str; 3] = ["npki", ".ssh", ".gnupg"];
 
 /// A path split into comparable parts: the drive or share first, then one
 /// part per directory level. Letter case is ignored on Windows.
@@ -142,6 +161,8 @@ pub struct Guard {
     profiles: Vec<Vec<String>>,
     /// Trees in which cleanup rules may operate.
     cleanup_areas: Vec<Vec<String>>,
+    /// The per-user application data directories.
+    app_data: Vec<Vec<String>>,
 }
 
 impl Guard {
@@ -226,6 +247,9 @@ impl Guard {
         selves.extend(extra);
         let extra: Vec<_> = profiles.iter().filter_map(|path| resolved(path)).collect();
         profiles.extend(extra);
+        let mut app_data = vec![local.clone(), roaming.clone(), below(&profile, &["AppData"])];
+        let extra: Vec<_> = app_data.iter().filter_map(|path| resolved(path)).collect();
+        app_data.extend(extra);
         let mut cleanup_areas = vec![local, roaming];
         let extra: Vec<_> = cleanup_areas.iter().filter_map(|path| resolved(path)).collect();
         cleanup_areas.extend(extra);
@@ -235,12 +259,44 @@ impl Guard {
             selves,
             profiles,
             cleanup_areas,
+            app_data,
         })
     }
 
-    /// Whether `path` may be removed at the explicit request of the user.
+    /// Whether `path` may be removed by a rule or moved by the organizer.
     pub fn check(&self, path: &Path) -> Result<(), Reason> {
-        self.judge(path, true)
+        self.judge(path, true, false)
+    }
+
+    /// Whether a file the user picked from a list may be removed. Unlike
+    /// [`Guard::check`] this lets files in cloud-synchronized folders
+    /// through: they do not affect the system, and the user confirms them
+    /// separately. It refuses everything in the application data
+    /// directories instead: what programs keep there cannot be told apart
+    /// by looking at a list. Everything else is judged the same.
+    pub fn check_picked(&self, path: &Path) -> Result<(), Reason> {
+        self.judge(path, true, true)
+    }
+
+    /// Whether `path` lies in a folder synchronized with cloud storage.
+    pub fn is_synced(&self, path: &Path) -> bool {
+        parts(path).is_some_and(|path| self.trees.iter().any(|(tree, reason)| *reason == Reason::CloudSync && starts_with(&path, tree)))
+    }
+
+    /// Adds folders synchronized with cloud storage that the environment
+    /// does not name, such as a synchronization folder on another drive or
+    /// a drive that is synchronized as a whole. The drive Windows is on is
+    /// never taken as a whole.
+    pub fn add_synced(&mut self, roots: &[PathBuf]) {
+        let system_drive = self.trees.iter().find(|(_, reason)| *reason == Reason::System).map(|(tree, _)| tree[0].clone());
+        let usable = |path: &Vec<String>| path.len() >= 2 || (path.len() == 1 && Some(&path[0]) != system_drive.as_ref());
+        for root in roots {
+            let Some(path) = parts(root).filter(usable) else { continue };
+            if let Some(real) = std::fs::canonicalize(root).ok().and_then(|real| parts(&real)).filter(|real| *real != path && usable(real)) {
+                self.trees.push((real, Reason::CloudSync));
+            }
+            self.trees.push((path, Reason::CloudSync));
+        }
     }
 
     /// A protected location that lies below the directory `path`, if the
@@ -265,7 +321,9 @@ impl Guard {
         self.check(&resolve(path).ok_or(Reason::InvalidPath)?)
     }
 
-    fn judge(&self, path: &Path, with_profiles: bool) -> Result<(), Reason> {
+    /// `picked` judges a file the user picked from a list rather than one
+    /// a rule or the organizer names.
+    fn judge(&self, path: &Path, with_profiles: bool, picked: bool) -> Result<(), Reason> {
         let path = parts(path).ok_or(Reason::InvalidPath)?;
         if path.first().is_some_and(|first| first.starts_with(r"\\") || first.starts_with("//")) {
             return Err(Reason::Network);
@@ -280,7 +338,8 @@ impl Guard {
         if PROGRAMS_TOP_LEVEL.contains(&top.as_str()) {
             return Err(Reason::Programs);
         }
-        if let Some((_, reason)) = self.trees.iter().find(|(tree, _)| starts_with(&path, tree)) {
+        let barred = |reason: &Reason| !(picked && *reason == Reason::CloudSync);
+        if let Some((_, reason)) = self.trees.iter().find(|(tree, reason)| barred(reason) && starts_with(&path, tree)) {
             return Err(*reason);
         }
         if let Some((_, reason)) = self.selves.iter().find(|(directory, _)| path == *directory) {
@@ -289,8 +348,11 @@ impl Guard {
         if with_profiles && self.profiles.iter().any(|profile| starts_with(&path, profile)) {
             return Err(Reason::Credentials);
         }
-        if path.iter().any(|part| part.eq_ignore_ascii_case("npki")) {
+        if path.iter().any(|part| CREDENTIAL_DIRECTORIES.iter().any(|name| part.eq_ignore_ascii_case(name))) {
             return Err(Reason::Credentials);
+        }
+        if picked && self.app_data.iter().any(|area| starts_with(&path, area)) {
+            return Err(Reason::AppData);
         }
         let name = path.last().map(|name| name.to_lowercase()).unwrap_or_default();
         if SYSTEM_NAMES.contains(&name.as_str()) || name.starts_with("ntuser.") || name.starts_with("usrclass.dat") {
@@ -301,11 +363,11 @@ impl Guard {
             return Err(Reason::Credentials);
         }
         if let Some((stem, extension)) = name.rsplit_once('.') {
-            if !stem.is_empty() && DENIED_EXTENSIONS.contains(&extension) {
-                return Err(match extension {
-                    "vhd" | "vhdx" | "vmdk" | "vdi" | "pst" | "ost" => Reason::DataStore,
-                    _ => Reason::Credentials,
-                });
+            if !stem.is_empty() && DATA_STORE_EXTENSIONS.contains(&extension) {
+                return Err(Reason::DataStore);
+            }
+            if !stem.is_empty() && CREDENTIAL_EXTENSIONS.contains(&extension) {
+                return Err(Reason::Credentials);
             }
         }
         Ok(())
@@ -316,7 +378,7 @@ impl Guard {
     /// never in a protected location.
     pub fn check_cleanup_root(&self, root: &Path) -> Result<(), Reason> {
         // A cache directory inside a browser profile is a legitimate root.
-        self.judge(root, false)?;
+        self.judge(root, false, false)?;
         let path = parts(root).ok_or(Reason::InvalidPath)?;
         let inside = self.cleanup_areas.iter().any(|area| starts_with(&path, area) && path.len() > area.len());
         if inside { Ok(()) } else { Err(Reason::OutsideCleanupArea) }
@@ -329,7 +391,7 @@ impl Guard {
         if !(starts_with(&inner, &outer) && inner.len() > outer.len()) {
             return Err(Reason::OutsideCleanupArea);
         }
-        self.judge(path, false)
+        self.judge(path, false, false)
     }
 }
 

@@ -10,8 +10,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use crate::cleanup::{self, FileRef, Location, Method, Outcome, RemoveProgress};
-use crate::protect::Guard;
+use crate::cleanup::{self, FileRef, Location, Outcome, RemoveProgress};
+use crate::kind::Kind;
+use crate::protect::{Guard, resolve};
 use crate::scan;
 
 const BUFFER: usize = 1024 * 1024;
@@ -94,7 +95,25 @@ pub fn recycle(picked: &Picked, guard: &Guard, progress: &RemoveProgress) -> Out
         bytes: file.size,
         files: vec![file],
     };
-    cleanup::remove(&location, Method::Recycle, guard, progress)
+    cleanup::recycle_picked(&location, guard, progress)
+}
+
+/// What the user has to confirm separately before a picked file is removed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Caution {
+    /// In a cloud-synchronized folder: removing it removes it everywhere.
+    pub synced: bool,
+    /// A document: it may hold personal information.
+    pub document: bool,
+}
+
+/// Judges a file by its path, both as written and as the file system
+/// resolves it.
+pub fn caution(path: &Path, guard: &Guard) -> Caution {
+    Caution {
+        synced: guard.is_synced(path) || resolve(path).is_some_and(|real| guard.is_synced(&real)),
+        document: path.file_name().is_some_and(Kind::looks_like_document),
+    }
 }
 
 /// Whether two files hold the same bytes right now. `None` if either cannot

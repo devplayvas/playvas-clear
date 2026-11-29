@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 
 use crate::env::Env;
+use crate::kind::Kind;
 use crate::protect::{Guard, Reason, resolve};
 use crate::recycle;
 
@@ -61,6 +62,9 @@ pub struct Rule {
     /// Whether subdirectories are covered as well.
     #[serde(default = "yes")]
     pub recursive: bool,
+    /// Leave documents alone: they may hold personal information.
+    #[serde(default)]
+    pub skip_documents: bool,
     pub name: Text,
     pub contents: Text,
     pub after: Text,
@@ -286,6 +290,7 @@ pub fn find(rules: &[Rule], env: &Env, guard: &Guard, now: SystemTime) -> Vec<Fi
                 .into_iter()
                 // Hidden and system files in a user folder are not clutter.
                 .filter(|candidate| !(rule.level == Level::Review && candidate.hidden))
+                .filter(|candidate| !(rule.skip_documents && candidate.file.path.file_name().is_some_and(Kind::looks_like_document)))
                 .filter(|candidate| guard.check_in_root(&candidate.file.path, &root).is_ok())
                 .map(|candidate| candidate.file)
                 .collect();
@@ -342,6 +347,17 @@ pub struct Outcome {
 /// The directory itself is kept. With `Method::Delete`, subdirectories that
 /// end up empty are removed as well.
 pub fn remove(location: &Location, method: Method, guard: &Guard, progress: &RemoveProgress) -> Outcome {
+    remove_with(location, method, guard, progress, false)
+}
+
+/// Moves files the user picked from a list to the Recycle Bin. The same
+/// checks apply as for a rule, except that files in cloud-synchronized
+/// folders are let through.
+pub(crate) fn recycle_picked(location: &Location, guard: &Guard, progress: &RemoveProgress) -> Outcome {
+    remove_with(location, Method::Recycle, guard, progress, true)
+}
+
+fn remove_with(location: &Location, method: Method, guard: &Guard, progress: &RemoveProgress, picked: bool) -> Outcome {
     let mut outcome = Outcome::default();
     let note = |outcome: &mut Outcome, path: &Path, why: &str| {
         if outcome.messages.len() < 5 {
@@ -393,6 +409,7 @@ pub fn remove(location: &Location, method: Method, guard: &Guard, progress: &Rem
         };
         let allowed = match method {
             Method::Delete => guard.check_in_root(&file.path, &location.root).and_then(|()| guard.check_in_root(&real, &root)),
+            Method::Recycle if picked => guard.check_picked(&file.path).and_then(|()| guard.check_picked(&real)),
             Method::Recycle => guard.check(&file.path).and_then(|()| guard.check(&real)),
         };
         if !real.starts_with(&root) || allowed.is_err() {
@@ -463,6 +480,7 @@ pub fn reason_text(reason: Reason) -> &'static str {
         Reason::CloudSync => "cloud-synchronized folder",
         Reason::Credentials => "sign-in data or keys",
         Reason::DataStore => "virtual disk or mail archive",
+        Reason::AppData => "data of a program",
         Reason::UserProtected => "protected by the user",
         Reason::OutsideCleanupArea => "outside the cleanup area",
     }

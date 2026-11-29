@@ -515,3 +515,33 @@ fn a_user_protected_directory_is_honoured_behind_a_link() {
     assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{outcome:?}");
     assert_eq!(fs::read(&kept).unwrap(), b"keep me");
 }
+
+#[test]
+fn old_downloads_leave_documents_alone() {
+    let sandbox = Sandbox::new();
+    let downloads = sandbox.base.join("Users").join("me").join("Downloads");
+    let installer = sandbox.write(&downloads.join("setup.exe"), b"installer", 200);
+    let documents: Vec<PathBuf> = ["resume.docx", "accounts.xlsx", "passwords.txt", "contract.pdf", "letter.hwp"]
+        .iter()
+        .map(|name| sandbox.write(&downloads.join(name), b"personal", 200))
+        .collect();
+
+    let (rules, findings) = sandbox.find();
+    let found = finding(&rules, &findings, "downloads.old").unwrap();
+    let listed: Vec<&PathBuf> = found.locations.iter().flat_map(|location| location.files.iter().map(|file| &file.path)).collect();
+
+    assert_eq!(listed, vec![&installer]);
+    assert!(documents.iter().all(|path| path.exists()));
+}
+
+#[test]
+fn a_rule_never_removes_from_a_synchronized_folder() {
+    let sandbox = Sandbox::new();
+    let cloud = sandbox.base.join("Users").join("me").join("OneDrive").join("Downloads");
+    let file = sandbox.write(&cloud.join("setup.exe"), b"installer", 200);
+
+    let outcome = cleanup::remove(&location(&cloud, &[&file]), Method::Recycle, &sandbox.guard, &RemoveProgress::default());
+
+    assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{outcome:?}");
+    assert!(file.exists());
+}

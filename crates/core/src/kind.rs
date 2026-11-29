@@ -43,6 +43,17 @@ impl Kind {
         }
     }
 
+    /// Whether a file name suggests a document even though something was
+    /// appended to it: a backup copy (`report.docx.bak`), an editor's
+    /// leftover (`notes.txt~`) or an unfinished download. Any extension in
+    /// the name counts, so this errs on the side of calling it a document.
+    pub fn looks_like_document(name: &OsStr) -> bool {
+        let name = name.to_string_lossy();
+        let name = name.trim_end_matches('~');
+        let mut pieces = name.split('.');
+        pieces.next().is_some_and(|stem| !stem.is_empty()) && pieces.any(|piece| Kind::of_extension(piece) == Kind::Document)
+    }
+
     /// Category of an extension given without the leading dot.
     pub fn of_extension(extension: &str) -> Kind {
         let extension = extension.to_ascii_lowercase();
@@ -52,8 +63,12 @@ impl Kind {
             "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" | "heif" | "tif" | "tiff" | "raw" | "cr2"
             | "cr3" | "nef" | "arw" | "dng" | "psd" | "svg" | "ico" | "avif" => Kind::Image,
             "mp3" | "wav" | "flac" | "aac" | "m4a" | "ogg" | "opus" | "wma" | "aiff" | "mid" | "midi" => Kind::Audio,
-            "pdf" | "doc" | "docx" | "xls" | "xlsx" | "ppt" | "pptx" | "hwp" | "hwpx" | "txt" | "md" | "rtf"
-            | "csv" | "odt" | "ods" | "odp" | "epub" | "json" | "xml" | "html" | "htm" => Kind::Document,
+            "pdf" | "doc" | "docx" | "docm" | "dot" | "dotx" | "xls" | "xlsx" | "xlsm" | "xlsb" | "xlt" | "xltx"
+            | "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "vsd" | "vsdx" | "pub" | "one" | "xps" | "wps"
+            | "hwp" | "hwpx" | "hwt" | "hml" | "cell" | "show" | "gul" | "pages" | "numbers"
+            | "txt" | "md" | "rtf" | "csv" | "tsv" | "odt" | "ods" | "odp" | "odg" | "epub" | "json" | "xml" | "html" | "htm"
+            // Mail, contacts and calendars, and small databases people keep records in.
+            | "msg" | "eml" | "vcf" | "ics" | "accdb" | "mdb" | "sqlite" | "db" => Kind::Document,
             "zip" | "7z" | "rar" | "tar" | "gz" | "bz2" | "xz" | "zst" | "iso" | "img" | "cab" | "egg" | "alz" => Kind::Archive,
             "exe" | "msi" | "msix" | "appx" | "dll" | "bat" | "cmd" | "ps1" | "jar" | "apk" | "pak" | "bin"
             | "dat" | "so" | "node" => Kind::Program,

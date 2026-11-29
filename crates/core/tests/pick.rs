@@ -282,3 +282,144 @@ fn a_cancelled_removal_of_copies_stops() {
     assert_eq!((outcome.removed_files, moved.len()), (0, 0));
     assert!(copies[1].exists());
 }
+
+#[test]
+fn a_picked_file_in_a_synchronized_folder_is_removed_but_flagged() {
+    let sandbox = Sandbox::new();
+    let cloud = sandbox.base.join("Users").join("me").join("OneDrive");
+    let file = sandbox.write(&cloud.join("Videos").join("family.mp4"), b"a family film");
+
+    assert_eq!(pick::caution(&file, &sandbox.guard), pick::Caution { synced: true, document: false });
+    // A rule or the organizer may still not touch it.
+    assert!(sandbox.guard.check(&file).is_err());
+
+    let outcome = pick::recycle(&shown(&file), &sandbox.guard, &RemoveProgress::default());
+
+    assert_eq!((outcome.removed_files, outcome.refused), (1, 0), "{outcome:?}");
+    restore(std::slice::from_ref(&file));
+}
+
+#[test]
+fn a_synchronized_folder_does_not_unlock_what_is_protected_for_another_reason() {
+    let sandbox = Sandbox::new();
+    let cloud = sandbox.base.join("Users").join("me").join("OneDrive");
+    let progress = RemoveProgress::default();
+    for name in ["company.pfx", "mail.pst", "Login Data", "disk.vhdx"] {
+        let file = sandbox.write(&cloud.join(name), b"keep");
+        let outcome = pick::recycle(&shown(&file), &sandbox.guard, &progress);
+        assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{name}: {outcome:?}");
+        assert!(file.exists(), "{name}");
+    }
+}
+
+#[test]
+fn documents_and_registered_synchronization_folders_are_flagged() {
+    let mut sandbox = Sandbox::new();
+    let videos = sandbox.videos();
+    for (name, document) in [("accounts.xlsx", true), ("notes.TXT", true), ("report.hwpx", true), ("scan.pdf", true), ("film.mp4", false), ("setup.exe", false), ("README", false)] {
+        assert_eq!(pick::caution(&videos.join(name), &sandbox.guard).document, document, "{name}");
+    }
+
+    // A synchronization folder outside the profile is unknown until it is
+    // registered.
+    let elsewhere = sandbox.base.join("Data").join("Dropbox");
+    let file = sandbox.write(&elsewhere.join("backup.7z"), b"backup");
+    assert!(!pick::caution(&file, &sandbox.guard).synced);
+    sandbox.guard.add_synced(std::slice::from_ref(&elsewhere));
+    assert!(pick::caution(&file, &sandbox.guard).synced);
+    assert!(sandbox.guard.check(&file).is_err());
+    assert!(sandbox.guard.check_picked(&file).is_ok());
+    assert!(!pick::caution(&videos.join("film.mp4"), &sandbox.guard).synced);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_reached_through_a_link_into_a_synchronized_folder_is_flagged() {
+    let sandbox = Sandbox::new();
+    let cloud = sandbox.base.join("Users").join("me").join("OneDrive").join("Docs");
+    let real = sandbox.write(&cloud.join("plan.mp4"), b"plan");
+    fs::create_dir_all(sandbox.videos()).unwrap();
+    let alias = sandbox.videos().join("shortcut");
+    std::os::unix::fs::symlink(&cloud, &alias).unwrap();
+
+    assert!(pick::caution(&alias.join("plan.mp4"), &sandbox.guard).synced);
+    assert!(real.exists());
+}
+
+#[test]
+fn what_programs_keep_for_themselves_cannot_be_picked() {
+    let sandbox = Sandbox::new();
+    let app_data = sandbox.base.join("Users").join("me").join("AppData");
+    let progress = RemoveProgress::default();
+    for parts in [
+        &["Roaming", "Thunderbird", "Profiles", "x.default", "Mail", "INBOX"][..],
+        &["Local", "Kakao", "KakaoTalk", "users", "abc", "chat_data", "chat.bin"],
+        &["Roaming", "Apple Computer", "MobileSync", "Backup", "0001", "Manifest.bin"],
+        &["Roaming", "Telegram Desktop", "tdata", "user_data", "media.bin"],
+        &["LocalLow", "Game Studio", "Game", "save.bin"],
+        &["Local", "Temp", "leftover.bin"],
+    ] {
+        let file = sandbox.write(&parts.iter().fold(app_data.clone(), |path, part| path.join(part)), b"kept by a program");
+        let outcome = pick::recycle(&shown(&file), &sandbox.guard, &progress);
+        assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{}: {outcome:?}", file.display());
+        assert!(file.exists());
+    }
+    // Cleanup rules, which name what is regenerated, still work there.
+    assert!(sandbox.guard.check(&app_data.join("Local").join("Temp").join("leftover.bin")).is_ok());
+}
+
+#[test]
+fn keys_machine_state_and_mail_stores_are_refused_wherever_they_are() {
+    let sandbox = Sandbox::new();
+    let me = sandbox.base.join("Users").join("me");
+    let progress = RemoveProgress::default();
+    for parts in [
+        &["OneDrive", ".ssh", "id_rsa"][..],
+        &["OneDrive", "id_ed25519"],
+        &["OneDrive", "release.jks"],
+        &["OneDrive", "upload.keystore"],
+        &["OneDrive", "site.cer"],
+        &["OneDrive", "secret.gpg"],
+        &["OneDrive", "AuthKey.p8"],
+        &["OneDrive", "wallet.dat"],
+        &["OneDrive", "vm.avhdx"],
+        &["Videos", "machine.qcow2"],
+        &["Videos", "machine.vmem"],
+        &["Videos", "archive.mbox"],
+        &["Videos", "backup", ".gnupg", "pubring.kbx"],
+    ] {
+        let file = sandbox.write(&parts.iter().fold(me.clone(), |path, part| path.join(part)), b"keep");
+        let outcome = pick::recycle(&shown(&file), &sandbox.guard, &progress);
+        assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{}: {outcome:?}", file.display());
+        assert!(file.exists());
+    }
+}
+
+#[test]
+fn more_document_formats_and_altered_names_are_flagged() {
+    let sandbox = Sandbox::new();
+    let videos = sandbox.videos();
+    for name in ["budget.xlsm", "form.hwt", "sheet.cell", "letter.pages", "mail.eml", "people.vcf", "records.accdb", "report.docx.bak", "notes.txt~", "contract.pdf.crdownload", "a.TXT.old"] {
+        assert!(pick::caution(&videos.join(name), &sandbox.guard).document, "{name}");
+    }
+    for name in ["film.mp4", "README", ".txt", "setup.exe", "photo.jpg.bak"] {
+        assert!(!pick::caution(&videos.join(name), &sandbox.guard).document, "{name}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn a_drive_synchronized_as_a_whole_is_recognised_but_never_the_system_drive() {
+    let mut sandbox = Sandbox::new();
+    // The made-up Windows directory lies on the drive of the temporary directory.
+    let system_drive: PathBuf = sandbox.base.components().take(2).collect();
+    let other_letter = if sandbox.base.to_string_lossy().to_uppercase().contains("Q:") { "R" } else { "Q" };
+    let other_drive = PathBuf::from(format!("{other_letter}:\\"));
+
+    sandbox.guard.add_synced(&[system_drive, other_drive.clone()]);
+
+    assert!(sandbox.guard.is_synced(&other_drive.join("Photos").join("a.jpg")));
+    assert!(!sandbox.guard.is_synced(&sandbox.videos().join("film.mp4")));
+    assert!(sandbox.guard.check(&other_drive.join("Photos").join("a.jpg")).is_err());
+    assert!(sandbox.guard.check_picked(&other_drive.join("Photos").join("a.jpg")).is_ok());
+}

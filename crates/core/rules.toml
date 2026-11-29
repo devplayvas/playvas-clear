@@ -12,6 +12,7 @@
 #                ago are covered.
 # whole_entries  judge each direct child of the directory as a unit: a folder
 #                is covered only if everything inside it is old enough.
+# skip_documents  leave documents alone; they may hold personal information.
 # running executables that must not be running while the rule is applied.
 
 [[rule]]
@@ -135,7 +136,8 @@ method = "recycle"
 paths = ["%USERPROFILE%/Downloads"]
 min_age_days = 90
 recursive = false
+skip_documents = true
 name = { ko = "다운로드 · 90일 지난 파일", en = "Downloads older than 90 days" }
 contents = { ko = "내려받은 지 90일 지난 파일", en = "Files downloaded more than 90 days ago" }
 after = { ko = "휴지통 이동 · 복원 가능", en = "Moved to the Recycle Bin; can be restored" }
-keeps = { ko = "폴더 · 최근 90일 파일", en = "Folders and files from the last 90 days" }
+keeps = { ko = "폴더 · 문서 · 최근 90일 파일", en = "Folders, documents and files from the last 90 days" }
