@@ -120,21 +120,20 @@ export function Home({ visible, onOpen }: Props) {
                     <i style={{ width: `${percent(used, drive.total_bytes)}%` }} />
                   )}
                 </div>
-                {kinds && (
-                  <div className="legend">
-                    {kinds
+                <div className="legend">
+                  {kinds &&
+                    kinds
                       .map((bytes, kind) => ({ bytes, kind }))
                       .filter((item) => item.bytes > 0)
                       .sort((a, b) => b.bytes - a.bytes)
-                      .slice(0, 5)
+                      .slice(0, 4)
                       .map((item) => (
                         <span key={item.kind} className="num">
                           <i style={{ background: KIND_COLORS[item.kind] }} />
                           {t(KIND_NAMES[item.kind])} {size(item.bytes)}
                         </span>
                       ))}
-                  </div>
-                )}
+                </div>
               </div>
             );
           })}
@@ -147,6 +146,7 @@ export function Home({ visible, onOpen }: Props) {
                 {t("topFolders")}
                 <span onClick={() => onOpen(root)}>{t("analyze")} ›</span>
               </h2>
+              <div className="rows">
               {overview.top.map((folder) => (
                 <div key={folder.id} className="cul" onClick={() => onOpen(root, folder.id)}>
                   <i className="dot dir" style={{ background: KIND_COLORS[folder.kind] }} />
@@ -163,6 +163,7 @@ export function Home({ visible, onOpen }: Props) {
                   <b className="num">{size(folder.size)}</b>
                 </div>
               ))}
+              </div>
             </div>
             <div className="card box">
               <h2>
@@ -173,6 +174,7 @@ export function Home({ visible, onOpen }: Props) {
                   </span>
                 )}
               </h2>
+              <div className="rows">
               {overview.previous_at === null && <div className="sub none">{t("noPrevious")}</div>}
               {overview.previous_at !== null && overview.growth.length === 0 && <div className="sub none">{t("noGrowth")}</div>}
               {overview.growth.map((item) => (
@@ -187,6 +189,7 @@ export function Home({ visible, onOpen }: Props) {
                   <b className="num up">+{size(item.after - item.before)}</b>
                 </div>
               ))}
+              </div>
             </div>
           </div>
         )}

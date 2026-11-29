@@ -1,9 +1,11 @@
 pub mod advice;
 pub mod cleanup;
 pub mod drives;
+pub mod dupes;
 pub mod env;
 pub mod insight;
 pub mod kind;
+pub mod large;
 pub mod process;
 pub mod protect;
 pub mod recycle;

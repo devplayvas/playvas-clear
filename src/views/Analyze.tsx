@@ -106,9 +106,11 @@ interface Props {
   jump: { drive: string; folder?: number; scan?: boolean; request: number } | null;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
+  /** Receives a function that steps back to the folder shown before and tells whether there was one. */
+  backRef: { current: (() => boolean) | null };
 }
 
-export function Analyze({ visible, jump, onStatus }: Props) {
+export function Analyze({ visible, jump, onStatus, backRef }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -202,7 +204,8 @@ export function Analyze({ visible, jump, onStatus }: Props) {
       const folder = jump.folder;
       setViews((current) => {
         const shown = current[jump.drive];
-        return shown ? { ...current, [jump.drive]: { ...shown, dir: folder, selected: null, history: [...shown.history, shown.dir].slice(-50) } } : current;
+        // Arriving from another screen starts a new trail: back leads to that screen.
+        return shown ? { ...current, [jump.drive]: { ...shown, dir: folder, selected: null, history: [] } } : current;
       });
     }
     // Only a new request counts, not a re-render with the same one.
@@ -364,6 +367,11 @@ export function Analyze({ visible, jump, onStatus }: Props) {
   const back = () => {
     if (!view || previous === null) return;
     update({ dir: previous, selected: null, history: view.history.slice(0, -1) });
+  };
+  backRef.current = () => {
+    if (!ready || !view || view.history.length === 0) return false;
+    back();
+    return true;
   };
   // A long path keeps its first and its last parts; the middle is folded.
   const crumbs = info?.crumbs ?? [];
@@ -574,17 +582,6 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                     ))}
                   </div>
                   <span className="sp" />
-                  {mode === "map" && colorBy === "age" && (
-                    <div className="ages">
-                      {t("recent")}
-                      <span>
-                        {AGE_COLORS.map((color, index) => (
-                          <i key={color} style={{ background: color }} title={t(AGE_LABELS[index])} />
-                        ))}
-                      </span>
-                      {t("old")}
-                    </div>
-                  )}
                   {mode === "map" && (
                     <div className="seg">
                       <span className={colorBy === "kind" ? "on" : ""} onClick={() => setColorBy("kind")}>
@@ -634,6 +631,16 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                   />
                 )}
                 </div>
+                {mode === "map" && (
+                  <div className="stagefoot">
+                    {(colorBy === "kind" ? KIND_COLORS : AGE_COLORS).map((color, index) => (
+                      <span key={color}>
+                        <i style={{ background: color }} />
+                        {t(colorBy === "kind" ? KIND_NAMES[index] : AGE_LABELS[index])}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
               <div className="card side2">
                 <div className="hd">

@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+blake3 = "1.8"
 rayon = "1.12"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"

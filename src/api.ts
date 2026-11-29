@@ -122,6 +122,54 @@ export interface Overview {
   previous_at: number | null;
 }
 
+/** A file listed by the large files or duplicate files screen. */
+export interface FoundFile {
+  /** Scanned location the file was found in. */
+  drive: string;
+  name: string;
+  /** Full path of the file, and of the folder it lies in. */
+  path: string;
+  folder: string;
+  size: number;
+  /** Seconds since the Unix epoch; 0 if unknown. */
+  modified: number;
+  kind: number;
+  /** On the protected list. */
+  protected: boolean;
+}
+
+/** Files with identical content. */
+export interface DupeGroup {
+  /** Size of each file, and what removing all but one would free. */
+  size: number;
+  reclaimable: number;
+  kind: number;
+  files: FoundFile[];
+}
+
+export interface Dupes {
+  generation: number;
+  drives: string[];
+  cancelled: boolean;
+  /** Files that could not be read or changed while they were compared. */
+  skipped: number;
+  /** Totals over all groups; `groups` holds the largest ones only. */
+  total_groups: number;
+  reclaimable: number;
+  groups: DupeGroup[];
+  seconds: number;
+  finished_at: number;
+}
+
+export interface DupesProgress {
+  generation: number;
+  /** 0 while candidates are collected, 1 while first blocks are compared, 2 while whole files are. */
+  step: number;
+  read_bytes: number;
+  total_bytes: number;
+  seconds: number;
+}
+
 export interface Backend {
   drives(): Promise<Drive[]>;
   scanStart(drive: string): Promise<number>;
@@ -137,6 +185,16 @@ export interface Backend {
   onProgress(handler: (event: ScanProgress) => void): Promise<() => void>;
   onDone(handler: (event: ScanDone) => void): Promise<() => void>;
   reveal(path: string): Promise<void>;
+  /** The largest files of a scanned drive, optionally of one kind only. */
+  largeFiles(drive: string, kind: number | null): Promise<FoundFile[]>;
+  /** Compares the files of scanned drives that are at least `minSize` bytes long. */
+  dupesStart(drives: string[], minSize: number): Promise<number>;
+  dupesCancel(): Promise<void>;
+  /** The result of the last completed comparison, if there is one. */
+  dupesResult(): Promise<Dupes | null>;
+  onDupesProgress(handler: (event: DupesProgress) => void): Promise<() => void>;
+  /** Called with the generation of a comparison that ended, completed or cancelled. */
+  onDupesDone(handler: (generation: number) => void): Promise<() => void>;
 }
 
 export const insideApp = "__TAURI_INTERNALS__" in window;
@@ -158,6 +216,12 @@ async function tauriBackend(): Promise<Backend> {
     onProgress: (handler) => listen<ScanProgress>("scan-progress", (event) => handler(event.payload)),
     onDone: (handler) => listen<ScanDone>("scan-done", (event) => handler(event.payload)),
     reveal: (path) => revealItemInDir(path),
+    largeFiles: (drive, kind) => invoke("large_files", { drive, kind }),
+    dupesStart: (drives, minSize) => invoke("dupes_start", { drives, minSize }),
+    dupesCancel: () => invoke("dupes_cancel"),
+    dupesResult: () => invoke("dupes_result"),
+    onDupesProgress: (handler) => listen<DupesProgress>("dupes-progress", (event) => handler(event.payload)),
+    onDupesDone: (handler) => listen<number>("dupes-done", (event) => handler(event.payload)),
   };
 }
 

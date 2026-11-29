@@ -271,10 +271,53 @@ body {
 .tabs span.on { color: var(--p); border-bottom-color: var(--p); }
 .tabs span.none { opacity: 0.45; }
 .tabs span i { font-style: normal; background: var(--safe-bg); color: var(--safe); border-radius: 99px; padding: 0 7px; font-size: 11.5px; }
-.ages { display: flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--sub); white-space: nowrap; flex: none; }
-.ages span { display: flex; border-radius: 4px; overflow: hidden; }
-.ages i { width: 18px; height: 10px; }
+/* What the colours of the map stand for */
+.stagefoot { display: flex; align-items: center; gap: 14px; height: 30px; padding: 0 12px; border-top: 1px solid var(--line); font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; flex: none; }
+.stagefoot span { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.stagefoot i { width: 10px; height: 10px; border-radius: 3px; }
+/* Home: drives on top, the two lists fill the rest and scroll on their own */
+.home .drives { flex: none; }
+.mini .legend { flex-wrap: nowrap; white-space: nowrap; overflow: hidden; height: 18px; }
+.mini .legend span { flex: none; }
+.home .pair { flex: 1; min-height: 190px; align-items: stretch; }
+.home .box { display: flex; flex-direction: column; min-height: 0; padding-bottom: 8px; }
+.home .box h2 { flex: none; }
+.home .box .rows { flex: 1; min-height: 0; overflow-y: auto; margin-right: -8px; padding-right: 8px; }
 .fhead, .frow { grid-template-columns: 1fr 96px 150px 84px 96px; }
 .btn.compact { height: 28px; padding: 0 11px; font-size: 12.5px; gap: 5px; flex: none; }
 .mini .row:first-child { min-height: 28px; gap: 8px; }
 .mini .row:first-child > b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* Lists of the large files and duplicate files screens */
+.found { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.foundbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; overflow: hidden; }
+.foundbar .seg { flex: none; }
+.foundbar .seg span { padding: 4px 11px; font-size: 12.5px; }
+.seg .dot { width: 8px; height: 8px; border-radius: 3px; }
+.seg span.none { opacity: 0.45; }
+.lhead, .lrow { display: grid; grid-template-columns: minmax(0, 1fr) 96px 92px 34px; gap: 12px; align-items: center; padding: 0 14px 0 16px; }
+.lhead { height: 34px; font-size: 12px; color: var(--faint); font-weight: 600; border-bottom: 1px solid var(--line); flex: none; }
+.lhead .r, .lrow .r { text-align: right; }
+.lhead .sort:hover { color: var(--ink); }
+.lhead .sort.on { color: var(--p); }
+.lhead .sort.on::after { content: " ↓"; }
+.lbody { flex: 1; min-height: 0; overflow-y: auto; }
+.lrow { height: 48px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.lrow:hover { background: var(--hover); }
+.lrow .who { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.lrow .who .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.lrow .grow { min-width: 0; }
+.lrow .nm { display: flex; align-items: center; gap: 8px; font-weight: 600; min-width: 0; }
+.lrow .nm > span:first-child, .lrow .path { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lrow .path { font-size: 12px; }
+.btn.ghost { border-color: transparent; background: transparent; height: 28px; padding: 0 7px; opacity: 0; }
+.lrow:hover .btn.ghost { opacity: 1; }
+.lbody .none, .box .none { padding: 26px; text-align: center; }
+.ghead { display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 16px; background: var(--hover); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 1; }
+.ghead .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.ghead > b:first-of-type { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ghead .sub { font-size: 12.5px; flex: none; }
+.ghead .tag, .ghead > b:last-child { flex: none; }
+.lrow.dupe { padding-left: 36px; }
+.comparing { display: grid; gap: 12px; padding: 34px 40px; }
+.comparing .bar.big { height: 12px; }

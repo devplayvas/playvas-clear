@@ -10,8 +10,8 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 |---|---|---|
 | Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: scan; treemap coloured by file kind or age, table and file-kind views; advice per entry; cleanup findings per folder; home overview with largest folders and growth since the previous scan |
 | Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: protected list, rules and removal engine; no screen yet |
-| Large files | Files ranked by size, type and last access time | Planned |
-| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | Planned |
+| Large files | Files ranked by size, filtered by type, ordered by size or age | In progress: read-only list |
+| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress: detection and read-only list of groups |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | Planned |
 | Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
 | Startup programs | Enable or disable startup entries; every change can be reverted | Planned |
@@ -63,6 +63,7 @@ All removal requests pass through a single engine that validates every path agai
 | [trash](https://github.com/ArturKovacs/trash) | 5.4 | MIT |
 | [serde](https://serde.rs/) | 1 | MIT / Apache-2.0 |
 | [toml](https://github.com/toml-rs/toml) | 0.8 | MIT / Apache-2.0 |
+| [BLAKE3](https://github.com/BLAKE3-team/BLAKE3) | 1.8 | CC0-1.0 / Apache-2.0 |
 | [windows](https://github.com/microsoft/windows-rs) | 0.62 | MIT / Apache-2.0 |
 | [drag](https://crates.io/crates/drag) | 2.1 (laboratory builds only) | MIT / Apache-2.0 |
 
@@ -105,7 +106,7 @@ bash scripts/selftest-win.sh          # runs the application with a hidden windo
 |---|---|
 | `src/` | User interface (React, TypeScript) |
 | `src-tauri/` | Application shell (Tauri, Rust) |
-| `crates/core/` | Scanning, treemap layout, protected list, cleanup rules and removal; independent of the user interface |
+| `crates/core/` | Scanning, treemap layout, large files, duplicate detection, protected list, cleanup rules and removal; independent of the user interface |
 | `crates/core/rules.toml` | Built-in cleanup rules |
 | `crates/probe/` | Command-line tool for measuring scan performance |
 | `scripts/` | Build and test scripts |

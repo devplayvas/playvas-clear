@@ -24,8 +24,8 @@ pub struct AppState {
 }
 
 /// The protected list and the cleanup rules, prepared for judging entries.
-struct Advisor {
-    guard: Guard,
+pub(crate) struct Advisor {
+    pub(crate) guard: Guard,
     profile: Option<PathBuf>,
     rules: Vec<Rule>,
     /// Directories cleanup rules cover: path, rule index, and whether the
@@ -51,7 +51,7 @@ impl Advisor {
     }
 }
 
-fn advisor(state: &State<'_, AppState>) -> Option<Arc<Advisor>> {
+pub(crate) fn advisor(state: &State<'_, AppState>) -> Option<Arc<Advisor>> {
     let mut slot = state.advisor.lock().ok()?;
     if slot.is_none() {
         *slot = Advisor::new().map(Arc::new);
@@ -466,7 +466,7 @@ pub fn overview(state: State<'_, AppState>, drive: String) -> Result<OverviewDto
     })
 }
 
-fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, String> {
+pub(crate) fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, String> {
     let scan = state.scan.lock().map_err(|e| e.to_string())?;
     scan.results
         .get(&location_key(drive))
@@ -474,7 +474,7 @@ fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, St
         .ok_or_else(|| "no scan result".to_string())
 }
 
-fn name_of(tree: &Tree, id: u32) -> String {
+pub(crate) fn name_of(tree: &Tree, id: u32) -> String {
     tree.name(id).to_string_lossy().into_owned()
 }
 

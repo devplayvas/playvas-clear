@@ -16,6 +16,9 @@ head -c 300000 /dev/zero > "$run_dir/sample/video.mp4"
 head -c 120000 /dev/zero > "$run_dir/sample/archive.zip"
 for i in $(seq 1 40); do head -c $((2000 + i * 300)) /dev/zero > "$run_dir/sample/photos/p$i.jpg"; done
 head -c 50000 /dev/zero > "$run_dir/sample/docs/deep/note.pdf"
+# One real duplicate, and one file of the same size with other content.
+cp "$run_dir/sample/video.mp4" "$run_dir/sample/docs/video copy.mp4"
+head -c 300000 /dev/urandom > "$run_dir/sample/docs/deep/other.mp4"
 # With --ui the real screen is driven (the target must be a drive root such
 # as 'C:\'); otherwise the commands are called directly.
 ui=()

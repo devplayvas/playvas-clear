@@ -1,6 +1,6 @@
 // Stand-in for the application core, used only when the user interface runs
 // in a plain browser during development. Never part of a release build.
-import type { Backend, Entry, ScanDone, ScanProgress, Tile } from "./api";
+import type { Backend, DupeGroup, Dupes, DupesProgress, Entry, FoundFile, ScanDone, ScanProgress, Tile } from "./api";
 
 interface MockNode {
   name: string;
@@ -189,7 +189,73 @@ export function mockBackend(): Backend {
   const done: ((event: ScanDone) => void)[] = [];
   let generation = 0;
   const finished: ScanDone[] = [];
+  const dupesProgress: ((event: DupesProgress) => void)[] = [];
+  const dupesDone: ((generation: number) => void)[] = [];
+  let dupes: Dupes | null = null;
+  let dupesRun = 0;
+  let dupesTimer: ReturnType<typeof setInterval> | undefined;
+  const folderOf = (id: number): string => {
+    const parts: string[] = [];
+    for (let at = nodes[id].parent; at >= 0; at = nodes[at].parent) parts.unshift(nodes[at].name.replace(/\\$/, ""));
+    return parts.join("\\");
+  };
+  const found = (id: number, drive: string): FoundFile => ({
+    drive,
+    name: nodes[id].name,
+    path: `${folderOf(id)}\\${nodes[id].name}`,
+    folder: folderOf(id),
+    size: nodes[id].size,
+    modified: stamp(id),
+    kind: nodes[id].kind,
+    protected: folderOf(id).includes("Windows"),
+  });
   return {
+    largeFiles: async (drive, kind) =>
+      nodes
+        .map((node, id) => ({ node, id }))
+        .filter(({ node }) => !node.dir && (kind === null || node.kind === kind))
+        .sort((a, b) => b.node.size - a.node.size)
+        .slice(0, 500)
+        .map(({ id }) => found(id, drive)),
+    dupesStart: async (drives) => {
+      dupesRun += 1;
+      const current = dupesRun;
+      clearInterval(dupesTimer);
+      let step = 0;
+      const total = 86 * GB;
+      dupesTimer = setInterval(() => {
+        step += 1;
+        dupesProgress.forEach((handler) => handler({ generation: current, step: step < 3 ? 1 : 2, read_bytes: (Math.min(step, 12) / 12) * total, total_bytes: total, seconds: step * 0.15 }));
+        if (step < 12 || new URLSearchParams(location.search).has("hold")) return;
+        clearInterval(dupesTimer);
+        const files = nodes.map((node, id) => ({ node, id })).filter(({ node }) => !node.dir).sort((a, b) => b.node.size - a.node.size);
+        const copy = (id: number, folder: string, name?: string, locked = false): FoundFile => ({ ...found(id, drives[0]), folder, name: name ?? nodes[id].name, path: `${folder}\\${name ?? nodes[id].name}`, protected: locked });
+        const groups: DupeGroup[] = [0, 3, 8, 14].map((at, index) => {
+          const { id, node } = files[at];
+          const members = [found(id, drives[0]), copy(id, "D:\\백업\\2025", `사본_${node.name}`)];
+          if (index === 0) members.push(copy(id, "C:\\Users\\user\\Downloads", node.name.replace(".", " (1).")));
+          if (index === 2) members.push(copy(id, "C:\\Users\\user\\OneDrive\\문서", undefined, true));
+          return { size: node.size, reclaimable: node.size * (members.length - 1), kind: node.kind, files: members };
+        });
+        groups.sort((a, b) => b.reclaimable - a.reclaimable);
+        dupes = { generation: current, drives, cancelled: false, skipped: 2, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0), groups, seconds: 1.8, finished_at: Date.now() };
+        dupesDone.forEach((handler) => handler(current));
+      }, 150);
+      return current;
+    },
+    dupesCancel: async () => {
+      clearInterval(dupesTimer);
+      dupesDone.forEach((handler) => handler(dupesRun));
+    },
+    dupesResult: async () => dupes,
+    onDupesProgress: async (handler) => {
+      dupesProgress.push(handler);
+      return () => dupesProgress.splice(dupesProgress.indexOf(handler), 1);
+    },
+    onDupesDone: async (handler) => {
+      dupesDone.push(handler);
+      return () => dupesDone.splice(dupesDone.indexOf(handler), 1);
+    },
     drives: async () => [
       { root: "C:\\", label: "로컬 디스크", file_system: "NTFS", total_bytes: 476 * GB, free_bytes: 64 * GB, kind: "fixed" },
       { root: "D:\\", label: "데이터", file_system: "NTFS", total_bytes: 1800 * GB, free_bytes: 600 * GB, kind: "fixed" },

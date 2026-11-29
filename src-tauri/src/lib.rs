@@ -1,5 +1,6 @@
 mod cleanup_cmd;
 mod commands;
+mod find_cmd;
 #[cfg(feature = "lab")]
 mod lab;
 
@@ -8,7 +9,8 @@ pub fn run() {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState::default())
-        .manage(cleanup_cmd::CleanupState::default());
+        .manage(cleanup_cmd::CleanupState::default())
+        .manage(find_cmd::FindState::default());
     #[cfg(not(feature = "lab"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         commands::drives,
@@ -25,6 +27,10 @@ pub fn run() {
         cleanup_cmd::cleanup_run,
         cleanup_cmd::cleanup_cancel,
         cleanup_cmd::history,
+        find_cmd::large_files,
+        find_cmd::dupes_start,
+        find_cmd::dupes_cancel,
+        find_cmd::dupes_result,
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -42,6 +48,10 @@ pub fn run() {
         cleanup_cmd::cleanup_run,
         cleanup_cmd::cleanup_cancel,
         cleanup_cmd::history,
+        find_cmd::large_files,
+        find_cmd::dupes_start,
+        find_cmd::dupes_cancel,
+        find_cmd::dupes_result,
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,

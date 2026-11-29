@@ -97,6 +97,30 @@ export async function runCommandSelftest(): Promise<boolean> {
       };
     }
     report.storedResults = (await api.results()).map((result) => result.drive);
+
+    // Large files and duplicates of the scanned directory.
+    const largest = await api.largeFiles(directory, null);
+    report.largest = largest.slice(0, 4).map((item) => `${item.name}: ${item.size}`);
+    report.largestSorted = largest.every((item, index) => index === 0 || largest[index - 1].size >= item.size);
+    report.largestImages = (await api.largeFiles(directory, 1)).length;
+    let dupesProgress = 0;
+    const stopDupes = await api.onDupesProgress(() => {
+      dupesProgress += 1;
+    });
+    await new Promise<void>((resolve) => {
+      void api.onDupesDone(() => resolve()).then(() => api.dupesStart([directory], 1));
+    });
+    stopDupes();
+    const dupes = await api.dupesResult();
+    report.dupes = dupes && {
+      groups: dupes.total_groups,
+      reclaimable: dupes.reclaimable,
+      skipped: dupes.skipped,
+      cancelled: dupes.cancelled,
+      members: dupes.groups.map((group) => group.files.map((item) => item.name).sort()),
+      seconds: Number(dupes.seconds.toFixed(2)),
+    };
+    report.dupesProgressEvents = dupesProgress;
     report.unknownDriveRejected = await api.node("no-such-drive", 0).then(
       () => false,
       () => true,
@@ -267,6 +291,50 @@ export async function runUiSelftest(): Promise<void> {
       press(menu("용량 분석", "Disk usage"));
       await pause(400);
       report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".treemap canvas")) && text(".crumb") === report.crumbsAfterHomeJump;
+    }
+    if (report.resultShown) {
+      // Large files, duplicates, and the back button of the mouse.
+      press(menu("큰 파일", "Large files"));
+      report.largeRows = (await waitFor(".lrow", 8_000)) ? document.querySelectorAll(".lrow").length : 0;
+      report.largeFirst = text(".lrow .nm") + " | " + text(".lrow b.num");
+      report.largeStatus = text(".statusbar");
+      press(menu("중복 파일", "Duplicates"));
+      await pause(500);
+      const shown = () => document.querySelector(".screen:not([hidden])");
+      press([...(shown()?.querySelectorAll(".foundbar .seg span") ?? [])][2]); // 100 MB or more
+      await pause(100);
+      report.dupesStarted = press(shown()?.querySelector(".head .btn.pri"));
+      beat("duplicates started");
+      const comparing = new Set<string>();
+      const limit = performance.now() + 45_000;
+      while (performance.now() < limit && !shown()?.querySelector(".group") && !shown()?.querySelector(".lbody .none")) {
+        const line = (shown()?.querySelector(".comparing")?.textContent ?? "").replace(/\s+/g, " ").trim();
+        if (line) comparing.add(line);
+        await pause(100);
+      }
+      report.dupesProgressTexts = comparing.size;
+      report.dupesLastProgress = [...comparing].pop() ?? "";
+      report.dupesFinished = Boolean(shown()?.querySelector(".group") || shown()?.querySelector(".lbody .none"));
+      if (report.dupesFinished) {
+        report.dupesGroupsShown = shown()?.querySelectorAll(".group").length ?? 0;
+        report.dupesHead = text(".screen:not([hidden]) .usage");
+        report.dupesFirstGroup = (shown()?.querySelector(".ghead")?.textContent ?? "").replace(/\s+/g, " ").trim();
+        report.dupesStatus = text(".statusbar");
+      } else {
+        press(shown()?.querySelector(".head .btn"));
+        await pause(1_500);
+        report.dupesCancelled = !shown()?.querySelector(".comparing");
+      }
+      const back = () => {
+        for (const type of ["mousedown", "mouseup"]) window.dispatchEvent(new MouseEvent(type, { button: 3, bubbles: true, cancelable: true }));
+      };
+      const screens: string[] = [];
+      for (let step = 0; step < 3; step += 1) {
+        back();
+        await pause(300);
+        screens.push(text(".side a.on"));
+      }
+      report.backButtonTrail = screens;
     }
     report.ok = Boolean(report.resultShown);
   } catch (error) {

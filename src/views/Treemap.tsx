@@ -10,6 +10,10 @@ export const KIND_COLORS = ["#7c5cff", "#22b8cf", "#e64980", "#12b886", "#f59f00
 export const AGE_COLORS = ["#8fb4e8", "#5cc0b0", "#b8cc52", "#f2b134", "#ee7f3b", "#d9534f"];
 const AGE_DAYS = [30, 182, 365, 730, 1460];
 const AGE_UNKNOWN = "#8792a4";
+// Folders whose contents are drawn inside them, by depth. They carry no
+// kind or age colour, so that colour always refers to what the legend says.
+const CONTAINERS = ["#2b3750", "#35425c", "#3f4d68", "#49587a"];
+const BORDER = "rgba(9,13,24,0.55)";
 const FONT = '12px "Segoe UI", "Malgun Gothic", sans-serif';
 const FONT_BOLD = `600 ${FONT}`;
 
@@ -80,10 +84,14 @@ export function paintTiles(context: CanvasRenderingContext2D, tiles: Tile[], wid
     const isOpen = tile.dir && opened.has(tile.id);
     const merged = tile.id < 0;
     const base = colorBy === "age" ? (merged ? AGE_UNKNOWN : ageColor(tile.modified, now)) : KIND_COLORS[tile.kind];
-    context.fillStyle = merged ? shade(base, 0.45) : isOpen ? shade(base, -0.58) : tile.dir ? shade(base, -0.2) : base;
-    // A hairline gap instead of an outline separates neighbouring tiles.
-    const gap = w > 3 && h > 3 ? 0.5 : 0;
+    context.fillStyle = isOpen ? CONTAINERS[Math.min(tile.depth, CONTAINERS.length - 1)] : merged ? shade(base, 0.45) : tile.dir ? shade(base, -0.2) : base;
+    // Top-level blocks are set apart by a gap; everything else by a line.
+    const gap = tile.depth === 0 && w > 8 && h > 8 ? 2 : 0;
     context.fillRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
+    if (gap === 0 && w > 2 && h > 2) {
+      context.strokeStyle = BORDER;
+      context.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
     const mark = tile.unreadable ? "⚠ " : "";
     if (isOpen) {
       if (w > 46 && h > 18) {

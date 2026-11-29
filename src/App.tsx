@@ -1,18 +1,20 @@
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "./i18n";
 import type { TextKey } from "./i18n";
 import { Icon } from "./icons";
 import type { IconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
+import { Dupes } from "./views/Dupes";
 import { Home } from "./views/Home";
+import { Large } from "./views/Large";
 import { Settings } from "./views/Settings";
 import "./styles.css";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "home" | "analyze" | "settings" | "lab";
+type View = "home" | "analyze" | "large" | "dupes" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -31,8 +33,8 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
     group: "groupClean",
     items: [
       { key: "diskClean", icon: "clean" },
-      { key: "bigFiles", icon: "big" },
-      { key: "duplicates", icon: "dup" },
+      { key: "bigFiles", icon: "big", view: "large" },
+      { key: "duplicates", icon: "dup", view: "dupes" },
       { key: "organize", icon: "folder" },
     ],
   },
@@ -55,14 +57,62 @@ function App() {
   // A request from the home screen to show a drive (and folder) on the disk
   // usage screen; the counter makes repeated requests distinct.
   // What the status bar shows; set by the screen that is visible.
-  const [status, setStatus] = useState<string[]>([]);
+  const [status, setStatus] = useState<Partial<Record<View, string[]>>>({});
+  // One setter per screen, each of them stable, so that a hidden screen
+  // cannot overwrite what the visible one reports.
+  const report = useMemo(() => {
+    const of = (screen: View) => (parts: string[]) => setStatus((current) => ({ ...current, [screen]: parts }));
+    return { analyze: of("analyze"), large: of("large"), dupes: of("dupes") };
+  }, []);
   const [jump, setJump] = useState<{ drive: string; folder?: number; scan?: boolean; request: number } | null>(null);
+
+  // Screens shown before the current one, and the folder trail of the disk
+  // usage screen: the back button of the mouse and Alt+Left step through both.
+  const trail = useRef<View[]>([]);
+  const analyzeBack = useRef<(() => boolean) | null>(null);
+  const go = (next: View) => {
+    if (next === view) return;
+    trail.current = [...trail.current, view].slice(-50);
+    setView(next);
+  };
+  const stepBack = useRef(() => {});
+  stepBack.current = () => {
+    if (view === "analyze" && analyzeBack.current?.()) return;
+    const previous = trail.current.pop();
+    if (previous) setView(previous);
+  };
+  useEffect(() => {
+    // Button 3 is the "back" side button; the web view must not act on it itself.
+    const onMouse = (event: MouseEvent) => {
+      if (event.button !== 3 && event.button !== 4) return;
+      event.preventDefault();
+      if (event.type === "mouseup" && event.button === 3) stepBack.current();
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.shiftKey || event.code !== "ArrowLeft") return;
+      event.preventDefault();
+      stepBack.current();
+    };
+    window.addEventListener("mousedown", onMouse);
+    window.addEventListener("mouseup", onMouse);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onMouse);
+      window.removeEventListener("mouseup", onMouse);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, []);
+
+  const scanDrive = (drive: string) => {
+    setJump((current) => ({ drive, scan: true, request: (current?.request ?? 0) + 1 }));
+    go("analyze");
+  };
 
   const entry = (item: Item) => (
     <a
       key={item.key}
       className={item.view === view ? "on" : item.view ? "" : "off"}
-      onClick={() => item.view && setView(item.view)}
+      onClick={() => item.view && go(item.view)}
     >
       <Icon name={item.icon} />
       {t(item.key)}
@@ -91,14 +141,23 @@ function App() {
               visible
               onOpen={(drive, folder, scan) => {
                 setJump((current) => ({ drive, folder, scan, request: (current?.request ?? 0) + 1 }));
-                setView("analyze");
+                go("analyze");
               }}
             />
           </div>
         )}
         {/* Kept mounted so that scan results survive a visit to another screen. */}
         <div className="screen" hidden={view !== "analyze"}>
-          <Analyze visible={view === "analyze"} jump={jump} onStatus={setStatus} />
+          <Analyze visible={view === "analyze"} jump={jump} onStatus={report.analyze} backRef={analyzeBack} />
+        </div>
+        {view === "large" && (
+          <div className="screen">
+            <Large onScan={scanDrive} onStatus={report.large} />
+          </div>
+        )}
+        {/* Kept mounted so that a comparison keeps reporting while another screen is shown. */}
+        <div className="screen" hidden={view !== "dupes"}>
+          <Dupes visible={view === "dupes"} onScan={scanDrive} onStatus={report.dupes} />
         </div>
         {view === "settings" && (
           <div className="screen">
@@ -115,7 +174,7 @@ function App() {
       </main>
       </div>
       <footer className="statusbar num">
-        {(view === "analyze" ? status : []).map((part) => (
+        {(status[view] ?? []).map((part) => (
           <span key={part}>{part}</span>
         ))}
       </footer>
