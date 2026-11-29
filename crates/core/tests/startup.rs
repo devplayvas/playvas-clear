@@ -447,7 +447,7 @@ fn startup_folders_are_listed_and_switched_by_file_name() {
     let (user_folder, common_folder) = (dir.path().join("user"), dir.path().join("common"));
     std::fs::create_dir_all(user_folder.join("a folder")).unwrap();
     std::fs::create_dir_all(&common_folder).unwrap();
-    for file in [user_folder.join("wsl-autostart.vbs"), user_folder.join("desktop.ini"), user_folder.join("Tool.lnk"), common_folder.join("Shared.lnk")] {
+    for file in [user_folder.join("sync-notes.vbs"), user_folder.join("desktop.ini"), user_folder.join("Tool.lnk"), common_folder.join("Shared.lnk")] {
         std::fs::write(file, b"x").unwrap();
     }
     let places = Places::windows(Some(user_folder.clone()), Some(common_folder));
@@ -456,15 +456,15 @@ fn startup_folders_are_listed_and_switched_by_file_name() {
 
     let entries = startup::list(&memory, &places, &variable);
     let names: Vec<(&str, Scope, State)> = entries.iter().map(|entry| (entry.key.name.as_str(), entry.key.scope, entry.state)).collect();
-    assert_eq!(names, vec![("Tool.lnk", Scope::User, State::Disabled), ("wsl-autostart.vbs", Scope::User, State::Enabled), ("Shared.lnk", Scope::Machine, State::Enabled)]);
-    assert_eq!(find(&entries, "wsl-autostart.vbs").target.as_deref(), Some(user_folder.join("wsl-autostart.vbs").as_path()));
+    assert_eq!(names, vec![("Tool.lnk", Scope::User, State::Disabled), ("sync-notes.vbs", Scope::User, State::Enabled), ("Shared.lnk", Scope::Machine, State::Enabled)]);
+    assert_eq!(find(&entries, "sync-notes.vbs").target.as_deref(), Some(user_folder.join("sync-notes.vbs").as_path()));
 
-    let key = Key { scope: Scope::User, source: Source::Folder, name: "wsl-autostart.vbs".to_string() };
+    let key = Key { scope: Scope::User, source: Source::Folder, name: "sync-notes.vbs".to_string() };
     let change = startup::set_enabled(&memory, &places, &key, None, false, UNIX_EPOCH).unwrap().unwrap();
-    assert_eq!(memory.bytes(&places.user_approved, "StartupFolder", "wsl-autostart.vbs").map(|bytes| bytes[0]), Some(3));
-    assert!(user_folder.join("wsl-autostart.vbs").is_file());
+    assert_eq!(memory.bytes(&places.user_approved, "StartupFolder", "sync-notes.vbs").map(|bytes| bytes[0]), Some(3));
+    assert!(user_folder.join("sync-notes.vbs").is_file());
     startup::restore(&memory, &places, &change).unwrap();
-    assert_eq!(memory.bytes(&places.user_approved, "StartupFolder", "wsl-autostart.vbs"), None);
+    assert_eq!(memory.bytes(&places.user_approved, "StartupFolder", "sync-notes.vbs"), None);
 
     let gone = Key { scope: Scope::User, source: Source::Folder, name: "desktop.ini.bak".to_string() };
     assert_eq!(startup::set_enabled(&memory, &places, &gone, None, false, UNIX_EPOCH), Err(Refusal::Missing));
