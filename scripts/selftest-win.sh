@@ -21,7 +21,7 @@ head -c 50000 /dev/zero > "$run_dir/sample/docs/deep/note.pdf"
 # One real duplicate, and one file of the same size with other content.
 cp "$run_dir/sample/video.mp4" "$run_dir/sample/docs/video copy.mp4"
 head -c 300000 /dev/urandom > "$run_dir/sample/docs/deep/other.mp4"
-# A made-up user profile for disk cleanup: caches to remove, old and recent
+# A made-up user profile for cache cleanup: caches to remove, old and recent
 # temporary files and downloads, and files that must survive.
 profile="$run_dir/profile"
 me="$profile/Users/me"
@@ -48,7 +48,7 @@ win_profile="$win_temp\\playvas-clear-selftest\\profile"
 powershell.exe -NoProfile -Command "\$old = (Get-Date).AddDays(-200); foreach (\$path in '$win_profile\\Users\\me\\AppData\\Local\\Temp\\old.tmp', '$win_profile\\Users\\me\\AppData\\Local\\Temp\\old-job\\part.tmp', '$win_profile\\Users\\me\\Downloads\\old-setup.exe') { \$item = Get-Item -LiteralPath \$path; \$item.CreationTime = \$old; \$item.LastWriteTime = \$old }" </dev/null
 
 # With --ui the real screen is driven (the target must be a drive root such
-# as 'C:\') and nothing is removed. With --clean the disk cleanup screen is
+# as 'C:\') and nothing is removed. With --clean the cache cleanup screen is
 # driven through a removal in the made-up profile. Otherwise the commands
 # are called directly, including removal in the sample tree and the profile.
 mode=()

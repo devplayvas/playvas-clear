@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { OrgItem, OrgList, OrgPlace, OrgRefused, OrgSummary } from "../api";
 import { count, size } from "../format";
@@ -520,8 +520,9 @@ export function Organize({ visible, backRef }: Props) {
           ) : (
             <div className="crumb addr" onClick={() => list && setAddressing({ pane: index, value: list.path })}>
               {list?.crumbs.map((crumb, at) => (
+                <Fragment key={crumb.path}>
+                {at > 0 && <i className="sep" />}
                 <span
-                  key={crumb.path}
                   className={at === list.crumbs.length - 1 ? "cur" : ""}
                   title={crumb.name}
                   onClick={(event) => {
@@ -531,6 +532,7 @@ export function Organize({ visible, backRef }: Props) {
                 >
                   {crumb.name}
                 </span>
+                </Fragment>
               ))}
             </div>
           )}

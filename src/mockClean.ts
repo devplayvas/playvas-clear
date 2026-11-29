@@ -1,4 +1,4 @@
-// Stand-in for disk cleanup, removal and history, used only when the user
+// Stand-in for cache cleanup, removal and history, used only when the user
 // interface runs in a plain browser during development.
 import type { Backend, CleanItem, RemoveProgress, RemoveResult, RemoveSource, RemovedItem } from "./api";
 

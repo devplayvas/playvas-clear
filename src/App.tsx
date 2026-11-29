@@ -52,6 +52,7 @@ const FOOT: Item[] = [
 
 function App() {
   const [view, setView] = useState<View>("analyze");
+  const [opened, setOpened] = useState(false);
   // What the status bar shows; set by the screen that is visible.
   const [status, setStatus] = useState<Partial<Record<View, string[]>>>({});
   // One setter per screen, each of them stable, so that a hidden screen
@@ -60,14 +61,12 @@ function App() {
     const of = (screen: View) => (parts: string[]) => setStatus((current) => ({ ...current, [screen]: parts }));
     return { analyze: of("analyze"), clean: of("clean") };
   }, []);
-  // A request from the disk usage screen to show a cleanup rule on the disk cleanup screen.
-  const [cleanFocus, setCleanFocus] = useState<{ rule: string; request: number } | null>(null);
-
   // The back button of the mouse and Alt+Left step back through the folders
   // visited on the screen that is shown. They never change the screen.
   const analyzeBack = useRef<(() => boolean) | null>(null);
   const organizeBack = useRef<(() => boolean) | null>(null);
   const go = (next: View) => {
+    if (next === "programs") setOpened(true);
     if (next !== view) setView(next);
   };
   const stepBack = useRef(() => {});
@@ -141,23 +140,20 @@ function App() {
             visible={view === "analyze"}
             onStatus={report.analyze}
             backRef={analyzeBack}
-            onClean={(rule) => {
-              if (rule) setCleanFocus((current) => ({ rule, request: (current?.request ?? 0) + 1 }));
-              go("clean");
-            }}
           />
         </div>
         {/* Kept mounted so that what was found and selected survives a visit to another screen. */}
         <div className="screen" hidden={view !== "clean"}>
-          <Clean visible={view === "clean"} onStatus={report.clean} focus={cleanFocus} />
+          <Clean visible={view === "clean"} onStatus={report.clean} />
         </div>
         {/* Kept mounted so that the folders that are open stay open. */}
         <div className="screen" hidden={view !== "organize"}>
           <Organize visible={view === "organize"} backRef={organizeBack} />
         </div>
-        {view === "programs" && (
-          <div className="screen">
-            <Programs />
+        {/* Read when first opened; kept mounted so that a removal under way is still followed. */}
+        {opened && (
+          <div className="screen" hidden={view !== "programs"}>
+            <Programs visible={view === "programs"} />
           </div>
         )}
         {view === "startup" && (

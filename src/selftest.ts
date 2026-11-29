@@ -367,7 +367,7 @@ export async function runCommandSelftest(): Promise<boolean> {
         await invoke("lab_programs_clear");
       }
 
-      // Disk cleanup against the made-up profile.
+      // Cache cleanup against the made-up profile.
       const found = await api.cleanupScan();
       const chosen = found.items.filter((item) => item.running.length === 0);
       const pages = await api.cleanupFiles(chosen[0].id, chosen[0].locations[0].index, 0, 3);
@@ -576,7 +576,7 @@ export async function runUiSelftest(): Promise<void> {
       report.statusBar = text(".statusbar");
 
       // Large files of the folder that is shown, then of the whole drive.
-      press(tab(2));
+      press(tab(1));
       await waitFor(".lrow.pick, .lbody .none", 8_000);
       await pause(300);
       report.largeInFolder = { rows: all(".lrow.pick").length, crumb: text(".crumb .cur"), status: text(".statusbar") };
@@ -584,7 +584,7 @@ export async function runUiSelftest(): Promise<void> {
       await pause(200);
       press(all(".crumb span")[0]);
       await pause(400);
-      press(tab(2));
+      press(tab(1));
       report.largeRows = (await waitFor(".lrow.pick", 8_000)) ? all(".lrow.pick").length : 0;
       await pause(300);
       report.largeFirst = `${text(".lrow .nm")} | ${text(".lrow b.num")}`;
@@ -646,17 +646,12 @@ export async function runUiSelftest(): Promise<void> {
       const mapEntryFound = press(mapEntry);
       await pause(900);
       report.pointerMenu = { webMenuSuppressed, entries, closedByEscape, checkedByMenu, clipboard: copied, mapEntryFound, shownOnMap: [flat(all(".bigtabs > span.on")[0]), text(".info .nm")] };
-      press(tab(2));
+      press(tab(1));
       await waitFor(".lrow.pick", 5_000);
 
-      // Cleanable folders, and the way to the disk cleanup screen. What
-      // that screen lists is real: the confirmation window is cancelled.
-      if (press(all(".bigtabs > span:not(.none)").find((element) => element === tab(1)))) {
-        report.cleanableTab = (await waitFor(".listact", 3_000)) ? all(".it.go").length : 0;
-        press(document.querySelector(".listact .btn"));
-      } else {
-        press(menu("디스크 정리", "Disk cleanup"));
-      }
+      // The cache cleanup screen. What it lists is real: the confirmation
+      // window is cancelled.
+      press(menu("캐시 정리", "Cache cleanup"));
       const shown = () => document.querySelector(".screen:not([hidden])");
       const cleanShown = await waitFor(".screen:not([hidden]) .crow, .screen:not([hidden]) .empty", 30_000);
       await pause(300);
@@ -683,7 +678,7 @@ export async function runUiSelftest(): Promise<void> {
       press(menu("용량 분석", "Disk usage"));
       await pause(300);
       report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".bigtabs"));
-      press(tab(3));
+      press(tab(2));
       await pause(400);
       const pane = () => document.querySelector(".tabpane:not([hidden])");
       press(pane()?.querySelectorAll(".foundbar .seg")[1]?.querySelectorAll("span")[2]); // 100 MB or more
@@ -701,7 +696,7 @@ export async function runUiSelftest(): Promise<void> {
       report.dupesFinished = Boolean(pane()?.querySelector(".group") || pane()?.querySelector(".lbody .none"));
       if (report.dupesFinished) {
         report.dupesGroupsShown = pane()?.querySelectorAll(".group").length ?? 0;
-        report.dupesTab = flat(tab(3));
+        report.dupesTab = flat(tab(2));
         report.dupesFirstGroup = flat(pane()?.querySelector(".ghead"));
         report.dupesChecked = pane()?.querySelectorAll(".chk:checked").length ?? 0;
         report.dupesStatus = text(".statusbar");
@@ -806,7 +801,7 @@ export async function runUiSelftest(): Promise<void> {
 }
 
 /**
- * Drives the disk cleanup screen through a whole removal. Only used with a
+ * Drives the cache cleanup screen through a whole removal. Only used with a
  * made-up profile (`PLAYVAS_CLEAR_SANDBOX`); refuses to run without one.
  */
 export async function runCleanSelftest(): Promise<void> {
@@ -838,7 +833,7 @@ export async function runCleanSelftest(): Promise<void> {
   try {
     if (!sandbox) throw new Error("no made-up profile; nothing was touched");
     await waitFor(".drives .mini", 10_000);
-    press(menu("디스크 정리", "Disk cleanup"));
+    press(menu("캐시 정리", "Cache cleanup"));
     report.listShown = await waitFor(".screen:not([hidden]) .crow", 30_000);
     await pause(300);
     report.rows = rows();

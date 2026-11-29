@@ -6,6 +6,7 @@ import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
 import { count, size } from "../format";
 import { t } from "../i18n";
+import { Icon } from "../icons";
 import type { TextKey } from "../i18n";
 
 type SortKey = "name" | "publisher" | "installed" | "size";
@@ -25,7 +26,7 @@ function badge(name: string): string {
  * registered, after a confirmation that shows what will run; nothing is
  * removed by this application itself.
  */
-export function Programs() {
+export function Programs({ visible }: { visible: boolean }) {
   const [list, setList] = useState<ProgramList | null>(null);
   /** The list could not be read; that is not the same as an empty list. */
   const [unread, setUnread] = useState(false);
@@ -36,29 +37,22 @@ export function Programs() {
   const [asked, setAsked] = useState<Program | null>(null);
   /** The list the program asked about was shown in. A list that arrives later does not change what was confirmed. */
   const askedIn = useRef(0);
-  const [stage, setStage] = useState<"ask" | "starting" | "running">("ask");
+  const [stage, setStage] = useState<"ask" | "starting" | "running" | "done">("ask");
   /** What has to be confirmed separately, and what was. */
   const cautions = ([["personal", "keepsPersonal", "keepsPersonalNote"], ["synced", "synced", "syncedNote"]] as const).filter(([kind]) => asked?.[kind]);
   const [confirmed, setConfirmed] = useState<string[]>([]);
   const cleared = cautions.every(([kind]) => confirmed.includes(kind));
   /** The last program that was not removed. */
   const [mark, setMark] = useState<{ id: string; text: TextKey } | null>(null);
+  /** Removed after its window was closed; told above the list. */
+  const [finished, setFinished] = useState<string[]>([]);
+  /** The programs whose uninstallers were started; they may be off the list by the time that matters. */
+  const started = useRef(new Map<string, { name: string; publisher: string; at: number }>());
+  const state = useRef({ asked });
+  state.current = { asked };
   /** Programs whose window was closed before they were gone. */
   const [waiting, setWaiting] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    void backend.then(async (api) => {
-      const found = await api.programsList().catch(() => null);
-      if (!active) return;
-      setList(found);
-      setUnread(found === null);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
 
   const all = useMemo(() => list?.programs ?? [], [list]);
   const plain = useMemo(() => all.filter((program) => program.lock !== "system"), [all]);
@@ -79,31 +73,69 @@ export function Programs() {
   const sortBy = (key: SortKey) => setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: key === "size" || key === "installed" }));
   const heading = (key: SortKey) => `sort${sort.key === key ? (sort.down ? " on" : " on up") : ""}`;
 
+  /** Reads the list. Of several answers on their way only the latest counts. */
+  const round = useRef(0);
+  const reading = useRef<Promise<ProgramList | null> | null>(null);
+  const read = (): Promise<ProgramList | null> => {
+    const mine = ++round.current;
+    const answer = backend.then((api) => api.programsList()).catch(() => null);
+    const told = answer.then((now) => {
+      if (mine === round.current) {
+        reading.current = null;
+        setUnread(now === null);
+        setList(now);
+        // Installed again in the meantime.
+        if (now) setFinished((done) => done.filter((name) => !now.programs.some((program) => program.name === name)));
+      }
+      return now;
+    });
+    reading.current = told;
+    return told;
+  };
   /** Reads the list again, unless a confirmation is open: what it shows must stay what would be run. */
   const open = useRef(false);
   open.current = asked !== null;
   const reload = async () => {
-    if (open.current) return;
-    const now = await (await backend).programsList().catch(() => null);
-    setUnread(now === null);
-    setList(now);
+    if (!open.current) await read();
   };
+  const shown = useRef(visible);
+  shown.current = visible;
   const again = useRef(reload);
   again.current = reload;
   // Back from the window of an uninstaller, or from anywhere else.
   useEffect(() => {
-    const onFocus = () => void again.current();
+    const onFocus = () => void (shown.current && again.current());
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, []);
 
-  const ask = (program: Program) => {
-    if (asked || !list) return;
-    askedIn.current = list.revision;
-    setConfirmed([]);
-    setMark(null);
-    setStage("ask");
-    setAsked(program);
+  // Read when shown, also again after a visit to another screen. What was
+  // told above the list has been seen when the screen is left.
+  useEffect(() => {
+    if (!visible) return;
+    void again.current();
+    return () => setFinished([]);
+  }, [visible]);
+
+  const asking = useRef(false);
+  const ask = async (program: Program) => {
+    if (open.current || asking.current) return;
+    asking.current = true;
+    try {
+      // While the list is being read, what it will show is asked about.
+      let now = list;
+      while (reading.current) now = await reading.current;
+      const found = now?.programs.find((other) => other.id === program.id);
+      if (!now || !found || found.lock !== null || !shown.current) return;
+      askedIn.current = now.revision;
+      open.current = true;
+      setConfirmed([]);
+      setMark(null);
+      setStage("ask");
+      setAsked(found);
+    } finally {
+      asking.current = false;
+    }
   };
   const leave = () => {
     open.current = false;
@@ -115,7 +147,9 @@ export function Programs() {
   const close = () => {
     if (stage === "starting") return;
     if (asked && stage === "running") setWaiting((current) => [...current.filter((id) => id !== asked.id), asked.id]);
+    const done = stage === "done";
     leave();
+    if (done) void again.current();
   };
   // Registered once and reading the latest state; see `ContextMenu`.
   const shut = useRef(close);
@@ -140,14 +174,33 @@ export function Programs() {
     const look = async () => {
       const api = await backend;
       for (const id of watched.split("\n")) {
-        const gone = await api.programsGone(id).catch(() => false);
+        const gone = () => api.programsGone(id).catch(() => false);
+        // Given up after a while: the uninstaller was probably cancelled.
+        if (id !== current && Date.now() - (started.current.get(id)?.at ?? 0) > 10 * 60_000) {
+          setWaiting((ids) => ids.filter((other) => other !== id));
+          continue;
+        }
+        if (!(await gone())) continue;
+        // An update takes a registration away for a moment, too.
+        await new Promise((done) => setTimeout(done, 1500));
         if (!active) return;
-        if (!gone) continue;
+        if (!(await gone())) continue;
+        // The list must not change under a confirmation of another program.
+        if (state.current.asked && state.current.asked.id !== id) continue;
+        const now = await read();
+        if (!active) return;
+        const known = started.current.get(id);
+        if (!now || !known) continue;
+        // The window may have been closed by now.
+        const inWindow = state.current.asked?.id === id;
         setWaiting((ids) => ids.filter((other) => other !== id));
-        setList((shown) => shown && { ...shown, programs: shown.programs.filter((program) => program.id !== id) });
-        if (id === current) leave();
+        if (now.programs.some((program) => program.name === known.name && program.publisher === known.publisher)) {
+          // Still installed, registered under another key.
+          if (inWindow) leave();
+        } else if (inWindow) setStage("done");
+        else setFinished((done) => [...done, known.name]);
       }
-      timer = window.setTimeout(() => void look(), 1000);
+      if (active) timer = window.setTimeout(() => void look(), 1000);
     };
     void look();
     return () => {
@@ -161,6 +214,7 @@ export function Programs() {
     setStage("starting");
     try {
       await (await backend).programsUninstall(askedIn.current, asked.id, confirmed);
+      started.current.set(asked.id, { name: asked.name, publisher: asked.publisher, at: Date.now() });
       setStage("running");
     } catch (reason) {
       const texts: Record<string, TextKey> = { declined: "startDeclined", busy: "startBusy", changed: "startChanged" };
@@ -199,6 +253,12 @@ export function Programs() {
         </div>
         <input className="findbox" value={query} placeholder={t("findName")} spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
         <span className="sp" />
+        {finished.length > 0 && (
+          <span className="donetag" title={finished.join(" · ")}>
+            <Icon name="check" />
+            {t("uninstalled")} <b>{finished.join(" · ")}</b>
+          </span>
+        )}
       </div>
       <div className="cont" inert={asked !== null}>
         {unread && <div className="card empty sub">{t("unread")}</div>}
@@ -243,7 +303,7 @@ export function Programs() {
                     {waiting.includes(program.id) && mark?.id !== program.id && <span className="tag warn">{t("notUninstalled")}</span>}
                     {mark?.id === program.id && <span className="tag warn">{t(mark.text)}</span>}
                   </span>
-                  <button className="btn unbtn" disabled={program.lock !== null} onClick={() => ask(program)}>
+                  <button className="btn unbtn" disabled={program.lock !== null} onClick={() => void ask(program)}>
                     {t("uninstall")}
                   </button>
                 </div>
@@ -287,11 +347,17 @@ export function Programs() {
                 );
               })}
             <div className="askbtns">
-              {stage !== "ask" && <span className="sub pending">{t("uninstalling")}</span>}
+              {(stage === "starting" || stage === "running") && <span className="sub pending">{t("uninstalling")}</span>}
+              {stage === "done" && (
+                <span className="donetag pending">
+                  <Icon name="check" />
+                  {t("uninstalled")}
+                </span>
+              )}
               <button className="btn" autoFocus disabled={stage === "starting"} onClick={close}>
-                {t(stage === "running" ? "closeWindow" : "cancel")}
+                {t(stage === "running" || stage === "done" ? "closeWindow" : "cancel")}
               </button>
-              {stage !== "running" && (
+              {(stage === "ask" || stage === "starting") && (
                 <button className="btn pri" disabled={stage !== "ask" || !cleared} onClick={() => void run()}>
                   {t("runUninstaller")}
                 </button>

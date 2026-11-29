@@ -8,8 +8,8 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 
 | Area | Description | Status |
 |---|---|---|
-| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: one screen per drive with tabs for the map, cleanable folders, large files and duplicates; treemap coloured by file kind or age, table and file-kind views; advice per entry; growth since the previous scan |
-| Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files, and for old downloads other than documents; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
+| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: one screen per drive with tabs for the map, large files and duplicates; treemap coloured by file kind or age, table and file-kind views; advice per entry; growth since the previous scan |
+| Cache cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files, and for old downloads other than documents; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
 | Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented as a tab of the disk usage screen: the largest files below the folder that is shown, selection, confirmation and removal to the Recycle Bin |
 | Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress, as a tab of the disk usage screen: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
@@ -106,7 +106,7 @@ Setting `PC_LAB=1` builds an edition with experimental screens and an automated 
 ```bash
 PC_LAB=1 pnpm build:win --no-bundle
 bash scripts/selftest-win.sh          # runs the application with a hidden window and prints a report
-bash scripts/selftest-win.sh --clean  # drives the disk cleanup screen through a removal in a made-up profile
+bash scripts/selftest-win.sh --clean  # drives the cache cleanup screen through a removal in a made-up profile
 ```
 
 ## Repository layout

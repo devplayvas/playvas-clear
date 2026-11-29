@@ -1,4 +1,4 @@
-//! Disk cleanup commands.
+//! Cache cleanup commands.
 //!
 //! The user interface never names a path to remove. It selects rules and
 //! locations by id and index from the last scan the core performed, and the

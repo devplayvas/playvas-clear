@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Advice, Children, Cleanable, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
+import type { Advice, Children, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
 import { Dupes } from "./Dupes";
 import { Large } from "./Large";
 import { count, percent, size } from "../format";
@@ -109,13 +109,11 @@ interface Props {
   onStatus: (parts: string[]) => void;
   /** Receives a function that steps back to the folder shown before and tells whether there was one. */
   backRef: { current: (() => boolean) | null };
-  /** Opens the disk cleanup screen, at a cleanup rule if one is given. */
-  onClean: (rule: string | null) => void;
 }
 
-type Tab = "map" | "cleanable" | "large" | "dupes";
+type Tab = "map" | "large" | "dupes";
 
-export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
+export function Analyze({ visible, onStatus, backRef }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -143,7 +141,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
   const [largeStatus, setLargeStatus] = useState<string[]>([]);
   const [dupesStatus, setDupesStatus] = useState<string[]>([]);
   const [dupesBytes, setDupesBytes] = useState<number | null>(null);
-  const [cleanable, setCleanable] = useState<Cleanable[]>([]);
   const [colorBy, setColorBy] = useState<ColorBy>("kind");
 
   const generation = useRef(0);
@@ -285,21 +282,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
     };
   }, [ready, root, selected, scanId]);
 
-  useEffect(() => {
-    if (!ready || !root) {
-      setCleanable([]);
-      return;
-    }
-    let active = true;
-    void backend.then(async (api) => {
-      const found = await api.cleanable(root, dir).catch(() => []);
-      if (active) setCleanable(found);
-    });
-    return () => {
-      active = false;
-    };
-  }, [ready, root, dir, scanId]);
-
   // What grew since the previous scan of this drive.
   useEffect(() => {
     setOverview(null);
@@ -411,25 +393,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
   const trail = detail && selected !== null && shownAt >= 0 ? detail.crumbs.slice(shownAt + 1) : [];
   const trailShown = trail.slice(-3);
   const shown = detail ?? info;
-  // Only folders a rule covers as a whole count as space that can be freed.
-  // One row per rule: its locations added up, the largest one first.
-  const cleanableGroups = useMemo(() => {
-    const groups = new Map<string, { name: string; items: Cleanable[]; size: number }>();
-    for (const item of cleanable) {
-      const name = localized(item.name);
-      const group = groups.get(name) ?? { name, items: [], size: 0 };
-      group.items.push(item);
-      group.size += item.size;
-      groups.set(name, group);
-    }
-    return [...groups.values()].sort((a, b) => b.size - a.size);
-  }, [cleanable]);
-  const freeable = cleanable.filter((item) => item.whole && item.level === "safe").reduce((sum, item) => sum + item.size, 0);
-  // Nothing cleanable in this folder: back to the map.
-  useEffect(() => {
-    if (tab === "cleanable" && cleanableGroups.length === 0) setTab("map");
-  }, [tab, cleanableGroups]);
-
   return (
     <>
       {/* Before a scan the drive cards below carry the same choices. */}
@@ -566,10 +529,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
                 <span className={tab === "map" ? "on" : ""} onClick={() => setTab("map")}>
                   {t("tabMap")}
                 </span>
-                <span className={tab === "cleanable" ? "on" : cleanableGroups.length === 0 ? "none" : ""} onClick={() => cleanableGroups.length > 0 && setTab("cleanable")}>
-                  {t("cleanable")}
-                  {freeable > 0 && <i className="num">{size(freeable)}</i>}
-                </span>
                 <span className={tab === "large" ? "on" : ""} onClick={() => setTab("large")}>
                   {t("bigFiles")}
                 </span>
@@ -582,27 +541,39 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
                 <Icon name="back" />
               </button>
               <div className="crumb">
-                {folded.map((crumb, index) =>
-                  crumb === null ? (
-                    <span key="fold" className="fold" onClick={() => open(crumbs[crumbs.length - 4].id)}>
+                {folded.map((crumb, index) => (
+                  <Fragment key={crumb?.id ?? "fold"}>
+                    {index > 0 && <i className="sep" />}
+                    {crumb === null ? (
+                      <span className="crumbmore" onClick={() => open(crumbs[crumbs.length - 4].id)}>
+                        …
+                      </span>
+                    ) : (
+                      <span className={`${index === 0 ? "root" : ""}${index === folded.length - 1 ? " cur" : ""}`} title={crumb.name} onClick={() => open(crumb.id)}>
+                        {crumb.name}
+                      </span>
+                    )}
+                  </Fragment>
+                ))}
+                {trail.length > trailShown.length && (
+                  <>
+                    <i className="sep" />
+                    <span className="crumbmore picked" onClick={() => open(trail[trail.length - trailShown.length - 1].id)}>
                       …
                     </span>
-                  ) : (
-                    <span key={crumb.id} className={index === folded.length - 1 ? "cur" : ""} title={crumb.name} onClick={() => open(crumb.id)}>
+                  </>
+                )}
+                {trailShown.map((crumb, index) => (
+                  <Fragment key={`pick-${crumb.id}`}>
+                    <i className="sep" />
+                    <span
+                      className={`picked${index === trailShown.length - 1 ? " last" : ""}`}
+                      title={crumb.name}
+                      onClick={() => (index === trailShown.length - 1 && !detail?.entry.dir ? undefined : open(crumb.id))}
+                    >
                       {crumb.name}
                     </span>
-                  ),
-                )}
-                {trail.length > trailShown.length && <span className="fold picked">…</span>}
-                {trailShown.map((crumb, index) => (
-                  <span
-                    key={`pick-${crumb.id}`}
-                    className={`picked${index === trailShown.length - 1 ? " last" : ""}`}
-                    title={crumb.name}
-                    onClick={() => (index === trailShown.length - 1 && !detail?.entry.dir ? undefined : open(crumb.id))}
-                  >
-                    {crumb.name}
-                  </span>
+                  </Fragment>
                 ))}
               </div>
               <span className="tag p num">
@@ -615,51 +586,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
                 </span>
               )}
             </div>
-            {tab === "cleanable" && (
-              <div className="card found">
-                <div className="listact">
-                  <button className="btn pri" onClick={() => onClean(cleanableGroups[0]?.items[0].rule ?? null)}>
-                    <Icon name="clean" />
-                    {t("diskClean")}
-                  </button>
-                </div>
-                <div className="list">
-                  {cleanableGroups.map((group) => {
-                    const first = group.items[0];
-                    return (
-                      <div
-                        key={group.name}
-                        className="it go"
-                        onClick={() => {
-                          update({ dir: first.id, selected: null, history: [...(view.history ?? []), dir].slice(-50) });
-                          setTab("map");
-                        }}
-                      >
-                        <i className="dot dir" style={{ background: first.level === "safe" ? "var(--safe)" : "var(--warn)" }} />
-                        <div className="grow">
-                          <div className="nm">
-                            <span>{group.name}</span>
-                            {!first.whole && <span className="tag lock">{t("partly")}</span>}
-                          </div>
-                          <div className="path one">{group.items.length > 1 ? `${t("location")} ${count(group.items.length)}` : first.path}</div>
-                        </div>
-                        <b className="num">{size(group.size)}</b>
-                        <button
-                          className="btn icon ghost"
-                          title={t("diskClean")}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            onClean(first.rule);
-                          }}
-                        >
-                          <Icon name="clean" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
             {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} onShowInMap={(id) => void showInMap(root, id, null)} />}
             {tab === "map" && (
             <div className="split">

@@ -13,8 +13,6 @@ interface Props {
   visible: boolean;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
-  /** A cleanup rule another screen asks to show; the counter makes repeated requests distinct. */
-  focus: { rule: string; request: number } | null;
 }
 
 const LEVELS = ["safe", "review"] as const;
@@ -101,7 +99,7 @@ function FileList({ item, location, onClose }: { item: CleanItem; location: Clea
   );
 }
 
-export function Clean({ visible, onStatus, focus }: Props) {
+export function Clean({ visible, onStatus }: Props) {
   const [scan, setScan] = useState<CleanScan | null>(null);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -115,10 +113,7 @@ export function Clean({ visible, onStatus, focus }: Props) {
   const [listing, setListing] = useState<{ item: CleanItem; location: CleanLocation } | null>(null);
   // The latest scan request; answers to earlier ones are dropped.
   const round = useRef(0);
-  // A rule to show once the scan that is under way has finished.
-  const wanted = useRef<string | null>(null);
   const started = useRef(false);
-  const busy = useRef(false);
   const shown = useRef<CleanScan | null>(null);
   shown.current = scan;
   const decided = useRef(checked);
@@ -128,7 +123,6 @@ export function Clean({ visible, onStatus, focus }: Props) {
     round.current += 1;
     const mine = round.current;
     started.current = true;
-    busy.current = true;
     setLoading(true);
     setFailed(false);
     try {
@@ -155,9 +149,7 @@ export function Clean({ visible, onStatus, focus }: Props) {
         if (indices.length > 0) preset[item.id] = indices;
       }
       setChecked(preset);
-      const asked = wanted.current;
-      wanted.current = null;
-      setPicked((current) => [asked, current].find((id) => id && found.items.some((item) => item.id === id)) ?? found.items[0]?.id ?? null);
+      setPicked((current) => found.items.find((item) => item.id === current)?.id ?? found.items[0]?.id ?? null);
       setSpot(0);
     } catch {
       if (mine !== round.current) return;
@@ -165,7 +157,6 @@ export function Clean({ visible, onStatus, focus }: Props) {
       setFailed(true);
     } finally {
       if (mine === round.current) {
-        busy.current = false;
         setLoading(false);
       }
     }
@@ -174,20 +165,6 @@ export function Clean({ visible, onStatus, focus }: Props) {
   useEffect(() => {
     if (visible && !started.current) void rescan();
   }, [visible, rescan]);
-
-  const request = focus?.request;
-  useEffect(() => {
-    if (!focus) return;
-    if (shown.current?.items.some((item) => item.id === focus.rule)) {
-      setPicked(focus.rule);
-      setSpot(0);
-    } else {
-      // What was found here is older than what the other screen saw.
-      wanted.current = focus.rule;
-      if (started.current && !busy.current) void rescan();
-    }
-    // Only a new request counts, not a new object with the same content.
-  }, [request]);
 
   const items = useMemo(() => scan?.items ?? [], [scan]);
   const chosen = useMemo(() => {

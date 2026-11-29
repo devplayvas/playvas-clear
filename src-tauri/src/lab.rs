@@ -61,7 +61,7 @@ pub fn selftest_beat(line: String) {
     }
 }
 
-/// Whether the self-test should drive the disk cleanup screen against the
+/// Whether the self-test should drive the cache cleanup screen against the
 /// made-up profile (`--selftest-clean`).
 #[tauri::command]
 pub fn selftest_clean() -> bool {
