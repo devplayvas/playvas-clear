@@ -53,6 +53,8 @@ export async function runCommandSelftest(): Promise<boolean> {
     userAgent: navigator.userAgent,
     pixelRatio: window.devicePixelRatio,
   };
+  /** What was moved to the Recycle Bin and has to come back. */
+  const recycled: string[] = [];
   try {
     const api = await backend;
     const drives = await api.drives();
@@ -199,7 +201,6 @@ export async function runCommandSelftest(): Promise<boolean> {
     // Never on anything but the sample tree this run created.
     if (sandbox && !/\\playvas-clear-selftest\\sample\\?$/i.test(directory)) throw new Error("removal is only tested on the sample tree");
     if (sandbox) {
-      const recycled: string[] = [];
       const names = async (path: string) => (await api.orgList(path)).items.map((item) => item.name).sort();
       let removeProgress = 0;
       const stopRemoveProgress = await api.onRemoveProgress(() => {
@@ -336,6 +337,13 @@ export async function runCommandSelftest(): Promise<boolean> {
         await uninstall("Sample Cloud", ["synced"]);
         const cloudGone = await gone("Sample Cloud");
         await uninstall("Sample Stays");
+        const personalUnconfirmed = await rejected(uninstall("Sample Messenger", ["synced"]));
+        await uninstall("Sample Messenger", ["personal"]);
+        const personalGone = await gone("Sample Messenger");
+        const both = "Sample Cloud Messenger";
+        const bothRefused = [await rejected(uninstall(both)), await rejected(uninstall(both, ["personal"])), await rejected(uninstall(both, ["synced"]))];
+        await uninstall(both, ["personal", "synced"]);
+        const bothGone = await gone(both);
         const staysGone = await gone("Sample Stays");
         await invoke("lab_programs_change");
         const changed = await rejected(uninstall("Sample Stays"));
@@ -347,6 +355,11 @@ export async function runCommandSelftest(): Promise<boolean> {
           oneGone,
           cloudGone,
           staysGone,
+          personalUnconfirmed,
+          personalGone,
+          personal: seeded.filter((program) => program.personal).map((program) => program.name),
+          bothRefused,
+          bothGone,
           changed,
           left: (await api.programsList()).programs.map((program) => program.name),
         };
@@ -376,7 +389,6 @@ export async function runCommandSelftest(): Promise<boolean> {
       stopRemoveProgress();
       report.removeProgressEvents = removeProgress;
       report.history = (await api.history()).map((entry) => `${entry.source} files=${entry.removed_files}`);
-      report.restoredFromRecycleBin = `${await invoke<number>("lab_restore", { paths: recycled })}/${recycled.length}`;
     }
 
     report.unknownDriveRejected = await api.node("no-such-drive", 0).then(
@@ -391,6 +403,13 @@ export async function runCommandSelftest(): Promise<boolean> {
   } catch (error) {
     report.ok = false;
     report.error = String(error);
+  }
+  // Whatever happened above, nothing of the test stays in the Recycle Bin.
+  if (recycled.length > 0) {
+    report.restoredFromRecycleBin = await invoke<number>("lab_restore", { paths: recycled }).then(
+      (restored) => `${restored}/${recycled.length}`,
+      (reason) => `failed: ${String(reason)}`,
+    );
   }
   await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
   return true;

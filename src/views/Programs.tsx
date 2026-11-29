@@ -37,7 +37,10 @@ export function Programs() {
   /** The list the program asked about was shown in. A list that arrives later does not change what was confirmed. */
   const askedIn = useRef(0);
   const [stage, setStage] = useState<"ask" | "starting" | "running">("ask");
-  const [confirmed, setConfirmed] = useState(false);
+  /** What has to be confirmed separately, and what was. */
+  const cautions = ([["personal", "keepsPersonal", "keepsPersonalNote"], ["synced", "synced", "syncedNote"]] as const).filter(([kind]) => asked?.[kind]);
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const cleared = cautions.every(([kind]) => confirmed.includes(kind));
   /** The last program that was not removed. */
   const [mark, setMark] = useState<{ id: string; text: TextKey } | null>(null);
   /** Programs whose window was closed before they were gone. */
@@ -97,7 +100,7 @@ export function Programs() {
   const ask = (program: Program) => {
     if (asked || !list) return;
     askedIn.current = list.revision;
-    setConfirmed(false);
+    setConfirmed([]);
     setMark(null);
     setStage("ask");
     setAsked(program);
@@ -154,10 +157,10 @@ export function Programs() {
   }, [watched, current]);
 
   const run = async () => {
-    if (!asked || stage !== "ask" || (asked.synced && !confirmed)) return;
+    if (!asked || stage !== "ask" || !cleared) return;
     setStage("starting");
     try {
-      await (await backend).programsUninstall(askedIn.current, asked.id, confirmed ? ["synced"] : []);
+      await (await backend).programsUninstall(askedIn.current, asked.id, confirmed);
       setStage("running");
     } catch (reason) {
       const texts: Record<string, TextKey> = { declined: "startDeclined", busy: "startBusy", changed: "startChanged" };
@@ -269,22 +272,27 @@ export function Programs() {
               <dt>{t("command")}</dt>
               <dd className="cmd">{asked.command}</dd>
             </dl>
-            {asked.synced && stage === "ask" && (
-              <div className="caution" onClick={() => setConfirmed(!confirmed)}>
-                <Check state={confirmed} onChange={() => setConfirmed(!confirmed)} />
-                <span className="tag p">{t("synced")}</span>
-                <span className="fit" title={t("syncedNote")}>
-                  {t("syncedNote")}
-                </span>
-              </div>
-            )}
+            {stage === "ask" &&
+              cautions.map(([kind, label, note]) => {
+                const on = confirmed.includes(kind);
+                const flip = () => setConfirmed((current) => (on ? current.filter((other) => other !== kind) : [...current, kind]));
+                return (
+                  <div key={kind} className="caution" onClick={flip}>
+                    <Check state={on} onChange={flip} />
+                    <span className={`tag ${kind === "synced" ? "p" : "warn"}`}>{t(label)}</span>
+                    <span className="fit" title={t(note)}>
+                      {t(note)}
+                    </span>
+                  </div>
+                );
+              })}
             <div className="askbtns">
               {stage !== "ask" && <span className="sub pending">{t("uninstalling")}</span>}
               <button className="btn" autoFocus disabled={stage === "starting"} onClick={close}>
                 {t(stage === "running" ? "closeWindow" : "cancel")}
               </button>
               {stage !== "running" && (
-                <button className="btn pri" disabled={stage !== "ask" || (asked.synced && !confirmed)} onClick={() => void run()}>
+                <button className="btn pri" disabled={stage !== "ask" || !cleared} onClick={() => void run()}>
                   {t("runUninstaller")}
                 </button>
               )}

@@ -96,6 +96,8 @@ pub struct ProgramDto {
     scope: &'static str,
     /// Lies in a folder synchronized with cloud storage.
     synced: bool,
+    /// Of a kind that keeps personal data.
+    personal: bool,
     /// Why it is not offered for removal: `system`, `security`, `none` or `unclear`.
     lock: Option<&'static str>,
 }
@@ -126,6 +128,7 @@ pub fn programs_list(state: State<'_, ProgramsState>) -> Result<ListDto, String>
             let launch = programs::launch(program, &variable(&env));
             ProgramDto {
                 id: id_of(program),
+                personal: programs::keeps_personal_data(program, &variable(&env)),
                 synced: launch.as_ref().is_ok_and(|launch| is_synced(&guard, program, launch, &variable(&env))),
                 command: launch.as_ref().ok().map(Launch::shown),
                 lock: launch.err().map(|lock| match lock {
@@ -185,6 +188,9 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
     let env = crate::cleanup_cmd::environment();
     let launch = programs::launch(&now, &variable(&env)).map_err(|_| "locked")?;
     if is_synced(&crate::cleanup_cmd::guard()?, &now, &launch, &variable(&env)) && !confirmed.iter().any(|kind| kind == "synced") {
+        return Err("unconfirmed".to_string());
+    }
+    if programs::keeps_personal_data(&now, &variable(&env)) && !confirmed.iter().any(|kind| kind == "personal") {
         return Err("unconfirmed".to_string());
     }
     let installer = matches!(now.uninstall, Some(Uninstall::Installer(_)));

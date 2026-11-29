@@ -348,6 +348,52 @@ fn this_application_does_not_remove_itself() {
     assert_eq!(programs::lock_of(find(&programs::list(&memory, &places).unwrap(), "PlayvasClear"), &variable), Some(Lock::NoUninstaller));
 }
 
+#[test]
+fn programs_that_keep_personal_data_are_told_by_name_or_folder() {
+    let keeps = |name: &str, command: &str, location: Option<&str>| {
+        programs::keeps_personal_data(&Program { origin: Origin::User, key: "k".into(), name: name.into(), publisher: String::new(), version: String::new(), installed: None, size: None, location: location.map(Into::into), uninstall: Some(Uninstall::Command(command.into())) }, &variable)
+    };
+    let plain = r#""C:\App\u.exe""#;
+    for name in [
+        "카카오톡", "Telegram Desktop", "Google Chrome", "네이버 웨일", "Brave", "Mozilla Firefox (x64 ko)", "Microsoft OneDrive", "Microsoft 365 - ko-kr", "Mozilla Thunderbird", "Bitwarden", "Obsidian 1.10", "LDPlayer 9", "Steam", "캘린더 목록", "Battle.net", "MariaDB 11.8 (x64)", "DISCORD",
+    ] {
+        assert!(keeps(name, plain, None), "{name}");
+    }
+    for name in ["Git", "Notepad++ (64-bit x64)", "Blender", "Node.js", "반디캠", "팟플레이어-64비트", "Online Game", "Linework", "Wired Tool", "Arcade", "Edgecraft"] {
+        assert!(!keeps(name, plain, None), "{name}");
+    }
+    // Named otherwise, but in a folder that tells.
+    assert!(keeps("톡", r"C:\Program Files\Kakao\KakaoTalk\uninstall.exe", None));
+    assert!(keeps("톡", plain, Some(r"C:\Program Files\Kakao\KakaoTalk\")));
+    // Removed through a program that keeps saves: games of Steam and Blizzard.
+    assert!(keeps("Some Game", r#""C:\Program Files (x86)\Steam\steam.exe" steam://uninstall/1"#, None));
+    assert!(keeps("스타크래프트", r#""C:\ProgramData\Agent\Blizzard Uninstaller.exe" --uid=s1"#, None));
+    for name in [
+        "KakaoWork", "JANDI", "NAVER WORKS", "Cisco Webex", "微信", "DingTalk", "eM Client", "Proton Mail", "SeaMonkey", "Arc", "Pale Moon", "NordPass", "Sticky Password", "크롬", "카카오 톡", "팀즈", "한글 2022", "LDPlayer9", "KeePass2", "Outlook2019", "TelegramDesktop", "Chrome용", "Line2",
+    ] {
+        assert!(keeps(name, plain, None), "{name}");
+    }
+    for command in [
+        r"C:\Kakao\KakaoTalk\bin\u.exe",
+        r"C:\Google\Chrome\Application\158.0.1\Installer\setup.exe --uninstall",
+        r"C:\Kakao\KakaoTalk\\u.exe",
+        r#""C:\Kakao\KakaoTalk\.\u.exe""#,
+        r#""C:\my.exe.d\KakaoTalk\u.exe""#,
+    ] {
+        assert!(keeps("톡", command, None), "{command}");
+    }
+    for location in [r"C:\Kakao\KakaoTalk\Application", r"C:\Kakao\KakaoTalk\ ", "C:/Kakao/KakaoTalk//"] {
+        assert!(keeps("톡", plain, Some(location)), "{location}");
+    }
+    // Odd values do no harm.
+    for odd in ["", "\"", ".exe", "İ.exe", "\u{1F600}", "\\\\\\", "\0"] {
+        keeps(odd, odd, Some(odd));
+    }
+    // A folder further up says nothing: a game below Steam is not Steam.
+    assert!(!keeps("Tool", r"C:\Steam\Tools\Tool\u.exe", None));
+    assert!(!keeps("Tool", "", Some("")));
+}
+
 /// The same reading through the real registry functions, below a key of
 /// this application.
 #[cfg(windows)]

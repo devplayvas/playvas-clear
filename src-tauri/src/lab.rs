@@ -161,7 +161,7 @@ pub fn acted_as_uninstaller() -> bool {
         return false;
     };
     #[cfg(windows)]
-    if sandbox_environment().is_some() && matches!(_key.as_str(), "Sample One" | "Sample Cloud") {
+    if sandbox_environment().is_some() && matches!(_key.as_str(), "Sample One" | "Sample Cloud" | "Sample Messenger" | "Sample Cloud Messenger") {
         // Later than its start, as uninstallers are.
         std::thread::sleep(std::time::Duration::from_millis(700));
         let _ = playvas_clear_core::startup::WindowsRegistry.remove_own_tree(&format!(r"{}\User\{_key}", crate::programs_cmd::SELFTEST_KEY));
@@ -183,7 +183,7 @@ pub fn lab_programs_seed() -> Result<(), String> {
         use playvas_clear_core::startup::WindowsRegistry;
         let own = std::env::current_exe().map_err(|err| err.to_string())?;
         let app = own.with_file_name("Sample App");
-        let cloud = env.path("USERPROFILE").ok_or("no profile")?.join("OneDrive").join("App");
+        let cloud = env.path("USERPROFILE").ok_or("no profile")?.join("OneDrive").join("Sample Tool");
         let registry = WindowsRegistry;
         registry.remove_own_tree(crate::programs_cmd::SELFTEST_KEY)?;
         let places = Places::below(crate::programs_cmd::SELFTEST_KEY);
@@ -195,6 +195,8 @@ pub fn lab_programs_seed() -> Result<(), String> {
         for (name, command) in [
             ("Sample One", command(&app, "Sample One")),
             ("Sample Cloud", command(&cloud, "Sample Cloud")),
+            ("Sample Messenger", command(&app, "Sample Messenger")),
+            ("Sample Cloud Messenger", command(&cloud, "Sample Cloud Messenger")),
             // Its uninstaller ends without removing anything.
             ("Sample Stays", command(&app, "Nothing")),
             ("Sample Missing", format!(r#""{}""#, app.join("none.exe").display())),

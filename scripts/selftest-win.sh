@@ -108,7 +108,8 @@ if [ "$sandboxed" = 1 ]; then
   fi
   if [ "${#mode[@]}" = 0 ]; then
     if jq -e '.programs | .refused == {runtime: "locked", shell: "locked", missingFile: "file", unknown: "missing", otherList: "changed", unconfirmed: "unconfirmed"}
-      and .twice == "busy" and .oneGone and .cloudGone and (.staysGone | not) and .changed == "changed"
+      and .twice == "busy" and .oneGone and .cloudGone and .personalUnconfirmed == "unconfirmed" and .personalGone and .bothRefused == ["unconfirmed", "unconfirmed", "unconfirmed"] and .bothGone
+      and .personal == ["Sample Cloud Messenger", "Sample Messenger"] and (.staysGone | not) and .changed == "changed"
       and .left == ["Sample Missing", "Sample Runtime", "Sample Shell", "Sample Stays"]' "$run_dir/report.json" > /dev/null; then
       echo "ok    programs were removed and refused as expected"
     else

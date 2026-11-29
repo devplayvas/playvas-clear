@@ -297,6 +297,8 @@ export interface Program {
   scope: "user" | "machine";
   /** Lies in a folder synchronized with cloud storage. */
   synced: boolean;
+  /** Of a kind that keeps personal data, which may be removed with it. */
+  personal: boolean;
   /** Why it is not offered for removal, if it is not. */
   lock: "system" | "security" | "none" | "unclear" | null;
 }

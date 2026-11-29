@@ -42,7 +42,7 @@ Two kinds of files are removable but need a confirmation of their own in additio
 
 Turning a startup program off removes nothing: only the record Windows itself keeps of whether a registered program starts is written, and it is written back exactly as it was when a change is reverted.
 
-Removing a program starts the uninstaller that program registered and nothing else. The application itself deletes neither its files nor its registration, and there is no forced removal. A removal is refused if the registration is not the one the confirmation showed.
+Removing a program starts the uninstaller that program registered and nothing else. The application itself deletes neither its files nor its registration, and there is no forced removal. Programs of a kind that keeps personal data, such as messengers, mail programs and browsers, need a separate confirmation. A removal is refused if the registration is not the one the confirmation showed.
 
 The following are intentionally not included: registry cleaning, memory "boosters", one-click cleanup, forced uninstallation, and manual modification of the Windows component store.
 

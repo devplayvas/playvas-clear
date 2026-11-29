@@ -377,6 +377,70 @@ fn is_system(name: &str, publisher: &str) -> bool {
     })
 }
 
+/// Programs known to keep what people write, receive or save themselves.
+/// One of these has to be a word of the name.
+const PERSONAL_WORDS: [&str; 124] = [
+    // Conversations and saved connections.
+    "copilot", "heidisql", "dbeaver", "filezilla", "putty", "postman",
+    // Messengers.
+    "kakaotalk", "telegram", "whatsapp", "signal", "discord", "slack", "skype", "line", "wechat", "viber", "zalo", "teams", "zoom", "element", "nateon",
+    // Mail.
+    "outlook", "thunderbird", "mailbird", "mailspring", "foxmail", "becky",
+    // Browsers: bookmarks, passwords, sign-ins.
+    "chrome", "chromium", "brave", "edge", "firefox", "opera", "vivaldi", "whale", "waterfox", "librewolf", "browser",
+    // Passwords and certificates.
+    "1password", "bitwarden", "keepass", "keepassxc", "dashlane", "lastpass", "authy", "kleopatra", "gpg4win",
+    // Notes, diaries and calendars.
+    "evernote", "notion", "obsidian", "onenote", "joplin", "logseq", "anki",
+    // Synchronization and backups of phones.
+    "onedrive", "dropbox", "megasync", "icloud", "itunes", "nextcloud", "syncthing", "mybox", "smartswitch",
+    // Games and their saves, kept below the program.
+    "steam", "blizzard", "launcher", "minecraft", "riot", "ldplayer", "bluestacks", "noxplayer", "memu",
+    // Virtual machines, containers and databases.
+    "virtualbox", "vmware", "docker", "mariadb", "mysql", "postgresql", "mongodb",
+    // Wallets.
+    "wallet", "electrum", "exodus", "ledger",
+    "mail", "password", "passwords", "messenger", "chat", "webex", "kakaowork", "jandi", "qq", "weixin", "dingtalk", "lark", "feishu", "threema", "wire", "pidgin", "trillian", "mattermost", "zulip", "beeper", "franz", "ferdium", "session", "caprine", "postbox", "betterbird", "seamonkey", "spark", "arc", "maxthon", "yandex", "comet", "floorp", "zen", "thorium", "duckduckgo", "alpass", "nordpass", "roboform", "enpass", "keeper",
+];
+
+/// The same for names of several words and Korean names, whose words are
+/// not always set apart: one of these has to occur in the name.
+const PERSONAL_PARTS: [&str; 69] = [
+    "polaris office", "libreoffice", "한컴오피스", "visual studio code",
+    "microsoft 365", "microsoft office", "google drive", "smart switch", "messenger", "battle.net", "backup", "synology drive", "sticky notes", "epic games", "ea app", "ubisoft connect", "gog galaxy", "카카오톡", "라인", "네이트온", "텔레그램", "디스코드", "메신저", "메일", "웨일", "브라우저", "아웃룩", "인증서", "비밀번호", "메모", "일기", "노트", "캘린더", "달력", "마이박스", "드롭박스", "원드라이브", "클라우드", "백업", "가계부", "지갑", "스마트스위치", "앱플레이어",
+    "naver works", "rocket.chat", "em client", "the bat", "windows live", "pale moon", "proton pass", "password safe", "ente auth", "카카오", "잔디", "네이버웍스", "微信", "알패스", "크롬", "파이어폭스", "엣지", "왓츠앱", "시그널", "슬랙", "스카이프", "줌", "팀즈", "위챗", "한글과컴퓨터", "한글 20",
+];
+
+/// Whether the program is of a kind that keeps personal data, which its
+/// uninstaller may remove as well. Other programs may do so too: this cannot
+/// be told from a registration, so a `false` promises nothing.
+pub fn keeps_personal_data(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> bool {
+    // The name may be translated; the folder of the program and the program
+    // that removes it are not.
+    let location = location_of(program, variable).map(|path| telling_folder(&path.to_string_lossy()));
+    let launch = program.uninstall.as_ref().and_then(|uninstall| launch_of(uninstall, variable)).map(|launch| startup::folded(&launch.file));
+    let (folder, file) = launch.as_deref().and_then(|file| file.rsplit_once('\\')).unwrap_or_default();
+    let texts = [program.name.to_lowercase(), location.unwrap_or_default(), telling_folder(folder), file.to_string()];
+    texts.iter().any(|text| {
+        PERSONAL_PARTS.iter().any(|part| text.contains(part))
+            || text.split(|letter: char| !letter.is_alphanumeric()).any(|word| {
+                PERSONAL_WORDS.iter().any(|mark| {
+                    // Short marks begin too many other words; only a number may follow them.
+                    word.strip_prefix(mark).is_some_and(|rest| mark.len() >= 5 || rest.chars().all(|letter| letter.is_ascii_digit()))
+                })
+            })
+    })
+}
+
+/// The folder of a path that tells what is in it: the last one, or the one
+/// above if that is of a kind every program has.
+fn telling_folder(path: &str) -> String {
+    let path = startup::folded(path);
+    let parts: Vec<&str> = path.split('\\').map(str::trim).filter(|part| !part.is_empty() && *part != ".").collect();
+    let common = |part: &str| matches!(part, "application" | "app" | "bin" | "installer" | "uninstall" | "uninstaller" | "program" | "current" | "x64" | "x86") || part.starts_with(|letter: char| letter.is_ascii_digit() && part.contains('.'));
+    parts.iter().rev().find(|part| !common(part)).map(|part| (*part).to_string()).unwrap_or_default()
+}
+
 /// Where the program is installed, with `%NAME%` expanded.
 pub fn location_of(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     program.location.as_deref().map(|path| PathBuf::from(startup::expand(&path.to_string_lossy(), variable)))

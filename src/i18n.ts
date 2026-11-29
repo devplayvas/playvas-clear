@@ -268,6 +268,8 @@ const ko = {
   hideProtected: "보호 제외",
   synced: "동기화",
   syncedNote: "다른 기기에서도 삭제",
+  keepsPersonal: "개인 자료",
+  keepsPersonalNote: "대화·설정 등 함께 삭제 가능",
 };
 
 const en: typeof ko = {
@@ -540,6 +542,8 @@ const en: typeof ko = {
   hideProtected: "Hide protected",
   synced: "Synced",
   syncedNote: "Removed on other devices too",
+  keepsPersonal: "Personal data",
+  keepsPersonalNote: "Chats, settings etc. may be removed too",
 };
 
 export type TextKey = keyof typeof ko;

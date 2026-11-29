@@ -40,7 +40,8 @@ export function mockPrograms(): Pick<Backend, "programsList" | "programsUninstal
     location: /"([A-Z]:\\[^"]+)\\[^\\"]+"/.exec(command ?? "")?.[1] ?? null,
     command,
     scope,
-    synced: name === "Git",
+    synced: name === "Git" || name.startsWith("Telegram"),
+    personal: /카카오톡|Telegram|Chrome|Steam/.test(name),
     lock,
   }));
   return {
@@ -51,6 +52,7 @@ export function mockPrograms(): Pick<Backend, "programsList" | "programsUninstal
       if (!program) throw "missing";
       if (program.lock) throw "locked";
       if (program.synced && !confirmed.includes("synced")) throw "unconfirmed";
+      if (program.personal && !confirmed.includes("personal")) throw "unconfirmed";
       if (program.name === "Node.js") throw "declined";
       // The uninstaller of Steam is cancelled, to show that outcome.
       if (program.name !== "Steam") setTimeout(() => (programs = programs.filter((other) => other.id !== id)), 1500);
