@@ -40,7 +40,9 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "perMachine"
+        "installMode": "perMachine",
+        "languages": ["English", "Korean"],
+        "displayLanguageSelector": false
       }
     }
   }
