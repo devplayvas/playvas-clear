@@ -8,10 +8,10 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 
 | Area | Description | Status |
 |---|---|---|
-| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: scan; treemap coloured by file kind or age, table and file-kind views; advice per entry; cleanup findings per folder; home overview with largest folders and growth since the previous scan |
-| Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files, and for old downloads; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
-| Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented: list, selection, confirmation and removal to the Recycle Bin |
-| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
+| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: one screen per drive with tabs for the map, cleanable folders, large files and duplicates; treemap coloured by file kind or age, table and file-kind views; advice per entry; growth since the previous scan |
+| Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files, and for old downloads other than documents; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
+| Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented as a tab of the disk usage screen: the largest files below the folder that is shown, selection, confirmation and removal to the Recycle Bin |
+| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress, as a tab of the disk usage screen: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
 | Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
 | Startup programs | Enable or disable startup entries; every change can be reverted | Planned |
@@ -34,7 +34,11 @@ Findings are classified into three levels.
 | Review | May be user data (downloads, large files, duplicates) | Moved to the Recycle Bin |
 | Protected | Required by Windows or applications, or personal data | Not removable |
 
-The protected list is built into the application and cannot be disabled. It covers the Windows directory, program installation directories, system files, browser passwords and bookmarks, certificates and keys, messenger data, mail archives, game saves, virtual disks and cloud-synchronized folders.
+The protected list is built into the application and cannot be disabled. It covers the Windows directory, program installation directories, system files, browser passwords and bookmarks, certificates and keys, messenger data, mail archives, game saves and virtual disks.
+
+Files in the per-user application data directories are only ever removed by cleanup rules, which name what is regenerated; they cannot be picked from the lists of large files and duplicates, because messenger and mail stores, device backups and saved games are kept there.
+
+Two kinds of files are removable but need a confirmation of their own in addition to the summary: files in cloud-synchronized folders, because removing them removes them on every device, and documents, because they may hold personal information. Such files are never selected in bulk and never covered by a cleanup rule. Synchronization folders are recognised by their registration with Windows, wherever they are located.
 
 The following are intentionally not included: registry cleaning, memory "boosters", one-click cleanup, forced uninstallation, and manual modification of the Windows component store.
 

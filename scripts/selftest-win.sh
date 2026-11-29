@@ -40,6 +40,8 @@ head -c 20000 /dev/urandom > "$local_data/Temp/new-job/part.tmp"
 head -c 70000 /dev/urandom > "$me/Downloads/old-setup.exe"
 head -c 70000 /dev/urandom > "$me/Downloads/recent.zip"
 echo thesis > "$me/Documents/thesis.docx"
+mkdir -p "$me/OneDrive/Videos"
+head -c 150000 /dev/urandom > "$me/OneDrive/Videos/family.mp4"
 # Cleanup rules with an age limit look at both the creation and the
 # modification time; only Windows itself can set the former.
 win_profile="$win_temp\\playvas-clear-selftest\\profile"
@@ -94,6 +96,8 @@ if [ "$sandboxed" = 1 ]; then
   check kept "$local_data/Google/Chrome/User Data/Default/Cookies"
   check kept "$me/Downloads/recent.zip"
   check kept "$me/Documents/thesis.docx"
+  # Removed after a separate confirmation in the command run, then taken back out.
+  check kept "$me/OneDrive/Videos/family.mp4"
   # Moved to the Recycle Bin by the run and taken back out at its end.
   check kept "$me/Downloads/old-setup.exe"
   if [ "${#mode[@]}" = 0 ]; then
