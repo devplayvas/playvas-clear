@@ -8,13 +8,14 @@ import { Analyze } from "./views/Analyze";
 import { Dupes } from "./views/Dupes";
 import { Home } from "./views/Home";
 import { Large } from "./views/Large";
+import { Organize } from "./views/Organize";
 import { Settings } from "./views/Settings";
 import "./styles.css";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "home" | "analyze" | "large" | "dupes" | "settings" | "lab";
+type View = "home" | "analyze" | "large" | "dupes" | "organize" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -35,7 +36,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
       { key: "diskClean", icon: "clean" },
       { key: "bigFiles", icon: "big", view: "large" },
       { key: "duplicates", icon: "dup", view: "dupes" },
-      { key: "organize", icon: "folder" },
+      { key: "organize", icon: "folder", view: "organize" },
     ],
   },
   {
@@ -70,6 +71,7 @@ function App() {
   // usage screen: the back button of the mouse and Alt+Left step through both.
   const trail = useRef<View[]>([]);
   const analyzeBack = useRef<(() => boolean) | null>(null);
+  const organizeBack = useRef<(() => boolean) | null>(null);
   const go = (next: View) => {
     if (next === view) return;
     trail.current = [...trail.current, view].slice(-50);
@@ -78,6 +80,7 @@ function App() {
   const stepBack = useRef(() => {});
   stepBack.current = () => {
     if (view === "analyze" && analyzeBack.current?.()) return;
+    if (view === "organize" && organizeBack.current?.()) return;
     const previous = trail.current.pop();
     if (previous) setView(previous);
   };
@@ -158,6 +161,10 @@ function App() {
         {/* Kept mounted so that a comparison keeps reporting while another screen is shown. */}
         <div className="screen" hidden={view !== "dupes"}>
           <Dupes visible={view === "dupes"} onScan={scanDrive} onStatus={report.dupes} />
+        </div>
+        {/* Kept mounted so that the folders that are open stay open. */}
+        <div className="screen" hidden={view !== "organize"}>
+          <Organize visible={view === "organize"} backRef={organizeBack} />
         </div>
         {view === "settings" && (
           <div className="screen">

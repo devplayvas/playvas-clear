@@ -12,7 +12,7 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 | Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: protected list, rules and removal engine; no screen yet |
 | Large files | Files ranked by size, filtered by type, ordered by size or age | In progress: read-only list |
 | Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress: detection and read-only list of groups |
-| Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | Planned |
+| Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
 | Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
 | Startup programs | Enable or disable startup entries; every change can be reverted | Planned |
 
@@ -106,7 +106,7 @@ bash scripts/selftest-win.sh          # runs the application with a hidden windo
 |---|---|
 | `src/` | User interface (React, TypeScript) |
 | `src-tauri/` | Application shell (Tauri, Rust) |
-| `crates/core/` | Scanning, treemap layout, large files, duplicate detection, protected list, cleanup rules and removal; independent of the user interface |
+| `crates/core/` | Scanning, treemap layout, large files, duplicate detection, folder organizer, protected list, cleanup rules and removal; independent of the user interface |
 | `crates/core/rules.toml` | Built-in cleanup rules |
 | `crates/probe/` | Command-line tool for measuring scan performance |
 | `scripts/` | Build and test scripts |

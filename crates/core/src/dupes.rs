@@ -120,14 +120,14 @@ pub fn candidates(trees: &[&Tree], min_size: u64, accept: impl Fn(usize, u32, &P
 /// What a file is on its volume, so that two names of one file (hard links)
 /// are not taken for two copies. `None` if it cannot be told.
 #[cfg(unix)]
-fn identity(file: &File) -> Option<(u64, u64)> {
+pub(crate) fn identity(file: &File) -> Option<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
     let metadata = file.metadata().ok()?;
     Some((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(windows)]
-fn identity(file: &File) -> Option<(u64, u64)> {
+pub(crate) fn identity(file: &File) -> Option<(u64, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle};

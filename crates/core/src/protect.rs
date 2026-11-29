@@ -243,6 +243,20 @@ impl Guard {
         self.judge(path, true)
     }
 
+    /// A protected location that lies below the directory `path`, if the
+    /// list names one. Moving or renaming such a directory would move what
+    /// it holds.
+    pub fn protected_below(&self, path: &Path) -> Option<Reason> {
+        let path = parts(path)?;
+        let below = |other: &[String]| other.len() > path.len() && starts_with(other, &path);
+        self.trees
+            .iter()
+            .chain(&self.selves)
+            .find(|(location, _)| below(location))
+            .map(|(_, reason)| *reason)
+            .or_else(|| self.profiles.iter().any(|profile| below(profile)).then_some(Reason::Credentials))
+    }
+
     /// Like [`Guard::check`], and additionally judges the location the path
     /// really refers to once links and short names are resolved. The parent
     /// directory has to exist.

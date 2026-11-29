@@ -1,6 +1,7 @@
 mod cleanup_cmd;
 mod commands;
 mod find_cmd;
+mod organize_cmd;
 #[cfg(feature = "lab")]
 mod lab;
 
@@ -10,7 +11,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState::default())
         .manage(cleanup_cmd::CleanupState::default())
-        .manage(find_cmd::FindState::default());
+        .manage(find_cmd::FindState::default())
+        .manage(organize_cmd::OrganizeState::default());
     #[cfg(not(feature = "lab"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         commands::drives,
@@ -31,6 +33,14 @@ pub fn run() {
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,
         find_cmd::dupes_result,
+        organize_cmd::org_places,
+        organize_cmd::org_list,
+        organize_cmd::org_move,
+        organize_cmd::org_rename,
+        organize_cmd::org_new_folder,
+        organize_cmd::org_undo,
+        organize_cmd::org_summary,
+        organize_cmd::org_open,
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -52,6 +62,14 @@ pub fn run() {
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,
         find_cmd::dupes_result,
+        organize_cmd::org_places,
+        organize_cmd::org_list,
+        organize_cmd::org_move,
+        organize_cmd::org_rename,
+        organize_cmd::org_new_folder,
+        organize_cmd::org_undo,
+        organize_cmd::org_summary,
+        organize_cmd::org_open,
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,

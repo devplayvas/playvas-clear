@@ -6,6 +6,7 @@ pub mod env;
 pub mod insight;
 pub mod kind;
 pub mod large;
+pub mod organize;
 pub mod process;
 pub mod protect;
 pub mod recycle;

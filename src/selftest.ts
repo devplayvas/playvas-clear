@@ -121,6 +121,48 @@ export async function runCommandSelftest(): Promise<boolean> {
       seconds: Number(dupes.seconds.toFixed(2)),
     };
     report.dupesProgressEvents = dupesProgress;
+
+    // The folder organizer, inside the scanned sample directory only.
+    const base = directory.replace(/\\$/, "");
+    const walk = async (path: string): Promise<string[]> => {
+      const found: string[] = [];
+      for (const item of (await api.orgList(path)).items) {
+        found.push(`${item.path.slice(base.length)}${item.dir ? "\\" : ` (${item.size})`}`);
+        if (item.dir) found.push(...(await walk(item.path)));
+      }
+      return found.sort();
+    };
+    const code = (run: Promise<unknown>) => run.then(() => "ok", (reason) => String(reason));
+    const before = await walk(base);
+    const places = await api.orgPlaces();
+    const made = await api.orgNewFolder(base, "sorted");
+    const first = await api.orgMove([`${base}\\video.mp4`, `${base}\\archive.zip`, `${base}\\photos`], made.path, false, null);
+    const renamed = await api.orgRename(`${base}\\docs\\video copy.mp4`, "video.mp4");
+    const second = await api.orgMove([renamed.path], made.path, false, null);
+    const third = await api.orgMove(second.conflicts, made.path, true, second.step);
+    const changed = await walk(base);
+    const undone = await api.orgUndo(true);
+    const after = await walk(base);
+    report.organizer = {
+      places: places.map((place) => place.key),
+      entries: before.length,
+      newFolder: made.path.slice(base.length),
+      moved: first.moved.length,
+      refused: first.refused,
+      conflicts: second.conflicts.length,
+      keptBoth: third.moved.map((path) => path.slice(base.length)),
+      sameStep: third.step === second.step,
+      summaryBeforeUndo: third.summary,
+      changedWhileDone: changed.join("|") !== before.join("|"),
+      invalidName: await code(api.orgRename(`${base}\\docs\\deep\\note.pdf`, "a:b.pdf")),
+      nameTaken: await code(api.orgRename(`${base}\\docs\\deep\\note.pdf`, "other.mp4")),
+      intoItself: (await api.orgMove([`${base}\\docs`], `${base}\\docs\\deep`, false, null)).refused.map((item) => item.reason),
+      missingFolder: await code(api.orgList(`${base}\\no-such-folder`)),
+      restored: undone.restored,
+      notRestored: undone.failed,
+      summaryAfterUndo: undone.summary,
+      sameAsBefore: after.join("|") === before.join("|"),
+    };
     report.unknownDriveRejected = await api.node("no-such-drive", 0).then(
       () => false,
       () => true,
@@ -325,6 +367,16 @@ export async function runUiSelftest(): Promise<void> {
         await pause(1_500);
         report.dupesCancelled = !shown()?.querySelector(".comparing");
       }
+      // The folder organizer is only opened and read here: its folders are real.
+      press(menu("폴더 정리", "Organize"));
+      report.organizerShown = await waitFor(".screen:not([hidden]) .opane .crumb span", 8_000);
+      await pause(800);
+      report.organizerPanes = [...(shown()?.querySelectorAll(".opane .crumb") ?? [])].map((element) => [...element.querySelectorAll("span")].map((part) => part.textContent ?? "").join(" > "));
+      report.organizerCounts = [...(shown()?.querySelectorAll(".opane .ofoot") ?? [])].map((element) => (element.textContent ?? "").replace(/\s+/g, " ").trim());
+      report.organizerTree = [...(shown()?.querySelectorAll(".otree .tnode") ?? [])].map((element) => element.textContent ?? "");
+      report.organizerFoot = (shown()?.querySelector(".orgfoot")?.textContent ?? "").replace(/\s+/g, " ").trim();
+      press(menu("중복 파일", "Duplicates"));
+      await pause(300);
       const back = () => {
         for (const type of ["mousedown", "mouseup"]) window.dispatchEvent(new MouseEvent(type, { button: 3, bubbles: true, cancelable: true }));
       };

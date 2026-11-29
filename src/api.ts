@@ -170,6 +170,61 @@ export interface DupesProgress {
   seconds: number;
 }
 
+/** A personal folder or a drive, for the folder tree of the organizer. */
+export interface OrgPlace {
+  /** `desktop`, `downloads`, `documents`, `pictures`, `videos`, `music`, or `drive`. */
+  key: string;
+  path: string;
+  /** Volume label of a drive; empty otherwise. */
+  label: string;
+}
+
+export interface OrgItem {
+  name: string;
+  path: string;
+  dir: boolean;
+  link: boolean;
+  size: number;
+  modified: number;
+  kind: number;
+  /** May be neither moved nor renamed. */
+  locked: boolean;
+  /** A folder nothing may be moved into. */
+  closed: boolean;
+}
+
+export interface OrgList {
+  path: string;
+  parent: string | null;
+  crumbs: { name: string; path: string }[];
+  /** Nothing may be moved into this folder or created in it. */
+  closed: boolean;
+  items: OrgItem[];
+}
+
+export interface OrgSummary {
+  moves: number;
+  renames: number;
+  folders: number;
+  /** Number of steps that can be undone. */
+  steps: number;
+}
+
+export interface OrgRefused {
+  path: string;
+  /** A short code, e.g. `protected` or `otherVolume`. */
+  reason: string;
+}
+
+export interface OrgMove {
+  moved: string[];
+  /** Left where they were because the destination holds the same name. */
+  conflicts: string[];
+  refused: OrgRefused[];
+  step: number;
+  summary: OrgSummary;
+}
+
 export interface Backend {
   drives(): Promise<Drive[]>;
   scanStart(drive: string): Promise<number>;
@@ -195,6 +250,19 @@ export interface Backend {
   onDupesProgress(handler: (event: DupesProgress) => void): Promise<() => void>;
   /** Called with the generation of a comparison that ended, completed or cancelled. */
   onDupesDone(handler: (generation: number) => void): Promise<() => void>;
+  orgPlaces(): Promise<OrgPlace[]>;
+  /** Rejects with a short code if the folder cannot be read. */
+  orgList(path: string): Promise<OrgList>;
+  /** Moves entries into a folder; never replaces. `step` adds to an earlier step. */
+  orgMove(items: string[], to: string, keepBoth: boolean, step: number | null): Promise<OrgMove>;
+  /** Rejects with a short code such as `exists` or `invalidName`. */
+  orgRename(path: string, name: string): Promise<{ path: string; summary: OrgSummary }>;
+  orgNewFolder(parent: string, name: string): Promise<{ path: string; summary: OrgSummary }>;
+  /** Undoes the last step, or every step of this session. */
+  orgUndo(all: boolean): Promise<{ restored: number; failed: OrgRefused[]; summary: OrgSummary }>;
+  orgSummary(): Promise<OrgSummary>;
+  /** Opens a file with its associated program; programs are not started. */
+  orgOpen(path: string): Promise<void>;
 }
 
 export const insideApp = "__TAURI_INTERNALS__" in window;
@@ -222,6 +290,14 @@ async function tauriBackend(): Promise<Backend> {
     dupesResult: () => invoke("dupes_result"),
     onDupesProgress: (handler) => listen<DupesProgress>("dupes-progress", (event) => handler(event.payload)),
     onDupesDone: (handler) => listen<number>("dupes-done", (event) => handler(event.payload)),
+    orgPlaces: () => invoke("org_places"),
+    orgList: (path) => invoke("org_list", { path }),
+    orgMove: (items, to, keepBoth, step) => invoke("org_move", { items, to, keepBoth, step }),
+    orgRename: (path, name) => invoke("org_rename", { path, name }),
+    orgNewFolder: (parent, name) => invoke("org_new_folder", { parent, name }),
+    orgUndo: (all) => invoke("org_undo", { all }),
+    orgSummary: () => invoke("org_summary"),
+    orgOpen: (path) => invoke("org_open", { path }),
   };
 }
 

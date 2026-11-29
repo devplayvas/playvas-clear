@@ -1,5 +1,6 @@
 // Stand-in for the application core, used only when the user interface runs
 // in a plain browser during development. Never part of a release build.
+import { mockOrganizer } from "./mockOrganize";
 import type { Backend, DupeGroup, Dupes, DupesProgress, Entry, FoundFile, ScanDone, ScanProgress, Tile } from "./api";
 
 interface MockNode {
@@ -210,6 +211,7 @@ export function mockBackend(): Backend {
     protected: folderOf(id).includes("Windows"),
   });
   return {
+    ...mockOrganizer(),
     largeFiles: async (drive, kind) =>
       nodes
         .map((node, id) => ({ node, id }))
