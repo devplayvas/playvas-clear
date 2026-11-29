@@ -18,30 +18,34 @@ type View = "analyze" | "clean" | "organize" | "history" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
+  /** The name shown under the icon when the menu is a narrow rail. */
+  short: TextKey;
   icon: IconName;
+  /** Background of the icon. */
+  color: string;
   view?: View;
 }
 
 const MENU: { group?: TextKey; items: Item[] }[] = [
   {
     items: [
-      { key: "analyze", icon: "map", view: "analyze" },
-      { key: "diskClean", icon: "clean", view: "clean" },
-      { key: "organize", icon: "folder", view: "organize" },
+      { key: "analyze", short: "navUsage", icon: "map", color: "#3b82f6", view: "analyze" },
+      { key: "diskClean", short: "navClean", icon: "clean", color: "#10b981", view: "clean" },
+      { key: "organize", short: "navOrganize", icon: "folder", color: "#f59f00", view: "organize" },
     ],
   },
   {
     group: "groupManage",
     items: [
-      { key: "programs", icon: "app" },
-      { key: "startup", icon: "boot" },
+      { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6" },
+      { key: "startup", short: "navStartup", icon: "boot", color: "#f97316" },
     ],
   },
 ];
 
 const FOOT: Item[] = [
-  { key: "history", icon: "log", view: "history" },
-  { key: "settings", icon: "set", view: "settings" },
+  { key: "history", short: "navHistory", icon: "log", color: "#64748b", view: "history" },
+  { key: "settings", short: "navSettings", icon: "set", color: "#64748b", view: "settings" },
 ];
 
 function App() {
@@ -105,8 +109,11 @@ function App() {
       className={item.view === view ? "on" : item.view ? "" : "off"}
       onClick={() => item.view && go(item.view)}
     >
-      <Icon name={item.icon} />
-      {t(item.key)}
+      <i className="mi" style={{ background: item.color }}>
+        <Icon name={item.icon} />
+      </i>
+      <span className="long">{t(item.key)}</span>
+      <span className="short">{t(item.short)}</span>
     </a>
   );
 
@@ -122,7 +129,7 @@ function App() {
           </div>
         ))}
         <div className="fill" />
-        {LAB && entry({ key: "lab", icon: "lab", view: "lab" })}
+        {LAB && entry({ key: "lab", short: "navLab", icon: "lab", color: "#64748b", view: "lab" })}
         {FOOT.map(entry)}
       </nav>
       <main className="main">

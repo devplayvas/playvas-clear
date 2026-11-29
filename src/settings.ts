@@ -2,9 +2,12 @@
 
 export type Language = "system" | "ko" | "en";
 export type Theme = "system" | "light" | "dark";
+/** The look of the application: colours, density and the shape of the menu. */
+export type Style = "ocean" | "graphite";
 
 const LANGUAGE = "playvas-clear.language";
 const THEME = "playvas-clear.theme";
+const STYLE = "playvas-clear.style";
 
 function read<T extends string>(key: string, allowed: readonly T[], fallback: T): T {
   try {
@@ -40,9 +43,30 @@ export function setTheme(value: Theme) {
   applyTheme();
 }
 
-/** Applies the chosen theme; "system" leaves the choice to the operating system. */
+export function style(): Style {
+  return read(STYLE, ["ocean", "graphite"] as const, "ocean");
+}
+
+export function setStyle(value: Style) {
+  write(STYLE, value);
+  applyTheme();
+}
+
+let watching = false;
+
+/**
+ * Applies the chosen look. The style sheet only ever sees a style and
+ * "light" or "dark": with "system" the choice of the operating system is
+ * resolved here and followed when it changes.
+ */
 export function applyTheme() {
+  const system = window.matchMedia("(prefers-color-scheme: dark)");
+  if (!watching) {
+    watching = true;
+    system.addEventListener("change", applyTheme);
+  }
   const value = theme();
-  if (value === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = value;
+  const root = document.documentElement;
+  root.dataset.mode = value === "system" ? (system.matches ? "dark" : "light") : value;
+  root.dataset.style = style();
 }

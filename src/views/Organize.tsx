@@ -627,9 +627,6 @@ export function Organize({ visible, backRef }: Props) {
 
   return (
     <>
-      <div className="head">
-        <h1>{t("organize")}</h1>
-      </div>
       <div className="cont org">
         <div className="orgbar">
           <button className="btn" disabled={!pane.list || pane.list.closed} onClick={() => void newFolder()}>

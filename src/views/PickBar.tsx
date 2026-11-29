@@ -24,7 +24,7 @@ export function PickBar({ bytes, note, empty, onClear, onReview }: Props) {
         {t("deselect")}
       </button>
       <button className="btn pri review" disabled={empty} onClick={onReview}>
-        <Icon name="clean" />
+        <Icon name="trash" />
         {t("removeChecked")}
       </button>
     </div>

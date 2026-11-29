@@ -381,7 +381,8 @@ export async function runUiSelftest(): Promise<void> {
       report.tabs = all(".bigtabs > span").map(flat);
       report.crumbs = text(".crumb");
       report.summary = text(".crumbrow .tag");
-      report.usage = text(".usage");
+      report.usage = text(".dchip.on");
+      report.driveChips = all(".dchip").length;
       report.rows = all(".list:not([hidden]) .it").length;
       report.unreadableRows = all(".list:not([hidden]) .it .tag.lock").length;
       const canvas = document.querySelector<HTMLCanvasElement>(".treemap canvas");
@@ -498,7 +499,7 @@ export async function runUiSelftest(): Promise<void> {
       report.largeFilter = { hidden: report.largeMarks, all: withProtected, backToHidden: all(".lrow .tag.lock").length };
       const heads = all(".lhead.pick .sort");
       const sizeDown = firstSize();
-      press(heads[2]);
+      press(heads[3]);
       await pause(200);
       const sizeUp = firstSize();
       press(heads[0]);
@@ -507,14 +508,40 @@ export async function runUiSelftest(): Promise<void> {
       press(heads[0]);
       await pause(200);
       const nameDown = firstName();
-      press(heads[2]);
+      press(heads[3]);
       await pause(200);
       report.largeSort = { sizeDown, sizeUp, sizeTurned: sizeDown !== sizeUp, nameTurned: nameUp !== nameDown, arrow: text(".lhead.pick .sort.on"), backToSize: firstSize() === sizeDown };
       report.selectionBar = flat(document.querySelector(".pickbar"));
-      // The menu of the web view is suppressed.
-      const menuEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
-      document.querySelector(".lrow.pick")?.dispatchEvent(menuEvent);
-      report.webMenuSuppressed = menuEvent.defaultPrevented;
+      // The menu at the pointer replaces that of the web view. Only entries
+      // that change nothing on disk are tried here.
+      const rightClick = (element: Element | null) => {
+        const event = new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 600, clientY: 300 });
+        element?.dispatchEvent(event);
+        return event.defaultPrevented;
+      };
+      const firstRow = document.querySelector(".lrow.pick");
+      const webMenuSuppressed = rightClick(firstRow);
+      await pause(150);
+      const entries = all(".cmenu div").map(flat);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      await pause(150);
+      const closedByEscape = !document.querySelector(".cmenu");
+      rightClick(firstRow);
+      await pause(150);
+      press(all(".cmenu div").find((entry) => /체크|Check/.test(entry.textContent ?? "")));
+      await pause(150);
+      const checkedByMenu = all(".lrow.pick .chk:checked").length;
+      // Asked before the menu is opened: the clipboard may take the focus,
+      // which closes the menu.
+      const copied = await navigator.clipboard.writeText("PlayvasClear self-test").then(() => "ok", (reason) => String(reason));
+      rightClick(firstRow);
+      await pause(150);
+      const mapEntry = all(".cmenu div").find((entry) => /지도에서 보기|Show on the map/.test(entry.textContent ?? ""));
+      const mapEntryFound = press(mapEntry);
+      await pause(900);
+      report.pointerMenu = { webMenuSuppressed, entries, closedByEscape, checkedByMenu, clipboard: copied, mapEntryFound, shownOnMap: [flat(all(".bigtabs > span.on")[0]), text(".info .nm")] };
+      press(tab(2));
+      await waitFor(".lrow.pick", 5_000);
 
       // Cleanable folders, and the way to the disk cleanup screen. What
       // that screen lists is real: the confirmation window is cancelled.
@@ -577,6 +604,25 @@ export async function runUiSelftest(): Promise<void> {
         await pause(1_500);
         report.dupesCancelled = !pane()?.querySelector(".comparing");
       }
+
+      // Both styles, light and dark, switched in the settings.
+      press(menu("설정", "Settings"));
+      await waitFor(".option", 3_000);
+      const look = () => `${document.documentElement.dataset.style}/${document.documentElement.dataset.mode} ${getComputedStyle(document.querySelector(".body") as Element).gridTemplateColumns.split(" ")[0]}`;
+      const options = all(".option");
+      // The settings of the user are put back afterwards.
+      const KEYS = ["playvas-clear.style", "playvas-clear.theme"];
+      const kept = KEYS.map((key) => localStorage.getItem(key));
+      const looks = [look()];
+      for (const [option, choice] of [[1, 1], [2, 1], [2, 2], [1, 0]]) {
+        press(options[option].querySelectorAll(".seg span")[choice]);
+        await pause(150);
+        looks.push(look());
+      }
+      KEYS.forEach((key, index) => (kept[index] === null ? localStorage.removeItem(key) : localStorage.setItem(key, kept[index] as string)));
+      report.looks = looks;
+      report.settingsRestored = KEYS.map((key) => localStorage.getItem(key));
+      report.menuAsRail = all(".side a").every((element) => element.scrollWidth <= element.clientWidth + 1);
 
       // History and the folder organizer are only opened and read.
       press(menu("기록", "History"));

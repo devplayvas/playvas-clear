@@ -1,30 +1,37 @@
+/* Colours: two styles, each light and dark. The application sets the style
+   and the resolved mode on the root element; ocean dark is the fallback. */
 :root {
-  --bg: #f3f5f8; --panel: #fff; --side: #fbfcfd; --ink: #16202e; --sub: #647084; --faint: #97a1b1;
-  --line: #e3e8ef; --hover: #eef2f7; --p: #2563eb; --p-soft: #e6eefe; --p-ink: #fff;
-  --safe: #15935a; --safe-bg: #e2f5ea; --warn: #b97700; --warn-bg: #fdf1d7;
-  --lock: #7d8797; --lock-bg: #eceff3; --danger: #d23b3b; --danger-bg: #fde8e6;
-  --shadow: 0 1px 2px #1620300d, 0 6px 20px #1620300f;
-  color-scheme: light;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #12161d; --panel: #1b212b; --side: #161b23; --ink: #e8edf4; --sub: #9aa6b8; --faint: #6d7889;
-    --line: #2a323f; --hover: #232b37; --p: #5b8dff; --p-soft: #1f2c4a; --p-ink: #0d1320;
-    --safe: #3fc586; --safe-bg: #163326; --warn: #e6ad3c; --warn-bg: #3a2e12;
-    --lock: #8893a4; --lock-bg: #252c37; --danger: #ff6b6b; --danger-bg: #3d1d1d;
-    --shadow: 0 1px 2px #0006, 0 8px 24px #0005;
-    color-scheme: dark;
-  }
-}
-:root[data-theme="dark"] {
-  --bg: #12161d; --panel: #1b212b; --side: #161b23; --ink: #e8edf4; --sub: #9aa6b8; --faint: #6d7889;
-  --line: #2a323f; --hover: #232b37; --p: #5b8dff; --p-soft: #1f2c4a; --p-ink: #0d1320;
-  --safe: #3fc586; --safe-bg: #163326; --warn: #e6ad3c; --warn-bg: #3a2e12;
-  --lock: #8893a4; --lock-bg: #252c37; --danger: #ff6b6b; --danger-bg: #3d1d1d;
-  --shadow: 0 1px 2px #0006, 0 8px 24px #0005;
+  --bg: #0f141b; --panel: #161e29; --side: #131a23; --pop: #1c2633; --ink: #e6edf5; --sub: #93a1b5; --faint: #66758a;
+  --line: #263242; --row: #1d2733; --stripe: transparent; --hover: #1c2836; --p: #22c3a6; --p-soft: #1b3340; --p-ink: #06231e;
+  --safe: #34d399; --safe-bg: #12332a; --warn: #f5b041; --warn-bg: #3a2e12;
+  --lock: #8893a4; --lock-bg: #222c3a; --danger: #ff6b6b; --danger-bg: #3d1d1d;
+  --shadow: 0 8px 24px #0006;
   color-scheme: dark;
 }
-:root[data-theme="light"] { color-scheme: light; }
+:root[data-style="ocean"][data-mode="light"] {
+  --bg: #eef3f4; --panel: #fff; --side: #f6f9fa; --pop: #fff; --ink: #14222b; --sub: #5b6b78; --faint: #93a0ab;
+  --line: #dbe4e8; --row: #edf2f4; --stripe: transparent; --hover: #eaf2f3; --p: #0e9f88; --p-soft: #dcf3ee; --p-ink: #fff;
+  --safe: #15935a; --safe-bg: #e2f5ea; --warn: #b97700; --warn-bg: #fdf1d7;
+  --lock: #7d8797; --lock-bg: #eceff3; --danger: #d23b3b; --danger-bg: #fde8e6;
+  --shadow: 0 8px 24px #16203022;
+  color-scheme: light;
+}
+:root[data-style="graphite"][data-mode="dark"] {
+  --bg: #111214; --panel: #1b1c20; --side: #17181b; --pop: #24262b; --ink: #eceef2; --sub: #9a9fa9; --faint: #6c717b;
+  --line: #2c2e34; --row: #1b1c20; --stripe: #1f2126; --hover: #25272c; --p: #5b8dff; --p-soft: #1e2b45; --p-ink: #0a1020;
+  --safe: #3fc586; --safe-bg: #163326; --warn: #e6ad3c; --warn-bg: #3a2e12;
+  --lock: #8b8f98; --lock-bg: #27292e; --danger: #ff6b6b; --danger-bg: #3d1d1d;
+  --shadow: 0 8px 24px #0007;
+  color-scheme: dark;
+}
+:root[data-style="graphite"][data-mode="light"] {
+  --bg: #f1f2f4; --panel: #fff; --side: #f8f8f9; --pop: #fff; --ink: #1a1c20; --sub: #62666f; --faint: #9a9ea7;
+  --line: #e1e3e7; --row: #fff; --stripe: #f5f6f8; --hover: #eef0f3; --p: #2f6bff; --p-soft: #e4ecff; --p-ink: #fff;
+  --safe: #15935a; --safe-bg: #e2f5ea; --warn: #b97700; --warn-bg: #fdf1d7;
+  --lock: #7d8797; --lock-bg: #eceff3; --danger: #d23b3b; --danger-bg: #fde8e6;
+  --shadow: 0 8px 24px #16203022;
+  color-scheme: light;
+}
 * { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; }
 body {
@@ -509,3 +516,218 @@ input.addr { border: 1px solid var(--p); background: var(--panel); color: var(--
   .bigtabs > span i { display: none; }
   .crumbrow > .tag.lock { display: none; }
 }
+
+
+/* ------------------------------------------------------------------------
+   Compact layout. Everything above was laid out generously; the rules below
+   bring it down to the density of a utility: small type, tight rows, flat
+   panels. They also carry what differs between the two styles: "ocean" has
+   a menu with names, "graphite" a narrow rail, striped rows and a share bar.
+   ------------------------------------------------------------------------ */
+body { font-size: 12.5px; line-height: 1.4; }
+.win { grid-template-rows: 30px 1fr 22px; }
+.tbar { font-size: 12px; padding-left: 10px; }
+.tbar .logo { width: 15px; height: 15px; border-radius: 4px; margin-right: 8px; background: linear-gradient(135deg, var(--p), #3b82f6); }
+.tbar .wb { width: 42px; height: 29px; }
+.tbar .wb svg { width: 10px; height: 10px; }
+.statusbar { font-size: 11px; padding: 0 10px; }
+.statusbar span + span::before { margin: 0 7px; }
+.body { grid-template-columns: 172px 1fr; }
+.side { padding: 8px; gap: 1px; }
+.side .sec { gap: 1px; }
+.side .grp { font-size: 10.5px; padding: 10px 8px 4px; letter-spacing: 0.4px; }
+.side a { height: 30px; padding: 0 8px; gap: 8px; border-radius: 6px; position: relative; white-space: nowrap; flex: none; }
+.side a.on { background: var(--p-soft); color: var(--ink); }
+.side a.on::before { content: ""; position: absolute; left: -6px; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--p); }
+.side .short { display: none; }
+.mi { width: 20px; height: 20px; border-radius: 6px; display: grid; place-items: center; flex: none; }
+.mi .ic { width: 13px; height: 13px; stroke: #fff; stroke-width: 2; }
+[data-style="graphite"] .body { grid-template-columns: 74px 1fr; }
+[data-style="graphite"] .side { padding: 8px 6px; gap: 2px; }
+[data-style="graphite"] .side .sec { gap: 2px; }
+[data-style="graphite"] .side a { flex-direction: column; height: 52px; gap: 4px; padding: 0; justify-content: center; font-size: 10.5px; border-radius: 8px; }
+[data-style="graphite"] .side a.on::before { left: -5px; top: 12px; bottom: 12px; }
+[data-style="graphite"] .side .long { display: none; }
+[data-style="graphite"] .side .short { display: inline; }
+[data-style="graphite"] .mi { width: 24px; height: 24px; border-radius: 7px; }
+[data-style="graphite"] .mi .ic { width: 15px; height: 15px; }
+[data-style="graphite"] .side .grp { font-size: 0; height: 1px; padding: 0; margin: 6px 8px; background: var(--line); }
+
+.head { padding: 7px 10px; gap: 6px; min-height: 40px; border-bottom: 1px solid var(--line); background: var(--panel); flex: none; }
+.head > .btn { min-width: 0; }
+.cont { padding: 8px 10px 10px; gap: 8px; }
+.card { border-radius: 8px; box-shadow: none; }
+.btn { height: 26px; padding: 0 10px; gap: 6px; border-radius: 6px; font-size: 12px; }
+.btn .ic { width: 12px; height: 12px; stroke-width: 2; }
+.btn.large { height: 34px; padding: 0 18px; font-size: 13px; border-radius: 7px; }
+.btn.compact { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.btn.icon { padding: 0 7px; }
+.btn.ghost { height: 22px; padding: 0 5px; }
+.seg { border-radius: 6px; padding: 2px; }
+.seg span { padding: 2px 9px; font-size: 11.5px; border-radius: 4px; gap: 5px; }
+.seg .dot { width: 8px; height: 8px; border-radius: 2px; }
+.tag { font-size: 11px; border-radius: 5px; padding: 1px 7px; }
+.small { font-size: 11px; }
+.chk { width: 13px; height: 13px; }
+.spin { width: 13px; height: 13px; }
+
+/* Drives: one chip each; the chip of the drive that is shown says how full it is */
+.dchips { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
+.dchip { display: inline-flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; color: var(--sub); white-space: nowrap; flex: none; }
+.dchip:hover { color: var(--ink); }
+.dchip.on { border-color: var(--p); background: var(--p-soft); color: var(--ink); }
+.dchip .state { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.dchip .state.done { background: var(--safe); }
+.dchip .state.run { background: var(--p); animation: pulse 0.9s ease-in-out infinite; }
+.dchip .m { width: 54px; height: 5px; border-radius: 9px; background: var(--line); overflow: hidden; flex: none; }
+.dchip .m u { display: block; height: 100%; background: var(--p); }
+.dchip small { font-size: 11px; color: var(--sub); }
+.dchip small em { font-style: normal; }
+@media (max-width: 1150px) {
+  .dchip small em { display: none; }
+}
+
+.drives.wide { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; }
+.mini { padding: 10px 12px; }
+.mini .amt { font-size: 19px; }
+.mini .bar.big { height: 9px; margin: 8px 0 6px; }
+.mini .legend { font-size: 11px; height: 16px; }
+.mini .row:first-child { min-height: 24px; }
+
+/* The tab row and the map */
+.crumbrow { min-height: 34px; gap: 6px; }
+.bigtabs > span { padding: 0 11px; font-size: 12.5px; border-bottom-width: 2px; }
+.bigtabs > span i { font-size: 10.5px; padding: 0 6px; }
+.crumb { font-size: 12.5px; }
+.crumb span { padding: 2px 4px; }
+.crumb span + span::before { margin-right: 7px; }
+.split { grid-template-columns: 1fr 320px; gap: 8px; }
+.stagebar { padding: 5px 8px; gap: 8px; }
+.stagebar .seg span { padding: 2px 9px; font-size: 11.5px; }
+.stagefoot { height: 24px; padding: 0 10px; gap: 12px; font-size: 11px; }
+.stagefoot i { width: 9px; height: 9px; }
+.side2 .hd { padding: 7px 10px; }
+.side2 .hd .seg span { padding: 2px 8px; font-size: 11.5px; }
+.tabs { padding: 0 6px; }
+.tabs span { padding: 6px 8px; font-size: 12px; }
+.tabs span i { font-size: 10.5px; padding: 0 6px; }
+.it { padding: 5px 10px; gap: 8px; grid-template-columns: 12px 1fr 70px; }
+.it.go { grid-template-columns: 12px 1fr 70px 26px; }
+.it .bar { height: 4px; margin-top: 3px; }
+.it .nm .tag { font-size: 10px; }
+.dot { width: 9px; height: 9px; }
+.dot.dir { width: 11px; }
+.info { padding: 9px 10px; }
+.info .k { font-size: 12px; margin: 6px 0 9px; grid-template-columns: 56px 1fr; }
+.advice { font-size: 12px; margin-top: 6px; }
+.path { font-size: 11.5px; }
+.grown { padding: 6px 10px; }
+.listact { padding: 6px 10px; }
+.listact .btn { width: auto; }
+.fhead, .frow { padding: 0 10px; gap: 10px; }
+.fhead { height: 24px; font-size: 11px; background: var(--side); }
+.frow { height: 26px; font-size: 12.5px; border-bottom-color: var(--row); }
+.kinds { padding: 4px 12px; }
+.kindrow { height: 32px; gap: 10px; }
+
+/* Lists of files: one line each */
+.foundbar { padding: 4px 8px; gap: 6px; min-height: 32px; }
+.foundbar .seg span { padding: 2px 8px; font-size: 11.5px; }
+.lhead, .lrow { gap: 10px; padding: 0 10px; }
+.lhead { height: 24px; font-size: 11px; background: var(--side); }
+.lrow { height: 27px; font-size: 12.5px; border-bottom-color: var(--row); }
+.lhead.pick, .lrow.pick { grid-template-columns: 13px 16px minmax(0, 1.25fr) minmax(0, 1fr) 82px 70px 24px; }
+.lrow.dupe.pick { grid-template-columns: 13px minmax(0, 1.25fr) minmax(0, 1fr) 82px 70px 24px; padding-left: 36px; }
+.lhead.hist, .lrow.hist { grid-template-columns: minmax(0, 1fr) 130px 80px 100px; }
+.lrow.hist { height: 28px; }
+.lrow .nm { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
+.lrow .nm > span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.lrow .nm .tag { font-size: 10px; padding: 0 5px; }
+.lrow .pt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--sub); font-size: 11.5px; }
+.lrow .dt { color: var(--sub); font-size: 11.5px; }
+.lrow .sz { font-weight: 700; }
+.fi { width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; font-style: normal; font-size: 8px; font-weight: 800; color: #fff; flex: none; }
+.pb { height: 6px; border-radius: 9px; background: var(--line); overflow: hidden; }
+.pb u { display: block; height: 100%; border-radius: 9px; }
+.pb, .pbh { display: none; }
+[data-style="graphite"] .pb, [data-style="graphite"] .pbh { display: block; }
+[data-style="graphite"] .lhead.pick, [data-style="graphite"] .lrow.pick { grid-template-columns: 13px 16px minmax(0, 1.3fr) minmax(0, 1fr) 78px 100px 66px 24px; }
+[data-style="graphite"] .lrow.dupe.pick { grid-template-columns: 13px minmax(0, 1.3fr) minmax(0, 1fr) 78px 66px 24px; }
+[data-style="graphite"] .lrow { height: 24px; }
+[data-style="graphite"] .lrow.pick:nth-child(even), [data-style="graphite"] .frow:nth-child(even), [data-style="graphite"] .it:nth-child(even) { background: var(--stripe); }
+[data-style="graphite"] .lrow.pick:hover, [data-style="graphite"] .frow:hover, [data-style="graphite"] .it:hover { background: var(--hover); }
+[data-style="graphite"] .lrow.on, [data-style="graphite"] .frow.on, [data-style="graphite"] .it.on { background: var(--p-soft); }
+.ghead { height: 28px; padding: 0 10px; gap: 8px; font-size: 12.5px; }
+.ghead .sub { font-size: 11.5px; }
+.comparing { padding: 22px 26px; gap: 9px; }
+.lbody .none, .box .none { padding: 18px; }
+.hopen { padding: 2px 10px 8px 30px; }
+
+/* The selection and the button that removes it */
+.pickbar { padding: 6px 10px; gap: 10px; border-radius: 8px; background: var(--side); }
+.pickbar .amt { font-size: 17px; letter-spacing: 0; }
+.pickbar .btn.review { height: 28px; padding: 0 12px; font-size: 12px; border-radius: 6px; }
+
+/* Disk cleanup */
+.split.clean { grid-template-columns: minmax(0, 1fr) 340px; }
+.crow { height: 38px; grid-template-columns: 13px 22px minmax(0, 1fr) auto 76px; gap: 10px; padding: 0 10px; border-bottom-color: var(--row); }
+.crow.on::before { width: 3px; }
+.badge { width: 22px; height: 22px; border-radius: 6px; font-size: 11px; }
+.dhead { padding: 10px 12px 4px; gap: 8px; }
+.dhead b { font-size: 13.5px; }
+.detail .k { padding: 6px 12px 10px; font-size: 12px; gap: 5px 8px; grid-template-columns: 56px minmax(0, 1fr); }
+.lochead, .loc { padding: 0 12px; gap: 8px; grid-template-columns: 13px minmax(0, 1fr) 70px; }
+.lochead { height: 24px; font-size: 11px; background: var(--side); }
+.loc { height: 28px; border-bottom-color: var(--row); }
+.dbtns { padding: 8px 12px; gap: 6px; }
+@media (max-width: 1150px) {
+  .split.clean { grid-template-columns: minmax(0, 1fr) 290px; }
+}
+
+/* Windows that ask or report */
+.veil { background: #0008; }
+.ask { padding: 14px 16px 12px; border-radius: 10px; background: var(--pop); box-shadow: var(--shadow); }
+.ask h2 { font-size: 14px; margin-bottom: 9px; }
+.askbtns { margin-top: 12px; gap: 6px; }
+.askbtns .btn { min-width: 76px; height: 28px; }
+.ask.removal { width: 640px; padding: 16px 18px 14px; }
+.removal h2 { font-size: 15px; }
+.figures { gap: 8px; margin-bottom: 10px; }
+.figures > div { border-radius: 8px; padding: 7px 11px; }
+.figures b { font-size: 16px; }
+.figures span { font-size: 11px; }
+.planhead { height: 24px; font-size: 11px; }
+.planrow, .outrow { height: 30px; gap: 10px; border-bottom-color: var(--row); }
+.planrow .who .sub { font-size: 11.5px; }
+.assure, .caution { padding: 7px 10px; font-size: 12px; border-radius: 7px; }
+.filerow { height: 24px; font-size: 12px; border-bottom-color: var(--row); }
+.filerow.more { line-height: 24px; }
+
+/* Settings */
+.options { padding: 2px 14px; max-width: 560px; }
+.option { height: 42px; }
+
+/* Folder organizer */
+.org { gap: 8px; }
+.orgbody { gap: 8px; grid-template-columns: 176px minmax(0, 1fr) minmax(0, 1fr); }
+.orgbody.one { grid-template-columns: 176px minmax(0, 1fr); }
+.orgbar { gap: 6px; }
+.otree { padding: 6px 5px; }
+.tgrp { font-size: 10.5px; padding: 8px 8px 3px; }
+.tnode { height: 26px; font-size: 12.5px; gap: 6px; border-radius: 6px; }
+.obar { padding: 5px 8px; }
+.obar .btn.icon { height: 26px; }
+.addr { height: 26px; font-size: 12.5px; padding: 0 8px; border-radius: 6px; }
+.oitems { padding: 6px; }
+.oitems.list .oit { height: 27px; padding: 0 10px; }
+.oitems.list .oit .nm { font-size: 12.5px; }
+.ofoot { height: 26px; padding: 0 10px; font-size: 11px; }
+.orgfoot { padding: 6px 10px; gap: 8px; }
+
+/* The menu at the pointer */
+.cmenu { position: fixed; z-index: 60; min-width: 200px; background: var(--pop); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); padding: 5px; font-size: 12.5px; }
+.cmenu div { display: flex; align-items: center; gap: 9px; height: 27px; padding: 0 12px 0 9px; border-radius: 5px; white-space: nowrap; }
+.cmenu div:not(.off):hover { background: var(--p-soft); }
+.cmenu div.off { opacity: 0.4; }
+.cmenu .ic { width: 13px; height: 13px; stroke: var(--sub); }
+.cmenu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 6px; }

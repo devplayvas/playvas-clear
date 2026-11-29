@@ -63,9 +63,6 @@ export function Lab() {
 
   return (
     <>
-      <div className="head">
-        <h1>{t("lab")}</h1>
-      </div>
       <div className="cont labgrid">
         <div className="card labbox">
           <h2>{t("dragInside")}</h2>

@@ -362,6 +362,23 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
     [root],
   );
 
+  /**
+   * Shows a file of a scanned drive on the map, selected in the folder it
+   * lies in. With `path` given, the entry must still be that file: a list
+   * made before the drive was scanned again may name another one.
+   */
+  const showInMap = async (target: string, id: number, path: string | null) => {
+    const found = await (await backend).node(target, id).catch(() => null);
+    if (!found || found.crumbs.length < 2 || (path !== null && found.path !== path)) return;
+    const folder = found.crumbs[found.crumbs.length - 2].id;
+    setRoot(target);
+    setViews((current) => {
+      const shown = current[target];
+      return shown ? { ...current, [target]: { ...shown, dir: folder, selected: id, history: shown.dir === folder ? shown.history : [...shown.history, shown.dir].slice(-50) } } : current;
+    });
+    setTab("map");
+  };
+
   /** Shows folder `id`, with `pick` selected in it if given. */
   const open = (id: number, pick: number | null = null) => {
     if (id === dir) {
@@ -394,8 +411,6 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
   const trail = detail && selected !== null && shownAt >= 0 ? detail.crumbs.slice(shownAt + 1) : [];
   const trailShown = trail.slice(-3);
   const shown = detail ?? info;
-  const drive = drives.find((item) => item.root === root);
-  const used = drive ? drive.total_bytes - drive.free_bytes : 0;
   // Only folders a rule covers as a whole count as space that can be freed.
   // One row per rule: its locations added up, the largest one first.
   const cleanableGroups = useMemo(() => {
@@ -417,45 +432,40 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
 
   return (
     <>
-      <div className="head">
-        <h1>{t("analyze")}</h1>
-        {ready && drive && (
-          <div className="usage num">
-            <span className="bar">
-              <i style={{ width: `${percent(used, drive.total_bytes)}%` }} />
-            </span>
-            <b>{size(used)}</b>
-            <span className="sub">
-              / {size(drive.total_bytes)} · {t("free")} {size(drive.free_bytes)}
-            </span>
+      {/* Before a scan the drive cards below carry the same choices. */}
+      {ready && (
+        <div className="head">
+          <div className="dchips">
+            {drives.map((item) => {
+              const itemUsed = item.total_bytes - item.free_bytes;
+              return (
+                <span key={item.root} className={`dchip num${item.root === root ? " on" : ""}`} onClick={() => setRoot(item.root)}>
+                  {/* Always present, so that the chips keep their width. */}
+                  <i className={`state${scanning?.drive === item.root ? " run" : views[item.root] ? " done" : ""}`} />
+                  <b>{item.root.replace(/\\$/, "")}</b>
+                  <span className="m">
+                    <u style={{ width: `${percent(itemUsed, item.total_bytes)}%` }} />
+                  </span>
+                  {item.root === root && (
+                    <small>
+                      {size(itemUsed)} / {size(item.total_bytes)}
+                      <em>
+                        {" "}
+                        · {t("free")} {size(item.free_bytes)}
+                      </em>
+                    </small>
+                  )}
+                </span>
+              );
+            })}
           </div>
-        )}
-        <span className="sp" />
-        {/* Before a scan the drive cards below carry the same choices. */}
-        {ready && (
-          <>
-        <div className="seg">
-          {drives.map((item) => (
-            <span key={item.root} className={item.root === root ? "on" : ""} onClick={() => setRoot(item.root)}>
-              {item.root.replace(/\\$/, "")}
-              {/* Always present, so that the tabs keep their width. */}
-              <i className={`state${scanning?.drive === item.root ? " run" : views[item.root] ? " done" : ""}`} />
-            </span>
-          ))}
-        </div>
-        {scanningHere ? (
-          <button className="btn" onClick={() => void backend.then((api) => api.scanCancel())}>
-            {t("cancel")}
-          </button>
-        ) : (
+          <span className="sp" />
           <button className="btn pri" disabled={!root} onClick={() => void start()}>
             <Icon name="scan" />
-            {view ? t("rescan") : t("scan")}
+            {t("rescan")}
           </button>
-        )}
-          </>
-        )}
-      </div>
+        </div>
+      )}
 
       <div className="cont">
         {!ready && (
@@ -650,7 +660,7 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
                 </div>
               </div>
             )}
-            {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} />}
+            {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} onShowInMap={(id) => void showInMap(root, id, null)} />}
             {tab === "map" && (
             <div className="split">
               <div className="card stage">
@@ -839,6 +849,7 @@ export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
             }}
             onStatus={setDupesStatus}
             onReclaimable={setDupesBytes}
+            onShowInMap={(target, id, path) => void showInMap(target, id, path)}
           />
         </div>
       </div>

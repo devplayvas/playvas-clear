@@ -55,11 +55,16 @@ function FileList({ item, location, onClose }: { item: CleanItem; location: Clea
   useEffect(() => {
     void more(0);
   }, [more]);
+  // Registered once; see the menu at the pointer for why.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => event.key === "Escape" && onClose();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") close.current();
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
   const prefix = location.path.replace(/\\$/, "").length + 1;
   return (
     <div className="veil" onClick={onClose}>
@@ -259,7 +264,6 @@ export function Clean({ visible, onStatus, focus }: Props) {
   return (
     <>
       <div className="head">
-        <h1>{t("diskClean")}</h1>
         <span className="sp" />
         {loading && (
           <span className="sub row">

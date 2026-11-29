@@ -18,11 +18,9 @@ function Choice<T extends string>({ value, options, onChange }: { value: T; opti
 export function Settings() {
   const [language, setLanguage] = useState(settings.language());
   const [theme, setTheme] = useState(settings.theme());
+  const [style, setStyle] = useState(settings.style());
   return (
     <>
-      <div className="head">
-        <h1>{t("settings")}</h1>
-      </div>
       <div className="cont">
         <div className="card options">
           <div className="option">
@@ -44,6 +42,20 @@ export function Settings() {
           </div>
           <div className="option">
             <b>{t("theme")}</b>
+            <Choice
+              value={style}
+              options={[
+                ["ocean", "styleOcean"],
+                ["graphite", "styleGraphite"],
+              ]}
+              onChange={(value) => {
+                settings.setStyle(value);
+                setStyle(value);
+              }}
+            />
+          </div>
+          <div className="option">
+            <b>{t("mode")}</b>
             <Choice
               value={theme}
               options={[

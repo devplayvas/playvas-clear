@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { Drive, Dupes as Result, DupesProgress } from "../api";
 import { Check } from "../Check";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
 import { count, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -10,7 +12,7 @@ import { day, removable } from "./Large";
 import { PickBar } from "./PickBar";
 import { Marks, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
-import { KIND_COLORS } from "./Treemap";
+import { KIND_COLORS, KIND_LETTERS } from "./Treemap";
 
 const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocument", "kindArchive", "kindProgram", "kindSystem", "kindOther"];
 const MIB = 1024 * 1024;
@@ -30,10 +32,12 @@ interface Props {
   onStatus: (parts: string[]) => void;
   /** Reports what removing the duplicates found would free; null without a result. */
   onReclaimable: (bytes: number | null) => void;
+  /** Shows a file of a scanned drive on the map, in the folder it lies in. */
+  onShowInMap: (drive: string, id: number, path: string) => void;
 }
 
 /** Duplicate files of the scanned drives, with selection and removal. */
-export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
+export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [scannedDrives, setScannedDrives] = useState<string[]>([]);
   // Drives the user took out of the scope.
@@ -152,6 +156,30 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
         else delete next[index];
       }
       return next;
+    });
+  };
+
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const openMenu = (event: React.MouseEvent, group: number, at: number) => {
+    event.preventDefault();
+    if (!result) return;
+    const files = result.groups[group].files;
+    const file = files[at];
+    const selected = picked[group] ?? [];
+    const on = selected.includes(at);
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(file.path)) },
+        { icon: "play", label: t("open"), run: () => void backend.then((api) => api.orgOpen(file.path)).catch(() => {}) },
+        { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(file.path).catch(() => {}) },
+        "line",
+        // The last copy of a group cannot be checked, here as in the list.
+        { icon: "check", label: t(on ? "uncheck" : "check"), disabled: !on && (!removable(file) || selected.length + 1 >= files.length), run: () => toggle(group, at) },
+        "line",
+        { icon: "map", label: t("showInMap"), run: () => onShowInMap(file.drive, file.id, file.path) },
+      ],
     });
   };
 
@@ -295,7 +323,9 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
                 {groups.map(({ group, index }) => (
                   <div key={group.files[0].path} className="group">
                     <div className="ghead">
-                      <i className="dot" style={{ background: KIND_COLORS[group.kind] }} />
+                      <i className="fi" style={{ background: KIND_COLORS[group.kind] }}>
+                        {KIND_LETTERS[group.kind]}
+                      </i>
                       <b title={group.files[0].name}>{group.files[0].name}</b>
                       <span className="tag p num">
                         {count(group.files.length)}
@@ -311,22 +341,18 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
                       const on = selected.includes(at);
                       const last = !on && selected.length + 1 >= group.files.length;
                       return (
-                      <div key={file.path} className={`lrow dupe pick${on ? " on" : ""}`} onClick={() => toggle(index, at)}>
+                      <div key={file.path} className={`lrow dupe pick${on ? " on" : ""}`} onClick={() => toggle(index, at)} onContextMenu={(event) => openMenu(event, index, at)}>
                         <Check state={on} disabled={!on && (!removable(file) || last)} onChange={() => toggle(index, at)} />
-                        <div className="who">
-                          <div className="grow">
-                            <div className="nm">
-                              <span title={file.name}>{file.name}</span>
-                              {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
-                              {!on && selected.length > 0 && <span className="tag safe">{t("keeps")}</span>}
-                            </div>
-                            <div className="path sub" title={file.folder}>
-                              {file.folder}
-                            </div>
-                          </div>
-                        </div>
-                        <span className="num r sub">{day(file.modified)}</span>
-                        <b className="num r">{size(file.size)}</b>
+                        <span className="nm">
+                          <span title={file.name}>{file.name}</span>
+                          {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
+                          {!on && selected.length > 0 && <span className="tag safe">{t("keeps")}</span>}
+                        </span>
+                        <span className="pt" title={file.folder}>
+                          {file.folder}
+                        </span>
+                        <span className="num r dt">{day(file.modified)}</span>
+                        <b className="num r sz">{size(file.size)}</b>
                         <button
                           className="btn icon ghost"
                           title={t("reveal")}
@@ -354,6 +380,7 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
             onReview={review}
           />
         )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {plan && (
         <RemoveDialog
           plan={plan}

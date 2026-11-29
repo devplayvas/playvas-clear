@@ -7,6 +7,9 @@ import { t } from "../i18n";
 export const KIND_COLORS = ["#7c5cff", "#22b8cf", "#e64980", "#12b886", "#f59f00", "#2563eb", "#94a3b8", "#a8b2c1"];
 // Fill colours by age, from recently modified to long untouched, and the
 // age in days up to which each of the first five applies.
+/** One letter per file kind, for the small badge in front of a file name. */
+export const KIND_LETTERS = ["▶", "P", "♪", "D", "Z", "E", "S", "·"];
+
 export const AGE_COLORS = ["#8fb4e8", "#5cc0b0", "#b8cc52", "#f2b134", "#ee7f3b", "#d9534f"];
 const AGE_DAYS = [30, 182, 365, 730, 1460];
 const AGE_UNKNOWN = "#8792a4";

@@ -44,7 +44,6 @@ export function History() {
   return (
     <>
       <div className="head">
-        <h1>{t("history")}</h1>
         {entries && entries.length > 0 && (
           <div className="usage">
             <b className="num">{size(freed)}</b>

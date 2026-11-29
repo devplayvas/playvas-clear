@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { backend } from "../api";
 import type { FoundFile } from "../api";
 import { Check } from "../Check";
-import { count, size } from "../format";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
+import { count, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
 import { PickBar } from "./PickBar";
 import { Marks, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
-import { KIND_COLORS } from "./Treemap";
+import { KIND_COLORS, KIND_LETTERS } from "./Treemap";
 
 const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocument", "kindArchive", "kindProgram", "kindSystem", "kindOther"];
 
@@ -20,9 +22,11 @@ interface Props {
   within: number;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
+  /** Shows a file on the map, in the folder it lies in. */
+  onShowInMap: (id: number) => void;
 }
 
-type SortKey = "name" | "modified" | "size";
+type SortKey = "name" | "folder" | "modified" | "size";
 
 /** Calendar date of a time given in seconds since the Unix epoch. */
 export function day(seconds: number): string {
@@ -35,7 +39,7 @@ export function day(seconds: number): string {
 export const removable = (file: FoundFile) => !file.protected && file.modified > 0;
 
 /** The largest files at or below a folder of a scanned drive, with selection and removal. */
-export function Large({ drive, scanId, within, onStatus }: Props) {
+export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
   const [kind, setKind] = useState<number | null>(null);
   /** Protected files cannot be removed; they are left out unless asked for. */
   const [hide, setHide] = useState(true);
@@ -69,6 +73,7 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
     const turn = sort.down ? -1 : 1;
     const by: Record<SortKey, (a: FoundFile, b: FoundFile) => number> = {
       name: (a, b) => a.name.localeCompare(b.name) * turn,
+      folder: (a, b) => a.folder.localeCompare(b.folder) * turn,
       size: (a, b) => (a.size - b.size) * turn,
       // Files without a known date go last either way.
       modified: (a, b) => (a.modified && b.modified ? (a.modified - b.modified) * turn : (b.modified ? 1 : 0) - (a.modified ? 1 : 0)),
@@ -76,7 +81,7 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
     return [...files].sort((a, b) => by[sort.key](a, b) || b.size - a.size);
   }, [files, sort]);
   /** A column sorts on its first press and turns round on the next. */
-  const sortBy = (key: SortKey) => setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: key !== "name" }));
+  const sortBy = (key: SortKey) => setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: key !== "name" && key !== "folder" }));
   const heading = (key: SortKey) => `sort${sort.key === key ? (sort.down ? " on" : " on up") : ""}`;
 
   useEffect(() => {
@@ -89,6 +94,36 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
       const next = new Map(current);
       if (!next.delete(file.id)) next.set(file.id, file);
       return next;
+    });
+  };
+  const largest = useMemo(() => (files ?? []).reduce((most, file) => Math.max(most, file.size), 0), [files]);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const openMenu = (event: React.MouseEvent, file: FoundFile) => {
+    event.preventDefault();
+    const neighbours = shown.filter((other) => other.folder === file.folder && removable(other));
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(file.path)) },
+        { icon: "play", label: t("open"), run: () => void backend.then((api) => api.orgOpen(file.path)).catch(() => {}) },
+        { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(file.path).catch(() => {}) },
+        "line",
+        { icon: "check", label: t(picked.has(file.id) ? "uncheck" : "check"), disabled: !removable(file), run: () => toggle(file) },
+        {
+          icon: "checks",
+          label: t("checkFolder"),
+          disabled: neighbours.length === 0,
+          run: () =>
+            setPicked((current) => {
+              const next = new Map(current);
+              for (const other of neighbours) next.set(other.id, other);
+              return next;
+            }),
+        },
+        "line",
+        { icon: "map", label: t("showInMap"), run: () => onShowInMap(file.id) },
+      ],
     });
   };
   const chosen = useMemo(() => [...picked.values()].sort((a, b) => b.size - a.size), [picked]);
@@ -139,12 +174,17 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
         </div>
         <div className="lhead pick">
           <span />
+          <span />
           <span className={heading("name")} onClick={() => sortBy("name")}>
             {t("name")}
+          </span>
+          <span className={heading("folder")} onClick={() => sortBy("folder")}>
+            {t("location")}
           </span>
           <span className={`r ${heading("modified")}`} onClick={() => sortBy("modified")}>
             {t("modified")}
           </span>
+          <span className="pbh">{t("share")}</span>
           <span className={`r ${heading("size")}`} onClick={() => sortBy("size")}>
             {t("size")}
           </span>
@@ -153,22 +193,23 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
         <div className="lbody">
           {files && shown.length === 0 && <div className="sub none">{t("noFiles")}</div>}
           {shown.map((file) => (
-            <div key={file.path} className={`lrow pick${picked.has(file.id) ? " on" : ""}`} onClick={() => toggle(file)}>
+            <div key={file.path} className={`lrow pick${picked.has(file.id) ? " on" : ""}`} onClick={() => toggle(file)} onContextMenu={(event) => openMenu(event, file)}>
               <Check state={picked.has(file.id)} disabled={!removable(file)} onChange={() => toggle(file)} />
-              <div className="who">
-                <i className="dot" style={{ background: KIND_COLORS[file.kind] }} />
-                <div className="grow">
-                  <div className="nm">
-                    <span title={file.name}>{file.name}</span>
-                    {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
-                  </div>
-                  <div className="path sub" title={file.folder}>
-                    {file.folder}
-                  </div>
-                </div>
-              </div>
-              <span className="num r sub">{day(file.modified)}</span>
-              <b className="num r">{size(file.size)}</b>
+              <i className="fi" style={{ background: KIND_COLORS[file.kind] }}>
+                {KIND_LETTERS[file.kind]}
+              </i>
+              <span className="nm">
+                <span title={file.name}>{file.name}</span>
+                {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
+              </span>
+              <span className="pt" title={file.folder}>
+                {file.folder}
+              </span>
+              <span className="num r dt">{day(file.modified)}</span>
+              <span className="pb">
+                <u style={{ width: `${percent(file.size, largest)}%`, background: KIND_COLORS[file.kind] }} />
+              </span>
+              <b className="num r sz">{size(file.size)}</b>
               <button
                 className="btn icon ghost"
                 title={t("reveal")}
@@ -190,6 +231,7 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
         onClear={() => setPicked(new Map())}
         onReview={review}
       />
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {plan && (
         <RemoveDialog
           plan={plan}
