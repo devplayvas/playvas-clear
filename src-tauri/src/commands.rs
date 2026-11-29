@@ -6,7 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use playvas_clear_core::advice::{self, Known, Verdict};
+use playvas_clear_core::cleanup::{self, Level, Rule};
 use playvas_clear_core::drives as core_drives;
+use playvas_clear_core::protect::{Guard, Reason};
 use playvas_clear_core::insight::{self, Growth, Snapshot};
 use playvas_clear_core::scan::{self, NO_PARENT, Progress, Tree, display_path};
 use playvas_clear_core::treemap::{self, OTHER};
@@ -16,6 +19,149 @@ use tauri::{AppHandle, Emitter, Manager, State};
 #[derive(Default)]
 pub struct AppState {
     scan: Mutex<ScanState>,
+    /// What is needed to judge entries; rebuilt after every scan.
+    advisor: Mutex<Option<Arc<Advisor>>>,
+}
+
+/// The protected list and the cleanup rules, prepared for judging entries.
+struct Advisor {
+    guard: Guard,
+    profile: Option<PathBuf>,
+    rules: Vec<Rule>,
+    /// Directories cleanup rules cover: path, rule index, and whether the
+    /// rule covers the directory as a whole.
+    roots: Vec<(PathBuf, usize, bool)>,
+}
+
+impl Advisor {
+    fn new() -> Option<Advisor> {
+        let env = crate::cleanup_cmd::environment();
+        let guard = Guard::new(&env, &[]).ok()?;
+        let rules = cleanup::builtin_rules();
+        let roots = cleanup::roots(&rules, &env, &guard)
+            .into_iter()
+            .map(|(root, rule)| (root, rule, rules[rule].min_age_days == 0 && rules[rule].recursive))
+            .collect();
+        Some(Advisor {
+            guard,
+            profile: env.path("USERPROFILE"),
+            rules,
+            roots,
+        })
+    }
+}
+
+fn advisor(state: &State<'_, AppState>) -> Option<Arc<Advisor>> {
+    let mut slot = state.advisor.lock().ok()?;
+    if slot.is_none() {
+        *slot = Advisor::new().map(Arc::new);
+    }
+    slot.clone()
+}
+
+#[derive(Serialize)]
+pub struct AdviceDto {
+    /// `protected`, `cleanable`, `partly`, `personal` or `unknown`.
+    level: &'static str,
+    /// Why the entry is protected.
+    reason: Option<&'static str>,
+    /// Name of the cleanup rule covering the entry.
+    rule: Option<NameDto>,
+    /// A well-known entry, such as the page file.
+    known: Option<&'static str>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct NameDto {
+    ko: String,
+    en: String,
+}
+
+fn advise(advisor: Option<&Advisor>, path: &std::path::Path) -> AdviceDto {
+    let known = advice::known(path).map(|known| match known {
+        Known::PageFile => "page_file",
+        Known::HibernationFile => "hibernation",
+        Known::ComponentStore => "component_store",
+        Known::WindowsInstallerCache => "installer_cache",
+        Known::PreviousWindows => "previous_windows",
+        Known::RestorePoints => "restore_points",
+        Known::RecycleBin => "recycle_bin",
+        Known::LinuxDisk => "linux_disk",
+        Known::SteamGames => "steam_games",
+        Known::DriverStore => "driver_store",
+    });
+    let Some(advisor) = advisor else {
+        return AdviceDto { level: "unknown", reason: None, rule: None, known };
+    };
+    let name = |rule: usize| NameDto {
+        ko: advisor.rules[rule].name.ko.clone(),
+        en: advisor.rules[rule].name.en.clone(),
+    };
+    match advice::judge(path, &advisor.guard, advisor.profile.as_deref(), &advisor.roots) {
+        Verdict::Cleanable(rule) => AdviceDto { level: "cleanable", reason: None, rule: Some(name(rule)), known },
+        Verdict::PartlyCleanable(rule) => AdviceDto { level: "partly", reason: None, rule: Some(name(rule)), known },
+        Verdict::Personal => AdviceDto { level: "personal", reason: None, rule: None, known },
+        Verdict::Unknown => AdviceDto { level: "unknown", reason: None, rule: None, known },
+        Verdict::Protected(reason) => AdviceDto {
+            level: "protected",
+            reason: Some(match reason {
+                Reason::System => "system",
+                Reason::Programs => "programs",
+                Reason::UserFolder => "user_folder",
+                Reason::CloudSync => "cloud",
+                Reason::Credentials => "credentials",
+                Reason::DataStore => "data_store",
+                Reason::UserProtected => "user_protected",
+                Reason::DriveRoot => "drive_root",
+                Reason::Network => "network",
+                Reason::InvalidPath | Reason::OutsideCleanupArea => "system",
+            }),
+            rule: None,
+            known,
+        },
+    }
+}
+
+#[derive(Serialize)]
+pub struct CleanableDto {
+    id: u32,
+    name: NameDto,
+    path: String,
+    size: u64,
+    files: u32,
+    /// `safe` or `review`.
+    level: &'static str,
+    /// The rule covers the folder as a whole, not only its older files.
+    whole: bool,
+}
+
+/// The folders of a scanned drive that cleanup rules cover, largest first.
+#[tauri::command]
+pub fn cleanable(state: State<'_, AppState>, drive: String) -> Result<Vec<CleanableDto>, String> {
+    let tree = stored_tree(&state, &drive)?;
+    let Some(advisor) = advisor(&state) else { return Ok(Vec::new()) };
+    let mut found: Vec<CleanableDto> = advisor
+        .roots
+        .iter()
+        .filter_map(|(root, rule, whole)| {
+            let id = advice::locate(&tree, root)?;
+            let node = tree.node(id);
+            (node.size > 0).then(|| CleanableDto {
+                id,
+                name: NameDto {
+                    ko: advisor.rules[*rule].name.ko.clone(),
+                    en: advisor.rules[*rule].name.en.clone(),
+                },
+                path: display_path(root),
+                size: node.size,
+                files: node.files,
+                level: if advisor.rules[*rule].level == Level::Safe { "safe" } else { "review" },
+                whole: *whole,
+            })
+        })
+        .collect();
+    found.sort_by(|a, b| b.size.cmp(&a.size).then(a.id.cmp(&b.id)));
+    Ok(found)
 }
 
 #[derive(Default)]
@@ -222,6 +368,10 @@ pub fn scan_start(app: AppHandle, state: State<'_, AppState>, drive: String) -> 
             );
         }
         drop(guard);
+        // Cleanup locations may have appeared or gone; judge afresh.
+        if let Ok(mut slot) = app.state::<AppState>().advisor.lock() {
+            *slot = None;
+        }
         let _ = app.emit("scan-done", event);
     });
     Ok(generation)
@@ -451,6 +601,7 @@ pub struct CrumbDto {
 #[derive(Serialize)]
 pub struct NodeDto {
     entry: EntryDto,
+    advice: AdviceDto,
     path: String,
     /// The chain of directories from the scan root down to this entry.
     crumbs: Vec<CrumbDto>,
@@ -474,6 +625,7 @@ pub fn node(state: State<'_, AppState>, drive: String, id: u32) -> Result<NodeDt
     crumbs.reverse();
     Ok(NodeDto {
         entry: entry(&tree, id),
+        advice: advise(advisor(&state).as_deref(), &path),
         path: display_path(&path),
         crumbs,
     })

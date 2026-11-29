@@ -33,7 +33,7 @@ struct Inner {
 }
 
 /// The environment the protected list and the rules are evaluated in.
-fn environment() -> Env {
+pub(crate) fn environment() -> Env {
     #[cfg(feature = "lab")]
     if let Some(env) = crate::lab::sandbox_environment() {
         return env;

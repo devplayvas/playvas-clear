@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Children, Drive, Entry, NodeInfo, ScanDone, ScanProgress, Tile } from "../api";
+import type { Advice, Children, Cleanable, Drive, Entry, NodeInfo, ScanDone, ScanProgress, Tile } from "../api";
 import { count, percent, size } from "../format";
-import { t } from "../i18n";
+import { localized, t } from "../i18n";
+import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
+import { FolderTable } from "./FolderTable";
 import { KIND_COLORS, Treemap } from "./Treemap";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
@@ -24,6 +26,55 @@ function driveName(drive: Drive): string {
 
 function when(milliseconds: number): string {
   return new Date(milliseconds).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+const REASONS: Record<string, TextKey> = {
+  system: "reasonSystem",
+  programs: "reasonPrograms",
+  user_folder: "reasonUserFolder",
+  cloud: "reasonCloud",
+  credentials: "reasonCredentials",
+  data_store: "reasonDataStore",
+  user_protected: "reasonUserProtected",
+  drive_root: "reasonDriveRoot",
+  network: "reasonNetwork",
+};
+
+const KNOWN: Record<string, TextKey> = {
+  page_file: "knownPageFile",
+  hibernation: "knownHibernation",
+  component_store: "knownComponentStore",
+  installer_cache: "knownInstallerCache",
+  previous_windows: "knownPreviousWindows",
+  restore_points: "knownRestorePoints",
+  recycle_bin: "knownRecycleBin",
+  linux_disk: "knownLinuxDisk",
+  steam_games: "knownSteamGames",
+  driver_store: "knownDriverStore",
+};
+
+/** What an entry is and whether removing it is advisable. */
+function AdviceLine({ advice }: { advice: Advice }) {
+  const [style, label]: [string, TextKey] =
+    advice.level === "protected"
+      ? ["lock", "adviceProtected"]
+      : advice.level === "cleanable"
+        ? ["safe", "adviceCleanable"]
+        : advice.level === "partly"
+          ? ["safe", "advicePartly"]
+          : ["warn", "adviceReview"];
+  const notes = [
+    advice.known && KNOWN[advice.known] ? t(KNOWN[advice.known]) : null,
+    advice.rule ? localized(advice.rule) : null,
+    advice.reason && REASONS[advice.reason] ? t(REASONS[advice.reason]) : null,
+    advice.level === "personal" ? t("personalNote") : null,
+  ].filter(Boolean);
+  return (
+    <div className="advice">
+      <span className={`tag ${style}`}>{t(label)}</span>
+      <span className="sub">{notes.join(" · ")}</span>
+    </div>
+  );
 }
 
 function Marks({ entry }: { entry: Entry }) {
@@ -59,6 +110,11 @@ export function Analyze({ visible, jump }: Props) {
   const [mapHover, setMapHover] = useState<number | null>(null);
   /** List row under the pointer, mirrored in the treemap. */
   const [rowHover, setRowHover] = useState<number | null>(null);
+  /** Treemap or expandable table. */
+  const [mode, setMode] = useState<"map" | "table">("map");
+  /** What the side list shows: the folder's entries or cleanable folders. */
+  const [panel, setPanel] = useState<"entries" | "cleanable">("entries");
+  const [cleanable, setCleanable] = useState<Cleanable[]>([]);
 
   const generation = useRef(0);
   const request = useRef(0);
@@ -198,6 +254,22 @@ export function Analyze({ visible, jump }: Props) {
     };
   }, [ready, root, selected, scanId]);
 
+  useEffect(() => {
+    if (!ready || !root) {
+      setCleanable([]);
+      setPanel("entries");
+      return;
+    }
+    let active = true;
+    void backend.then(async (api) => {
+      const found = await api.cleanable(root).catch(() => []);
+      if (active) setCleanable(found);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ready, root, scanId]);
+
   // The top-level entry the selection belongs to, i.e. its row in the list.
   const selectedRow = useMemo(() => {
     if (selected === null) return null;
@@ -236,6 +308,20 @@ export function Analyze({ visible, jump }: Props) {
   const shown = detail ?? info;
   const drive = drives.find((item) => item.root === root);
   const used = drive ? drive.total_bytes - drive.free_bytes : 0;
+  // Only folders a rule covers as a whole count as space that can be freed.
+  // One row per rule: its locations added up, the largest one first.
+  const cleanableGroups = useMemo(() => {
+    const groups = new Map<string, { name: string; items: Cleanable[]; size: number }>();
+    for (const item of cleanable) {
+      const name = localized(item.name);
+      const group = groups.get(name) ?? { name, items: [], size: 0 };
+      group.items.push(item);
+      group.size += item.size;
+      groups.set(name, group);
+    }
+    return [...groups.values()].sort((a, b) => b.size - a.size);
+  }, [cleanable]);
+  const freeable = cleanable.filter((item) => item.whole && item.level === "safe").reduce((sum, item) => sum + item.size, 0);
 
   const status = (item: Drive) => {
     if (scanning?.drive === item.root) return <span className="spin small" />;
@@ -251,12 +337,24 @@ export function Analyze({ visible, jump }: Props) {
     <>
       <div className="head">
         <h1>{t("analyze")}</h1>
+        {ready && drive && (
+          <div className="usage num">
+            <span className="bar">
+              <i style={{ width: `${percent(used, drive.total_bytes)}%` }} />
+            </span>
+            <b>{size(used)}</b>
+            <span className="sub">
+              / {size(drive.total_bytes)} · {t("free")} {size(drive.free_bytes)}
+            </span>
+          </div>
+        )}
         <span className="sp" />
         <div className="seg">
           {drives.map((item) => (
             <span key={item.root} className={item.root === root ? "on" : ""} onClick={() => setRoot(item.root)}>
               {item.root.replace(/\\$/, "")}
-              {scanning?.drive === item.root ? <i className="state run" /> : views[item.root] ? <i className="state done" /> : null}
+              {/* Always present, so that the tabs keep their width. */}
+              <i className={`state${scanning?.drive === item.root ? " run" : views[item.root] ? " done" : ""}`} />
             </span>
           ))}
         </div>
@@ -370,11 +468,24 @@ export function Analyze({ visible, jump }: Props) {
                   {t("unread")} {count(view.done.errors)}
                 </span>
               )}
+              {freeable > 0 && (
+                <span className="tag safe num link" onClick={() => setPanel("cleanable")}>
+                  {t("cleanable")} {size(freeable)}
+                </span>
+              )}
               <span className="sp" />
               <span className="sub num small">
                 {t("scanned")} {when(view.done.finished_at)} · {view.done.seconds.toFixed(1)} {t("seconds")}
               </span>
-              {LAB && (
+              <div className="seg">
+                <span className={mode === "map" ? "on" : ""} onClick={() => setMode("map")}>
+                  {t("viewMap")}
+                </span>
+                <span className={mode === "table" ? "on" : ""} onClick={() => setMode("table")}>
+                  {t("viewTable")}
+                </span>
+              </div>
+              {LAB && mode === "map" && (
                 <span className="sub num small">
                   {t("layout")} {timing.fetch.toFixed(1)} ms · {t("paint")} {timing.paint.toFixed(1)} ms · {count(tiles.length)} {t("tiles")}
                 </span>
@@ -382,7 +493,10 @@ export function Analyze({ visible, jump }: Props) {
             </div>
             <div className="split">
               <div className="card stage" ref={stage}>
-                {area.width > 0 && (
+                {mode === "table" && root && (
+                  <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={scanId} selected={selected} onSelect={(id) => select(id)} onOpen={open} />
+                )}
+                {mode === "map" && area.width > 0 && (
                   <Treemap
                     tiles={tiles}
                     width={area.width}
@@ -398,14 +512,47 @@ export function Analyze({ visible, jump }: Props) {
               </div>
               <div className="card side2">
                 <div className="hd">
-                  <b>{info.crumbs[info.crumbs.length - 1].name}</b>
-                  <span className="sub num">
-                    {t("items")} {count(list?.total ?? 0)}
-                  </span>
+                  {cleanable.length > 0 ? (
+                    <div className="seg">
+                      <span className={panel === "entries" ? "on" : ""} onClick={() => setPanel("entries")}>
+                        {t("items")} {count(list?.total ?? 0)}
+                      </span>
+                      <span className={panel === "cleanable" ? "on" : ""} onClick={() => setPanel("cleanable")}>
+                        {t("cleanable")} {count(cleanableGroups.length)}
+                      </span>
+                    </div>
+                  ) : (
+                    <>
+                      <b>{info.crumbs[info.crumbs.length - 1].name}</b>
+                      <span className="sub num">
+                        {t("items")} {count(list?.total ?? 0)}
+                      </span>
+                    </>
+                  )}
                   <span className="sp" />
                   <span className="sub">{t("sortBySize")}</span>
                 </div>
-                <div className="list" ref={rows} onMouseLeave={() => setRowHover(null)}>
+                {panel === "cleanable" && (
+                  <div className="list">
+                    {cleanableGroups.map((group) => {
+                      const first = group.items[0];
+                      return (
+                        <div key={group.name} className="it" onClick={() => update({ dir: first.id, selected: null })}>
+                          <i className="dot dir" style={{ background: first.level === "safe" ? "var(--safe)" : "var(--warn)" }} />
+                          <div className="grow">
+                            <div className="nm">
+                              <span>{group.name}</span>
+                              {!first.whole && <span className="tag lock">{t("partly")}</span>}
+                            </div>
+                            <div className="path one">{group.items.length > 1 ? `${t("location")} ${count(group.items.length)}` : first.path}</div>
+                          </div>
+                          <b className="num">{size(group.size)}</b>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+                <div className="list" ref={rows} hidden={panel !== "entries"} onMouseLeave={() => setRowHover(null)}>
                   {list?.entries.map((item) => (
                     <div
                       key={item.id}
@@ -441,6 +588,7 @@ export function Analyze({ visible, jump }: Props) {
                       <Marks entry={shown.entry} />
                       {shown.entry.partial && <span className="tag lock">{t("partlyUnread")}</span>}
                     </div>
+                    <AdviceLine advice={shown.advice} />
                     <div className="k">
                       <span>{t("size")}</span>
                       <b className="num">{size(shown.entry.size)}</b>

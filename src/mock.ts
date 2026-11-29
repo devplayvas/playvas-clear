@@ -224,6 +224,10 @@ export function mockBackend(): Backend {
     },
     scanCancel: async () => {},
     results: async () => finished,
+    cleanable: async () => [
+      { id: nodes.findIndex((node) => node.name === "Chrome"), name: { ko: "Chrome 캐시", en: "Chrome cache" }, path: "C:\\Users\\user\\AppData\\Chrome", size: 9.8 * GB, files: 48210, level: "safe" as const, whole: true },
+      { id: nodes.findIndex((node) => node.name === "Temp"), name: { ko: "임시 파일", en: "Temporary files" }, path: "C:\\Users\\user\\AppData\\Temp", size: 2.2 * GB, files: 12566, level: "safe" as const, whole: false },
+    ],
     overview: async () => ({
       top: [
         { id: 3, path: "Users\\user\\Videos", size: nodes[3].size, kind: 0 },
@@ -250,7 +254,18 @@ export function mockBackend(): Backend {
     node: async (_drive, id) => {
       const crumbs = [];
       for (let cursor = id; cursor >= 0; cursor = nodes[cursor].parent) crumbs.unshift({ id: cursor, name: nodes[cursor].name });
-      return { entry: entry(id), path: crumbs.length === 1 ? crumbs[0].name : crumbs.map((crumb) => crumb.name.replace(/\\$/, "")).join("\\"), crumbs };
+      const name = nodes[id].name.toLowerCase();
+      const advice =
+        name === "pagefile.sys"
+          ? { level: "protected" as const, reason: "system", rule: null, known: "page_file" }
+          : name === "windows" || name === "program files"
+            ? { level: "protected" as const, reason: name === "windows" ? "system" : "programs", rule: null, known: null }
+            : name === "chrome"
+              ? { level: "cleanable" as const, reason: null, rule: { ko: "Chrome 캐시", en: "Chrome cache" }, known: null }
+              : name === "temp"
+                ? { level: "partly" as const, reason: null, rule: { ko: "임시 파일", en: "Temporary files" }, known: null }
+                : { level: crumbs.length > 2 ? ("personal" as const) : ("unknown" as const), reason: null, rule: null, known: null };
+      return { entry: entry(id), advice, path: crumbs.length === 1 ? crumbs[0].name : crumbs.map((crumb) => crumb.name.replace(/\\$/, "")).join("\\"), crumbs };
     },
     onProgress: async (handler) => {
       progress.push(handler);

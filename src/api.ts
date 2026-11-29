@@ -77,8 +77,31 @@ export interface Children {
   entries: Entry[];
 }
 
+export interface Advice {
+  /** How the entry should be regarded. */
+  level: "protected" | "cleanable" | "partly" | "personal" | "unknown";
+  /** Why it is protected. */
+  reason: string | null;
+  /** Name of the cleanup rule that covers it. */
+  rule: { ko: string; en: string } | null;
+  /** A well-known entry, such as the page file. */
+  known: string | null;
+}
+
+export interface Cleanable {
+  id: number;
+  name: { ko: string; en: string };
+  path: string;
+  size: number;
+  files: number;
+  level: "safe" | "review";
+  /** The rule covers the folder as a whole, not only its older files. */
+  whole: boolean;
+}
+
 export interface NodeInfo {
   entry: Entry;
+  advice: Advice;
   path: string;
   crumbs: { id: number; name: string }[];
 }
@@ -99,6 +122,8 @@ export interface Backend {
   /** Summaries of the scan results the core still holds. */
   results(): Promise<ScanDone[]>;
   overview(drive: string): Promise<Overview>;
+  /** Folders of a scanned drive that cleanup rules cover, largest first. */
+  cleanable(drive: string): Promise<Cleanable[]>;
   treemap(drive: string, root: number, width: number, height: number): Promise<Tile[]>;
   children(drive: string, id: number, limit: number): Promise<Children>;
   node(drive: string, id: number): Promise<NodeInfo>;
@@ -119,6 +144,7 @@ async function tauriBackend(): Promise<Backend> {
     scanCancel: () => invoke("scan_cancel"),
     results: () => invoke("results"),
     overview: (drive) => invoke("overview", { drive }),
+    cleanable: (drive) => invoke("cleanable", { drive }),
     treemap: (drive, root, width, height) => invoke("treemap", { drive, root, width, height }),
     children: (drive, id, limit) => invoke("children", { drive, id, limit }),
     node: (drive, id) => invoke("node", { drive, id }),

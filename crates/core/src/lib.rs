@@ -1,3 +1,4 @@
+pub mod advice;
 pub mod cleanup;
 pub mod drives;
 pub mod env;

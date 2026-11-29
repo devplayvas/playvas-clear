@@ -166,6 +166,24 @@ fn expand(pattern: &str, env: &Env) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The directories the rules cover that exist right now, each with the
+/// index of its rule. Only locations a rule is allowed to touch are listed.
+pub fn roots(rules: &[Rule], env: &Env, guard: &Guard) -> Vec<(PathBuf, usize)> {
+    let mut found = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        for root in rule.paths.iter().flat_map(|pattern| expand(pattern, env)) {
+            let allowed = match rule.method {
+                Method::Delete => guard.check_cleanup_root(&root).is_ok() && fs::canonicalize(&root).is_ok_and(|real| guard.check_cleanup_root(&real).is_ok()),
+                Method::Recycle => true,
+            };
+            if allowed {
+                found.push((root, index));
+            }
+        }
+    }
+    found
+}
+
 /// A file together with what deciding about it needs.
 struct Candidate {
     file: FileRef,

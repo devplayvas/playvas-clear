@@ -195,6 +195,24 @@ export async function runUiSelftest(): Promise<void> {
       await pause(400);
       report.crumbsAfterUp = text(".crumb");
 
+      // Advice for well-known entries and the folders cleanup rules cover.
+      const api = await backend;
+      const advised: Record<string, string> = {};
+      for (const row of (await api.children(drive, 0, 40)).entries) {
+        const info = await api.node(drive, row.id);
+        advised[row.name] = [info.advice.level, info.advice.reason, info.advice.known].filter(Boolean).join("/");
+      }
+      report.advice = advised;
+      const cleanable = await api.cleanable(drive);
+      report.cleanable = cleanable.map((item) => `${item.name.en}${item.whole ? "" : " (partly)"}: ${Math.round(item.size / 1048576)} MB`);
+      report.cleanableChip = text(".crumbrow .tag.safe");
+      report.usage = text(".usage");
+      press([...document.querySelectorAll(".crumbrow .seg span")][1]);
+      report.tableShown = await waitFor(".frow", 5_000);
+      report.tableRows = document.querySelectorAll(".frow").length;
+      press([...document.querySelectorAll(".crumbrow .seg span")][0]);
+      await pause(300);
+
       // Home and back: the result must still be there.
       press(menu("홈", "Home"));
       report.homeAfterScan = await waitFor(".home .pair", 8_000);
