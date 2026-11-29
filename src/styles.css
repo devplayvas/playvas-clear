@@ -347,11 +347,11 @@ body {
 .obar .btn.icon { height: 30px; flex: none; }
 .addr { flex: 1; min-width: 0; height: 30px; display: flex; align-items: center; background: var(--hover); border-radius: 7px; padding: 0 10px; font-size: 13px; overflow: hidden; }
 input.addr { border: 1px solid var(--p); background: var(--panel); color: var(--ink); outline: none; font: inherit; font-size: 13px; }
-.oitems { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; user-select: none; align-content: start; }
+.oitems { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; user-select: none; align-content: start; }
 .oitems.drop { background: var(--safe-bg); }
-.oitems.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; }
-.oitems.icons .oit { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 10px 6px 8px; border-radius: 9px; border: 1px solid transparent; height: 112px; overflow: hidden; }
-.oitems.icons .oit .nm { font-size: 12.5px; text-align: center; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; width: 100%; }
+.oitems.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 2px; }
+.oitems.icons .oit { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 7px 4px 5px; border-radius: 7px; border: 1px solid transparent; height: 78px; overflow: hidden; }
+.oitems.icons .oit .nm { font-size: 12px; text-align: center; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; word-break: break-all; width: 100%; }
 .oitems.icons .oit .tag { display: block; width: fit-content; margin: 2px auto 0; font-size: 10.5px; padding: 0 6px; font-style: normal; }
 .oitems.list { display: block; padding: 4px 0; }
 .oitems.list .oit { display: grid; grid-template-columns: 26px minmax(0, 1fr) 92px 84px; gap: 10px; align-items: center; height: 34px; padding: 0 14px; border: 1px solid transparent; }
@@ -367,12 +367,12 @@ input.addr { border: 1px solid var(--p); background: var(--panel); color: var(--
 .oit.locked { opacity: 0.5; }
 .oit.cut { opacity: 0.45; }
 /* A folder and a sheet of paper, drawn with borders only */
-.fold { display: block; width: 46px; height: 34px; margin-top: 6px; border-radius: 4px 5px 5px 5px; background: #f2b632; position: relative; flex: none; }
-.fold::before { content: ""; position: absolute; left: 0; top: -6px; width: 20px; height: 8px; border-radius: 4px 5px 0 0; background: #e0a21f; }
+.fold { display: block; width: 30px; height: 22px; margin-top: 5px; border-radius: 3px 4px 4px 4px; background: #f2b632; position: relative; flex: none; }
+.fold::before { content: ""; position: absolute; left: 0; top: -4px; width: 13px; height: 6px; border-radius: 3px 4px 0 0; background: #e0a21f; }
 .fold.small { width: 17px; height: 12px; margin-top: 3px; border-radius: 2px; }
 .fold.small::before { top: -3px; width: 8px; height: 4px; border-radius: 2px 2px 0 0; }
-.sheet { display: flex; align-items: flex-end; justify-content: center; width: 36px; height: 44px; border-radius: 5px; background: color-mix(in srgb, var(--kind) 16%, var(--panel)); border: 1.5px solid color-mix(in srgb, var(--kind) 55%, var(--panel)); flex: none; }
-.sheet b { font-size: 9px; font-weight: 800; letter-spacing: 0.2px; color: #fff; background: var(--kind); border-radius: 3px; padding: 0 4px; margin-bottom: 6px; font-style: normal; }
+.sheet { display: flex; align-items: flex-end; justify-content: center; width: 23px; height: 27px; border-radius: 4px; background: color-mix(in srgb, var(--kind) 16%, var(--panel)); border: 1.5px solid color-mix(in srgb, var(--kind) 55%, var(--panel)); flex: none; }
+.sheet b { font-size: 7.5px; font-weight: 800; color: #fff; background: var(--kind); border-radius: 2px; padding: 0 2px; margin-bottom: 3px; font-style: normal; max-width: 30px; white-space: nowrap; }
 .nameedit { width: 100%; font: inherit; font-size: 12.5px; text-align: center; border: 1px solid var(--p); border-radius: 5px; background: var(--panel); color: var(--ink); outline: none; padding: 2px 4px; min-width: 0; }
 .oitems.list .nameedit { text-align: left; font-size: 13.5px; }
 .ofoot { display: flex; align-items: center; height: 32px; padding: 0 12px; border-top: 1px solid var(--line); font-size: 12px; flex: none; white-space: nowrap; overflow: hidden; }
