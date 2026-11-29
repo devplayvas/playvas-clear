@@ -55,6 +55,8 @@ export interface Tile {
   dir: boolean;
   kind: number;
   unreadable: boolean;
+  /** Seconds since the Unix epoch; for a folder the latest time below it. 0 if unknown. */
+  modified: number;
 }
 
 export interface Entry {
@@ -70,9 +72,14 @@ export interface Entry {
   /** Something below the entry could not be read. */
   partial: boolean;
   kind: number;
+  /** Seconds since the Unix epoch; for a folder the latest time below it. 0 if unknown. */
+  modified: number;
 }
 
 export interface Children {
+  /** Name and size of the folder whose entries these are. */
+  name: string;
+  size: number;
   total: number;
   entries: Entry[];
 }
@@ -122,8 +129,8 @@ export interface Backend {
   /** Summaries of the scan results the core still holds. */
   results(): Promise<ScanDone[]>;
   overview(drive: string): Promise<Overview>;
-  /** Folders of a scanned drive that cleanup rules cover, largest first. */
-  cleanable(drive: string): Promise<Cleanable[]>;
+  /** Folders cleanup rules cover at or below folder `within`, largest first. */
+  cleanable(drive: string, within: number): Promise<Cleanable[]>;
   treemap(drive: string, root: number, width: number, height: number): Promise<Tile[]>;
   children(drive: string, id: number, limit: number): Promise<Children>;
   node(drive: string, id: number): Promise<NodeInfo>;
@@ -144,7 +151,7 @@ async function tauriBackend(): Promise<Backend> {
     scanCancel: () => invoke("scan_cancel"),
     results: () => invoke("results"),
     overview: (drive) => invoke("overview", { drive }),
-    cleanable: (drive) => invoke("cleanable", { drive }),
+    cleanable: (drive, within) => invoke("cleanable", { drive, within }),
     treemap: (drive, root, width, height) => invoke("treemap", { drive, root, width, height }),
     children: (drive, id, limit) => invoke("children", { drive, id, limit }),
     node: (drive, id) => invoke("node", { drive, id }),

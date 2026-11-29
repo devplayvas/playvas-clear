@@ -135,10 +135,29 @@ pub struct CleanableDto {
     whole: bool,
 }
 
-/// The folders of a scanned drive that cleanup rules cover, largest first.
+/// The folders cleanup rules cover at or below directory `within` of a
+/// scanned drive, largest first. A covered folder that contains `within`
+/// is listed too, since everything shown then belongs to it.
 #[tauri::command]
-pub fn cleanable(state: State<'_, AppState>, drive: String) -> Result<Vec<CleanableDto>, String> {
+pub fn cleanable(state: State<'_, AppState>, drive: String, within: u32) -> Result<Vec<CleanableDto>, String> {
     let tree = stored_tree(&state, &drive)?;
+    if within as usize >= tree.len() {
+        return Err("unknown entry".to_string());
+    }
+    // Whether `inner` is `outer` or lies below it.
+    let below = |inner: u32, outer: u32| {
+        let mut cursor = inner;
+        loop {
+            if cursor == outer {
+                return true;
+            }
+            let parent = tree.node(cursor).parent;
+            if parent == NO_PARENT {
+                return false;
+            }
+            cursor = parent;
+        }
+    };
     let Some(advisor) = advisor(&state) else { return Ok(Vec::new()) };
     let mut found: Vec<CleanableDto> = advisor
         .roots
@@ -146,7 +165,7 @@ pub fn cleanable(state: State<'_, AppState>, drive: String) -> Result<Vec<Cleana
         .filter_map(|(root, rule, whole)| {
             let id = advice::locate(&tree, root)?;
             let node = tree.node(id);
-            (node.size > 0).then(|| CleanableDto {
+            (node.size > 0 && (below(id, within) || below(within, id))).then(|| CleanableDto {
                 id,
                 name: NameDto {
                     ko: advisor.rules[*rule].name.ko.clone(),
@@ -479,6 +498,8 @@ pub struct TileDto {
     dir: bool,
     kind: u8,
     unreadable: bool,
+    /// Seconds since the Unix epoch; for a folder the latest time below it.
+    modified: u32,
 }
 
 /// Treemap of directory `root` for a drawing area of the given size.
@@ -512,6 +533,7 @@ pub fn treemap(state: State<'_, AppState>, drive: String, root: u32, width: f32,
                     dir: false,
                     kind: tree.node(tile.parent).kind() as u8,
                     unreadable: false,
+                    modified: 0,
                 };
             }
             // Names and state along a collapsed chain, from `id` to `enter`.
@@ -535,6 +557,7 @@ pub fn treemap(state: State<'_, AppState>, drive: String, root: u32, width: f32,
                 dir: node.is_dir(),
                 kind: node.kind() as u8,
                 unreadable: chain.iter().any(|&id| tree.node(id).is_unreadable()),
+                modified: node.modified(),
             }
         })
         .collect())
@@ -554,6 +577,7 @@ pub struct EntryDto {
     /// Something below the entry could not be read.
     partial: bool,
     kind: u8,
+    modified: u32,
 }
 
 fn entry(tree: &Tree, id: u32) -> EntryDto {
@@ -569,11 +593,15 @@ fn entry(tree: &Tree, id: u32) -> EntryDto {
         unreadable: node.is_unreadable(),
         partial: node.is_incomplete() && !node.is_unreadable(),
         kind: node.kind() as u8,
+        modified: node.modified(),
     }
 }
 
 #[derive(Serialize)]
 pub struct ChildrenDto {
+    /// Name and size of the directory whose children these are.
+    name: String,
+    size: u64,
     total: usize,
     entries: Vec<EntryDto>,
 }
@@ -588,6 +616,8 @@ pub fn children(state: State<'_, AppState>, drive: String, id: u32, limit: usize
     let mut ids = tree.children(id).to_vec();
     ids.sort_unstable_by(|a, b| tree.node(*b).size.cmp(&tree.node(*a).size).then(a.cmp(b)));
     Ok(ChildrenDto {
+        name: if id == 0 { display_path(tree.root_path()) } else { name_of(&tree, id) },
+        size: tree.node(id).size,
         total: ids.len(),
         entries: ids.into_iter().take(limit.min(2_000)).map(|child| entry(&tree, child)).collect(),
     })

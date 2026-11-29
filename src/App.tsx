@@ -56,7 +56,7 @@ function App() {
   // usage screen; the counter makes repeated requests distinct.
   // What the status bar shows; set by the screen that is visible.
   const [status, setStatus] = useState<string[]>([]);
-  const [jump, setJump] = useState<{ drive: string; folder?: number; request: number } | null>(null);
+  const [jump, setJump] = useState<{ drive: string; folder?: number; scan?: boolean; request: number } | null>(null);
 
   const entry = (item: Item) => (
     <a
@@ -89,8 +89,8 @@ function App() {
           <div className="screen">
             <Home
               visible
-              onOpen={(drive, folder) => {
-                setJump((current) => ({ drive, folder, request: (current?.request ?? 0) + 1 }));
+              onOpen={(drive, folder, scan) => {
+                setJump((current) => ({ drive, folder, scan, request: (current?.request ?? 0) + 1 }));
                 setView("analyze");
               }}
             />

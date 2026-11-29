@@ -152,6 +152,7 @@ export async function runUiSelftest(): Promise<void> {
   try {
     report.homeShown = await waitFor(".home .mini", 10_000);
     report.titleBar = Boolean(document.querySelector(".tbar"));
+    report.homeDriveButtons = document.querySelectorAll(".home .mini .btn.compact").length;
     press(menu("용량 분석", "Disk usage"));
     report.overviewShown = await waitFor(".drivecard", 10_000);
     const tab = [...document.querySelectorAll(".seg span")].find((element) => element.textContent?.startsWith(drive.replace(/\\$/, "")));
@@ -187,6 +188,8 @@ export async function runUiSelftest(): Promise<void> {
       await pause(200);
       report.rowSelected = Boolean(document.querySelector(".list .it.on"));
       report.detail = text(".info .nm");
+      report.pickedInPath = [...document.querySelectorAll(".crumb .picked")].map((element) => element.textContent ?? "");
+      report.listHeaderWhileSelected = text(".side2 .hd b");
       firstFolder?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await pause(500);
       report.crumbsAfterOpen = text(".crumb");
@@ -203,9 +206,23 @@ export async function runUiSelftest(): Promise<void> {
         advised[row.name] = [info.advice.level, info.advice.reason, info.advice.known].filter(Boolean).join("/");
       }
       report.advice = advised;
-      const cleanable = await api.cleanable(drive);
+      const cleanable = await api.cleanable(drive, 0);
       report.cleanable = cleanable.map((item) => `${item.name.en}${item.whole ? "" : " (partly)"}: ${Math.round(item.size / 1048576)} MB`);
       report.cleanableChip = text(".crumbrow .tag.safe");
+      // Narrowed to a folder, the result is a subset of that of the drive.
+      const users = (await api.children(drive, 0, 40)).entries.find((item) => item.name.toLowerCase() === "users");
+      if (users) {
+        const inside = await api.cleanable(drive, users.id);
+        report.cleanableInUsers = inside.length;
+        report.cleanableNarrowed = inside.length <= cleanable.length && inside.every((item) => cleanable.some((all) => all.id === item.id));
+      }
+      const colour = [...document.querySelectorAll(".stagebar .seg")].pop()?.querySelectorAll("span")[1];
+      press(colour);
+      await pause(300);
+      report.ageLegend = document.querySelectorAll(".ages i").length;
+      press([...document.querySelectorAll(".stagebar .seg")].pop()?.querySelectorAll("span")[0]);
+      const modified = (await api.children(drive, 0, 40)).entries.map((item) => item.modified);
+      report.modifiedKnown = `${modified.filter((value) => value > 0).length}/${modified.length}`;
       report.usage = text(".usage");
       press([...document.querySelectorAll(".stagebar .seg span")][1]);
       report.tableShown = await waitFor(".frow", 5_000);

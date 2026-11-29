@@ -8,7 +8,7 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 
 | Area | Description | Status |
 |---|---|---|
-| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: scan; treemap, table and file-kind views; advice per entry; home overview with largest folders and growth since the previous scan |
+| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: scan; treemap coloured by file kind or age, table and file-kind views; advice per entry; cleanup findings per folder; home overview with largest folders and growth since the previous scan |
 | Disk cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: protected list, rules and removal engine; no screen yet |
 | Large files | Files ranked by size, type and last access time | Planned |
 | Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | Planned |

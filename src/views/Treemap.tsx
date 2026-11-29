@@ -5,7 +5,15 @@ import { t } from "../i18n";
 
 // Fill colours by file kind; the order matches `Kind` in the core.
 export const KIND_COLORS = ["#7c5cff", "#22b8cf", "#e64980", "#12b886", "#f59f00", "#2563eb", "#94a3b8", "#a8b2c1"];
+// Fill colours by age, from recently modified to long untouched, and the
+// age in days up to which each of the first five applies.
+export const AGE_COLORS = ["#8fb4e8", "#5cc0b0", "#b8cc52", "#f2b134", "#ee7f3b", "#d9534f"];
+const AGE_DAYS = [30, 182, 365, 730, 1460];
+const AGE_UNKNOWN = "#8792a4";
 const FONT = '12px "Segoe UI", "Malgun Gothic", sans-serif';
+const FONT_BOLD = `600 ${FONT}`;
+
+export type ColorBy = "kind" | "age";
 
 /** Mixes a `#rrggbb` colour with black (`amount` < 0) or white (`amount` > 0). */
 function shade(color: string, amount: number): string {
@@ -15,9 +23,13 @@ function shade(color: string, amount: number): string {
   return `rgb(${mix(value >> 16)},${mix((value >> 8) & 255)},${mix(value & 255)})`;
 }
 
-const HEADER = KIND_COLORS.map((color) => shade(color, -0.58));
-const CLOSED = KIND_COLORS.map((color) => shade(color, -0.2));
-const MERGED = KIND_COLORS.map((color) => shade(color, 0.45));
+/** Colour for a modification time given in seconds since the Unix epoch. */
+export function ageColor(modified: number, now: number): string {
+  if (!modified) return AGE_UNKNOWN;
+  const days = (now - modified) / 86_400;
+  const step = AGE_DAYS.findIndex((limit) => days < limit);
+  return AGE_COLORS[step < 0 ? AGE_COLORS.length - 1 : step];
+}
 
 interface Props {
   tiles: Tile[];
@@ -25,12 +37,14 @@ interface Props {
   height: number;
   /** Id of the selected entry, if any. */
   selected: number | null;
-  /** Id of a top-level entry to emphasise, e.g. the list row under the pointer. */
+  /** Id of an entry to emphasise, e.g. the list row under the pointer. */
   highlight: number | null;
+  colorBy: ColorBy;
   onSelect: (tile: Tile | null) => void;
-  onOpen: (tile: Tile) => void;
-  /** Reports the top-level tile under the pointer. */
-  onHover?: (tile: Tile | null) => void;
+  /** Asks to show `folder`, with `pick` selected in it if given. */
+  onOpen: (folder: number, pick: number | null) => void;
+  /** Reports the ids of the tile under the pointer and of the tiles around it, innermost first. */
+  onHover?: (chain: number[]) => void;
   onPaint?: (milliseconds: number) => void;
 }
 
@@ -54,11 +68,9 @@ function label(context: CanvasRenderingContext2D, text: string, x: number, y: nu
 }
 
 /** Draws all tiles. Shared with the automated self-test, which times it. */
-export function paintTiles(context: CanvasRenderingContext2D, tiles: Tile[], width: number, height: number) {
+export function paintTiles(context: CanvasRenderingContext2D, tiles: Tile[], width: number, height: number, colorBy: ColorBy = "kind", now = Date.now() / 1000) {
   context.clearRect(0, 0, width, height);
-  context.font = FONT;
   context.textBaseline = "top";
-  context.lineWidth = 1;
   // Directories whose contents are drawn inside them show only a label bar.
   const opened = new Set<number>();
   for (const tile of tiles) if (tile.depth > 0) opened.add(tile.parent);
@@ -67,45 +79,53 @@ export function paintTiles(context: CanvasRenderingContext2D, tiles: Tile[], wid
     const { x, y, w, h } = tile;
     const isOpen = tile.dir && opened.has(tile.id);
     const merged = tile.id < 0;
-    context.fillStyle = merged ? MERGED[tile.kind] : isOpen ? HEADER[tile.kind] : tile.dir ? CLOSED[tile.kind] : KIND_COLORS[tile.kind];
-    context.fillRect(x, y, w, h);
-    context.strokeStyle = isOpen ? "rgba(255,255,255,0.22)" : "rgba(255,255,255,0.4)";
-    context.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    const base = colorBy === "age" ? (merged ? AGE_UNKNOWN : ageColor(tile.modified, now)) : KIND_COLORS[tile.kind];
+    context.fillStyle = merged ? shade(base, 0.45) : isOpen ? shade(base, -0.58) : tile.dir ? shade(base, -0.2) : base;
+    // A hairline gap instead of an outline separates neighbouring tiles.
+    const gap = w > 3 && h > 3 ? 0.5 : 0;
+    context.fillRect(x + gap, y + gap, w - 2 * gap, h - 2 * gap);
     const mark = tile.unreadable ? "⚠ " : "";
     if (isOpen) {
       if (w > 46 && h > 18) {
-        context.fillStyle = "#fff";
+        context.font = FONT_BOLD;
+        context.fillStyle = "rgba(255,255,255,0.92)";
         label(context, `${mark}${tile.name} · ${size(tile.size)}`, x + 6, y + 4, w - 12);
       }
     } else if (w > 58 && h > 34) {
-      context.fillStyle = merged ? "#1f2937" : "#fff";
+      const dark = merged || colorBy === "age";
+      context.font = FONT_BOLD;
+      context.fillStyle = dark ? "#16202e" : "#fff";
       label(context, merged ? t("others") : `${mark}${tile.name}`, x + 6, y + 4, w - 12);
+      context.font = FONT;
       context.globalAlpha = 0.85;
       label(context, size(tile.size), x + 6, y + 19, w - 12);
       context.globalAlpha = 1;
     } else if (tile.dir && w > 46 && h > 18) {
-      context.fillStyle = "#fff";
+      context.font = FONT;
+      context.fillStyle = colorBy === "age" ? "#16202e" : "#fff";
       label(context, `${mark}${tile.name}`, x + 6, y + 4, w - 12);
     }
   }
 }
 
-export function Treemap({ tiles, width, height, selected, highlight, onSelect, onOpen, onHover, onPaint }: Props) {
+export function Treemap({ tiles, width, height, selected, highlight, colorBy, onSelect, onOpen, onHover, onPaint }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<Tile | null>(null);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
   const pointed = useRef<Tile | null>(null);
   const byId = useMemo(() => new Map(tiles.filter((tile) => tile.id >= 0).map((tile) => [tile.id, tile])), [tiles]);
 
-  /** The top-level tile a tile belongs to: a direct child of the shown directory. */
-  const topLevel = (tile: Tile): Tile => {
+  /** The tile and the tiles it lies in, innermost first. */
+  const chain = (tile: Tile): Tile[] => {
+    const found = [tile];
     let current = tile;
     while (current.depth > 0) {
-      const parent = byId.get(current.parent);
-      if (!parent) break;
-      current = parent;
+      const owner = byId.get(current.parent);
+      if (!owner) break;
+      found.push(owner);
+      current = owner;
     }
-    return current;
+    return found;
   };
 
   useEffect(() => {
@@ -122,7 +142,7 @@ export function Treemap({ tiles, width, height, selected, highlight, onSelect, o
     element.width = Math.round(width * ratio);
     element.height = Math.round(height * ratio);
     context.setTransform(ratio, 0, 0, ratio, 0, 0);
-    paintTiles(context, tiles, width, height);
+    paintTiles(context, tiles, width, height, colorBy);
 
     const frame = (tile: Tile, color: string, thickness: number) => {
       context.lineWidth = thickness;
@@ -156,7 +176,7 @@ export function Treemap({ tiles, width, height, selected, highlight, onSelect, o
     onPaint?.(performance.now() - started);
     // `onPaint` is a measurement callback and deliberately not a dependency.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tiles, width, height, selected, highlight, hover, byId]);
+  }, [tiles, width, height, selected, highlight, hover, byId, colorBy]);
 
   const locate = (event: React.MouseEvent) => {
     const box = event.currentTarget.getBoundingClientRect();
@@ -167,7 +187,7 @@ export function Treemap({ tiles, width, height, selected, highlight, onSelect, o
     if (pointed.current === tile) return;
     pointed.current = tile;
     setHover(tile);
-    onHover?.(tile ? topLevel(tile) : null);
+    onHover?.(tile ? chain(tile).map((item) => item.id) : []);
   };
 
   return (
@@ -188,9 +208,14 @@ export function Treemap({ tiles, width, height, selected, highlight, onSelect, o
         onDoubleClick={(event) => {
           const position = locate(event);
           const tile = hit(tiles, position.x, position.y);
-          // Step in one tile at a time, wherever inside it the pointer is.
-          const target = tile && topLevel(tile);
-          if (target && target.dir) onOpen(target);
+          if (!tile) return;
+          // A folder is shown itself; a file is shown in its folder.
+          if (tile.dir) {
+            onOpen(tile.enter, null);
+            return;
+          }
+          const owner = tile.depth > 0 ? byId.get(tile.parent) : undefined;
+          if (owner) onOpen(owner.enter, tile.id >= 0 ? tile.id : null);
         }}
       />
       {hover && (

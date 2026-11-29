@@ -6,7 +6,8 @@ import { localized, t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
 import { FolderTable } from "./FolderTable";
-import { KIND_COLORS, Treemap } from "./Treemap";
+import { AGE_COLORS, KIND_COLORS, Treemap } from "./Treemap";
+import type { ColorBy } from "./Treemap";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const LIST_LIMIT = 300;
@@ -27,6 +28,14 @@ function driveName(drive: Drive): string {
   const fallback = drive.kind === "removable" ? t("removableDisk") : drive.kind === "network" ? t("networkDrive") : t("localDisk");
   return `${drive.label || fallback} (${letter})`;
 }
+
+/** Calendar date of a time given in seconds since the Unix epoch. */
+function day(seconds: number): string {
+  const date = new Date(seconds * 1000);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+
+const AGE_LABELS: TextKey[] = ["age1", "age2", "age3", "age4", "age5", "age6"];
 
 function when(milliseconds: number): string {
   return new Date(milliseconds).toLocaleString(undefined, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
@@ -93,8 +102,8 @@ function Marks({ entry }: { entry: Entry }) {
 
 interface Props {
   visible: boolean;
-  /** A drive, and optionally one of its folders, to show. */
-  jump: { drive: string; folder?: number; request: number } | null;
+  /** A drive to show, optionally one of its folders, or a request to scan it. */
+  jump: { drive: string; folder?: number; scan?: boolean; request: number } | null;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
 }
@@ -121,6 +130,7 @@ export function Analyze({ visible, jump, onStatus }: Props) {
   /** What the side list shows: the folder's entries or cleanable folders. */
   const [panel, setPanel] = useState<"entries" | "cleanable">("entries");
   const [cleanable, setCleanable] = useState<Cleanable[]>([]);
+  const [colorBy, setColorBy] = useState<ColorBy>("kind");
 
   const generation = useRef(0);
   const request = useRef(0);
@@ -187,6 +197,7 @@ export function Analyze({ visible, jump, onStatus }: Props) {
   useEffect(() => {
     if (!jump) return;
     setRoot(jump.drive);
+    if (jump.scan && !scanning) void start(jump.drive);
     if (jump.folder !== undefined) {
       const folder = jump.folder;
       setViews((current) => {
@@ -214,7 +225,7 @@ export function Analyze({ visible, jump, onStatus }: Props) {
     // The drawing area exists only once the first directory has loaded.
   }, [ready, hasInfo, visible]);
 
-  // Directory contents: breadcrumb and list.
+  // The folder that is shown.
   useEffect(() => {
     if (!ready || !root) {
       setInfo(null);
@@ -224,16 +235,30 @@ export function Analyze({ visible, jump, onStatus }: Props) {
     }
     let active = true;
     void backend.then(async (api) => {
-      const [nodeInfo, children] = await Promise.all([api.node(root, dir), api.children(root, dir, LIST_LIMIT)]);
-      if (active) {
-        setInfo(nodeInfo);
-        setList(children);
-      }
+      const nodeInfo = await api.node(root, dir);
+      if (active) setInfo(nodeInfo);
     });
     return () => {
       active = false;
     };
   }, [ready, root, dir, scanId]);
+
+  // The side list shows the folder the selected entry lies in, so that it
+  // can be compared with its neighbours; without a selection, the folder
+  // that is shown.
+  const selectedParent = selected !== null && detail && detail.entry.id === selected && detail.crumbs.length >= 2 ? detail.crumbs[detail.crumbs.length - 2].id : null;
+  const listDir = selected === null ? dir : selectedParent;
+  useEffect(() => {
+    if (!ready || !root || listDir === null) return;
+    let active = true;
+    void backend.then(async (api) => {
+      const children = await api.children(root, listDir, LIST_LIMIT);
+      if (active) setList(children);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ready, root, listDir, scanId]);
 
   // Treemap: depends on the directory and on the size of the drawing area.
   useEffect(() => {
@@ -271,27 +296,18 @@ export function Analyze({ visible, jump, onStatus }: Props) {
     }
     let active = true;
     void backend.then(async (api) => {
-      const found = await api.cleanable(root).catch(() => []);
+      const found = await api.cleanable(root, dir).catch(() => []);
       if (active) setCleanable(found);
     });
     return () => {
       active = false;
     };
-  }, [ready, root, scanId]);
-
-  // The top-level entry the selection belongs to, i.e. its row in the list.
-  const selectedRow = useMemo(() => {
-    if (selected === null) return null;
-    const byId = new Map(tiles.filter((tile) => tile.id >= 0).map((tile) => [tile.id, tile]));
-    let tile = byId.get(selected);
-    while (tile && tile.depth > 0) tile = byId.get(tile.parent);
-    return tile ? tile.id : selected;
-  }, [tiles, selected]);
+  }, [ready, root, dir, scanId]);
 
   useEffect(() => {
-    if (selectedRow === null) return;
-    rows.current?.querySelector(`[data-id="${selectedRow}"]`)?.scrollIntoView({ block: "nearest" });
-  }, [selectedRow, list]);
+    if (selected === null) return;
+    rows.current?.querySelector(`[data-id="${selected}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [selected, list]);
 
   useEffect(() => {
     if (!visible) return;
@@ -321,17 +337,24 @@ export function Analyze({ visible, jump, onStatus }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, ready, doneAt, mode, timing.fetch, timing.paint, tiles.length]);
 
-  const start = useCallback(async () => {
-    if (!root) return;
-    const api = await backend;
-    setFailed(null);
-    setScanning({ drive: root, progress: null });
-    generation.current = await api.scanStart(root);
-  }, [root]);
+  const start = useCallback(
+    async (drive: string | null = root) => {
+      if (!drive) return;
+      const api = await backend;
+      setFailed(null);
+      setScanning({ drive, progress: null });
+      generation.current = await api.scanStart(drive);
+    },
+    [root],
+  );
 
-  const open = (id: number) => {
-    if (id === dir) return;
-    update({ dir: id, selected: null, history: [...(view?.history ?? []), dir].slice(-50) });
+  /** Shows folder `id`, with `pick` selected in it if given. */
+  const open = (id: number, pick: number | null = null) => {
+    if (id === dir) {
+      if (pick !== null) update({ selected: pick });
+      return;
+    }
+    update({ dir: id, selected: pick, history: [...(view?.history ?? []), dir].slice(-50) });
   };
   const select = (id: number | null) => update({ selected: id !== null && id === selected ? null : id });
 
@@ -345,6 +368,11 @@ export function Analyze({ visible, jump, onStatus }: Props) {
   // A long path keeps its first and its last parts; the middle is folded.
   const crumbs = info?.crumbs ?? [];
   const folded = crumbs.length > 4 ? [crumbs[0], null, ...crumbs.slice(-3)] : crumbs;
+  // Where the selected entry lies below the shown folder; at most the last
+  // three steps are shown.
+  const shownAt = detail ? detail.crumbs.findIndex((crumb) => crumb.id === dir) : -1;
+  const trail = detail && selected !== null && shownAt >= 0 ? detail.crumbs.slice(shownAt + 1) : [];
+  const trailShown = trail.slice(-3);
   const shown = detail ?? info;
   const drive = drives.find((item) => item.root === root);
   const used = drive ? drive.total_bytes - drive.free_bytes : 0;
@@ -362,6 +390,10 @@ export function Analyze({ visible, jump, onStatus }: Props) {
     return [...groups.values()].sort((a, b) => b.size - a.size);
   }, [cleanable]);
   const freeable = cleanable.filter((item) => item.whole && item.level === "safe").reduce((sum, item) => sum + item.size, 0);
+  // Nothing to list for this folder: fall back to its entries.
+  useEffect(() => {
+    if (panel === "cleanable" && cleanableGroups.length === 0) setPanel("entries");
+  }, [panel, cleanableGroups]);
 
   const status = (item: Drive) => {
     if (scanning?.drive === item.root) return <span className="spin small" />;
@@ -504,6 +536,17 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                     </span>
                   ),
                 )}
+                {trail.length > trailShown.length && <span className="fold picked">…</span>}
+                {trailShown.map((crumb, index) => (
+                  <span
+                    key={`pick-${crumb.id}`}
+                    className={`picked${index === trailShown.length - 1 ? " last" : ""}`}
+                    title={crumb.name}
+                    onClick={() => (index === trailShown.length - 1 && !detail?.entry.dir ? undefined : open(crumb.id))}
+                  >
+                    {crumb.name}
+                  </span>
+                ))}
               </div>
               <span className="tag p num">
                 {size(info.entry.size)} · {t("files")} {count(info.entry.files)}
@@ -530,6 +573,28 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                       </span>
                     ))}
                   </div>
+                  <span className="sp" />
+                  {mode === "map" && colorBy === "age" && (
+                    <div className="ages">
+                      {t("recent")}
+                      <span>
+                        {AGE_COLORS.map((color, index) => (
+                          <i key={color} style={{ background: color }} title={t(AGE_LABELS[index])} />
+                        ))}
+                      </span>
+                      {t("old")}
+                    </div>
+                  )}
+                  {mode === "map" && (
+                    <div className="seg">
+                      <span className={colorBy === "kind" ? "on" : ""} onClick={() => setColorBy("kind")}>
+                        {t("colorKind")}
+                      </span>
+                      <span className={colorBy === "age" ? "on" : ""} onClick={() => setColorBy("age")}>
+                        {t("colorAge")}
+                      </span>
+                    </div>
+                  )}
                 </div>
                 <div className="stagebody" ref={stage}>
                 {mode === "kinds" && (
@@ -561,9 +626,10 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                     height={area.height}
                     selected={selected}
                     highlight={rowHover}
+                    colorBy={colorBy}
                     onSelect={(tile) => select(tile && tile.id >= 0 ? tile.id : null)}
-                    onOpen={(tile) => open(tile.enter)}
-                    onHover={(tile) => setMapHover(tile && tile.id >= 0 ? tile.id : null)}
+                    onOpen={open}
+                    onHover={(chain) => setMapHover(chain.find((id) => list?.entries.some((item) => item.id === id)) ?? null)}
                     onPaint={LAB ? (paint) => setTiming((current) => (Math.abs(current.paint - paint) < 0.05 ? current : { ...current, paint })) : undefined}
                   />
                 )}
@@ -571,25 +637,20 @@ export function Analyze({ visible, jump, onStatus }: Props) {
               </div>
               <div className="card side2">
                 <div className="hd">
-                  {cleanable.length > 0 ? (
-                    <div className="seg">
-                      <span className={panel === "entries" ? "on" : ""} onClick={() => setPanel("entries")}>
-                        {t("items")} {count(list?.total ?? 0)}
-                      </span>
-                      <span className={panel === "cleanable" ? "on" : ""} onClick={() => setPanel("cleanable")}>
-                        {t("cleanable")} {count(cleanableGroups.length)}
-                      </span>
-                    </div>
-                  ) : (
-                    <>
-                      <b>{info.crumbs[info.crumbs.length - 1].name}</b>
-                      <span className="sub num">
-                        {t("items")} {count(list?.total ?? 0)}
-                      </span>
-                    </>
-                  )}
+                  <i className="dot dir" />
+                  <b>{list?.name ?? info.crumbs[info.crumbs.length - 1].name}</b>
+                  <span className="sub num">{size(list?.size ?? info.entry.size)}</span>
                   <span className="sp" />
                   <span className="sub">{t("sortBySize")}</span>
+                </div>
+                <div className="tabs">
+                  <span className={panel === "entries" ? "on" : ""} onClick={() => setPanel("entries")}>
+                    {t("items")} {count(list?.total ?? 0)}
+                  </span>
+                  <span className={panel === "cleanable" ? "on" : cleanableGroups.length === 0 ? "none" : ""} onClick={() => cleanableGroups.length > 0 && setPanel("cleanable")}>
+                    {t("cleanable")} {count(cleanableGroups.length)}
+                    {freeable > 0 && <i className="num">{size(freeable)}</i>}
+                  </span>
                 </div>
                 {panel === "cleanable" && (
                   <div className="list">
@@ -616,7 +677,7 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                     <div
                       key={item.id}
                       data-id={item.id}
-                      className={`it${item.id === selected ? " on" : item.id === selectedRow ? " has" : ""}${item.id === mapHover ? " hov" : ""}`}
+                      className={`it${item.id === selected ? " on" : ""}${item.id === mapHover ? " hov" : ""}`}
                       onMouseEnter={() => setRowHover(item.id)}
                       onClick={() => select(item.id)}
                       onDoubleClick={() => item.dir && open(item.id)}
@@ -628,7 +689,7 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                           <Marks entry={item} />
                         </div>
                         <div className="bar">
-                          <i style={{ width: `${percent(item.size, info.entry.size)}%`, background: KIND_COLORS[item.kind] }} />
+                          <i style={{ width: `${percent(item.size, list.size)}%`, background: KIND_COLORS[item.kind] }} />
                         </div>
                       </div>
                       <b className="num">{size(item.size)}</b>
@@ -655,6 +716,12 @@ export function Analyze({ visible, jump, onStatus }: Props) {
                         <>
                           <span>{t("files")}</span>
                           <span className="num">{count(shown.entry.files)}</span>
+                        </>
+                      )}
+                      {shown.entry.modified > 0 && (
+                        <>
+                          <span>{t("modified")}</span>
+                          <span className="num">{day(shown.entry.modified)}</span>
                         </>
                       )}
                       <span>{t("location")}</span>

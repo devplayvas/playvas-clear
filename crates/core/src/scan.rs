@@ -38,9 +38,16 @@ pub struct Node {
     name_len: u16,
     flags: u8,
     kind: u8,
+    modified: u32,
 }
 
 impl Node {
+    /// When the file was last modified, in seconds since the Unix epoch; for
+    /// a directory, the latest such time of any file below it. 0 if unknown.
+    pub fn modified(&self) -> u32 {
+        self.modified
+    }
+
     /// Category of a file, or for a directory the category that takes up
     /// most of the space below it.
     pub fn kind(&self) -> Kind {
@@ -200,6 +207,7 @@ struct Raw {
     size: u64,
     flags: u8,
     kind: u8,
+    modified: u32,
     name_off: u32,
     name_len: u16,
 }
@@ -299,6 +307,7 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
         let name = entry.file_name();
         let mut flags = 0u8;
         let mut size = 0u64;
+        let mut modified = 0u32;
         if file_type.is_symlink() {
             // Recorded as a zero-size entry; the target is never visited.
             flags |= FLAG_LINK;
@@ -312,6 +321,11 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
             match entry.metadata() {
                 Ok(meta) => {
                     size = meta.len();
+                    modified = meta
+                        .modified()
+                        .ok()
+                        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+                        .map_or(0, |since| since.as_secs().min(u64::from(u32::MAX)) as u32);
                     if is_cloud_only(&meta) {
                         flags |= FLAG_CLOUD_ONLY;
                     } else {
@@ -325,7 +339,7 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
             }
             files += 1;
         }
-        push(&mut batch, id, dir_id, size, flags, &name);
+        push(&mut batch, id, dir_id, size, flags, modified, &name);
     }
     if !complete {
         ctx.unread_dirs.lock().unwrap().push(dir_id);
@@ -338,7 +352,7 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
     }
 }
 
-fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, name: &OsString) {
+fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, modified: u32, name: &OsString) {
     let kind = if flags & (FLAG_DIR | FLAG_LINK) == 0 { Kind::of_name(name) } else { Kind::Other };
     let bytes = name.as_encoded_bytes();
     let name_off = batch.names.len() as u32;
@@ -349,6 +363,7 @@ fn push(batch: &mut Batch, id: u32, parent: u32, size: u64, flags: u8, name: &Os
         size,
         flags,
         kind: kind as u8,
+        modified,
         name_off,
         name_len: bytes.len() as u16,
     });
@@ -405,6 +420,7 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
                 name_len: raw.name_len,
                 flags: raw.flags,
                 kind: raw.kind,
+                modified: raw.modified,
             };
         }
     }
@@ -450,6 +466,10 @@ fn assemble(root: &Path, ctx: Ctx) -> std::io::Result<Tree> {
         let parent = &mut nodes[node.parent as usize];
         parent.size += node.size;
         parent.files += node.files;
+        // Read again: a directory's own value was completed by its children.
+        let latest = nodes[id].modified;
+        let parent = &mut nodes[node.parent as usize];
+        parent.modified = parent.modified.max(latest);
         if node.is_incomplete() {
             parent.flags |= FLAG_PARTIAL;
         }

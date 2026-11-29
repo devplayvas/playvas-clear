@@ -78,6 +78,11 @@ function chainEnd(id: number): number {
   return current;
 }
 
+/** A made-up modification time: older for entries created earlier in the mock. */
+function stamp(id: number): number {
+  return Math.round(Date.now() / 1000 - ((id * 37) % 2000) * 86_400);
+}
+
 function entry(id: number): Entry {
   const node = nodes[id];
   return {
@@ -91,6 +96,7 @@ function entry(id: number): Entry {
     unreadable: Boolean(node.incomplete),
     partial: false,
     kind: node.dir ? dominant(id) : node.kind,
+    modified: stamp(id),
   };
 }
 
@@ -166,6 +172,7 @@ function place(dir: number, owner: number, area: Area, depth: number, out: Tile[
       dir: Boolean(node?.dir),
       kind: node ? (node.dir ? dominant(id) : node.kind) : dominant(dir),
       unreadable: Boolean(node?.incomplete),
+      modified: id < 0 ? 0 : stamp(id),
     });
   });
   const last = out.length;
@@ -224,10 +231,21 @@ export function mockBackend(): Backend {
     },
     scanCancel: async () => {},
     results: async () => finished,
-    cleanable: async () => [
+    cleanable: async (_drive: string, within: number) =>
+      [
       { id: nodes.findIndex((node) => node.name === "Chrome"), name: { ko: "Chrome 캐시", en: "Chrome cache" }, path: "C:\\Users\\user\\AppData\\Chrome", size: 9.8 * GB, files: 48210, level: "safe" as const, whole: true },
       { id: nodes.findIndex((node) => node.name === "Temp"), name: { ko: "임시 파일", en: "Temporary files" }, path: "C:\\Users\\user\\AppData\\Temp", size: 2.2 * GB, files: 12566, level: "safe" as const, whole: false },
-    ],
+      ].filter((item) => {
+        // Kept when it lies at or below `within`, or when `within` lies in it.
+        const inside = (id: number, top: number) => {
+          for (let at = id; at >= 0; at = nodes[at].parent) {
+            if (at === top) return true;
+            if (at === 0) break;
+          }
+          return false;
+        };
+        return inside(item.id, within) || inside(within, item.id);
+      }),
     overview: async () => ({
       top: [
         { id: 3, path: "Users\\user\\Videos", size: nodes[3].size, kind: 0 },
@@ -249,7 +267,7 @@ export function mockBackend(): Backend {
     },
     children: async (_drive, id, limit) => {
       const ids = [...nodes[id].children].sort((a, b) => nodes[b].size - nodes[a].size);
-      return { total: ids.length, entries: ids.slice(0, limit).map(entry) };
+      return { name: nodes[id].name, size: nodes[id].size, total: ids.length, entries: ids.slice(0, limit).map(entry) };
     },
     node: async (_drive, id) => {
       const crumbs = [];

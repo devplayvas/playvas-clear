@@ -73,6 +73,7 @@ export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect,
         <span className="r">{t("size")}</span>
         <span>{t("share")}</span>
         <span className="r">{t("files")}</span>
+        <span className="r">{t("modified")}</span>
       </div>
       <div className="fbody">
         {rows.map(({ entry, depth, parentSize }) => {
@@ -105,6 +106,7 @@ export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect,
                 <span className="num">{share >= 10 ? share.toFixed(0) : share.toFixed(1)}%</span>
               </span>
               <span className="num r sub">{entry.dir ? count(entry.files) : ""}</span>
+              <span className="num r sub">{entry.modified > 0 ? new Date(entry.modified * 1000).toISOString().slice(0, 10) : ""}</span>
             </div>
           );
         })}

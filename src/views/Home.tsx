@@ -11,8 +11,8 @@ const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocum
 
 interface Props {
   visible: boolean;
-  /** Shows a drive, and optionally one of its folders, on the disk usage screen. */
-  onOpen: (drive: string, folder?: number) => void;
+  /** Shows a drive, and optionally one of its folders, on the disk usage screen; `scan` starts a scan of the drive. */
+  onOpen: (drive: string, folder?: number, scan?: boolean) => void;
 }
 
 function driveName(drive: Drive): string {
@@ -90,6 +90,16 @@ export function Home({ visible, onOpen }: Props) {
                   )}
                   <span className="sp" />
                   <span className="sub num small">{done ? `${t("scanned")} ${when(done.finished_at)}` : t("notScanned")}</span>
+                  <button
+                    className={`btn compact${done ? "" : " pri"}`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      onOpen(drive.root, undefined, !done);
+                    }}
+                  >
+                    <Icon name={done ? "map" : "scan"} />
+                    {t(done ? "analyze" : "scan")}
+                  </button>
                 </div>
                 <div className="row base">
                   <span className="amt num">{size(used)}</span>
@@ -129,15 +139,6 @@ export function Home({ visible, onOpen }: Props) {
             );
           })}
         </div>
-
-        {root && !scanned && (
-          <div className="card empty">
-            <button className="btn pri large" onClick={() => onOpen(root)}>
-              <Icon name="scan" />
-              {t("scan")}
-            </button>
-          </div>
-        )}
 
         {root && scanned && overview && (
           <div className="pair">

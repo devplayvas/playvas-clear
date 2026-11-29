@@ -372,3 +372,31 @@ fn directories_report_the_category_that_fills_them() {
     assert_eq!(totals[Kind::Archive as usize], 500);
     assert_eq!(totals.iter().sum::<u64>(), tree.stats.bytes);
 }
+
+#[test]
+fn modification_times_are_recorded_and_rolled_up() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("old/a.bin"), 1);
+    write(&root.join("old/deep/b.bin"), 1);
+    write(&root.join("new/c.bin"), 1);
+    fs::create_dir_all(root.join("hollow")).unwrap();
+    let set = |path: &str, seconds: u64| {
+        fs::File::options().write(true).open(root.join(path)).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(seconds)).unwrap();
+    };
+    set("old/a.bin", 1_000_000_000);
+    set("old/deep/b.bin", 1_200_000_000);
+    set("new/c.bin", 1_700_000_000);
+
+    let tree = scan(root, 2, &Progress::default()).unwrap();
+
+    let old = child(&tree, 0, "old");
+    assert_eq!(tree.node(child(&tree, old, "a.bin")).modified(), 1_000_000_000);
+    assert_eq!(tree.node(child(&tree, old, "deep")).modified(), 1_200_000_000);
+    assert_eq!(tree.node(old).modified(), 1_200_000_000, "a folder carries the latest time below it");
+    assert_eq!(tree.node(child(&tree, 0, "new")).modified(), 1_700_000_000);
+    assert_eq!(tree.node(child(&tree, 0, "hollow")).modified(), 0, "nothing inside, nothing known");
+    assert_eq!(tree.node(0).modified(), 1_700_000_000);
+    assert_eq!(std::mem::size_of::<playvas_clear_core::scan::Node>(), 32);
+}
