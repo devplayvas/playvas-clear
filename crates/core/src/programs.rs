@@ -1,0 +1,520 @@
+//! Installed programs, as Windows lists them.
+//!
+//! A program registers itself with a key below one of three `Uninstall`
+//! keys: its name, publisher, size and the command that removes it. This
+//! module reads those keys. It removes nothing itself; removing a program
+//! means running the command the program registered for that purpose.
+
+use std::path::{Path, PathBuf};
+
+use crate::startup::{self, Hive, Registry, Value};
+
+/// Which of the three `Uninstall` keys a program is registered below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Origin {
+    /// For all users, 64-bit.
+    Machine,
+    /// For all users, 32-bit.
+    Machine32,
+    /// For the signed-in user only.
+    User,
+}
+
+/// How a program is removed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Uninstall {
+    /// Installed with Windows Installer; removed by product code.
+    Installer(String),
+    /// The command line the program registered.
+    Command(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Program {
+    pub origin: Origin,
+    /// Name of its key, which identifies it within its origin.
+    pub key: String,
+    pub name: String,
+    pub publisher: String,
+    pub version: String,
+    /// Year, month and day it was installed, if registered.
+    pub installed: Option<(u16, u8, u8)>,
+    /// Size in bytes as the program states it, if it does.
+    pub size: Option<u64>,
+    pub location: Option<PathBuf>,
+    pub uninstall: Option<Uninstall>,
+}
+
+/// Why this application does not offer to remove a program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lock {
+    /// Something other programs or the hardware depend on: a runtime, a
+    /// driver, a part of Windows.
+    System,
+    /// A security program.
+    Security,
+    /// It registered no way to remove it, or asks not to be removed.
+    NoUninstaller,
+    /// Its removal command is not a program of its own but a shell or
+    /// script host; what that would do cannot be judged.
+    Unclear,
+}
+
+/// The three keys; tests point this at a key of their own.
+#[derive(Clone, Debug)]
+pub struct Places {
+    pub machine: (Hive, String),
+    pub machine32: (Hive, String),
+    pub user: (Hive, String),
+}
+
+impl Places {
+    /// The locations Windows uses.
+    pub fn windows() -> Places {
+        Places {
+            machine: (Hive::Machine, r"Software\Microsoft\Windows\CurrentVersion\Uninstall".to_string()),
+            machine32: (Hive::Machine, r"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall".to_string()),
+            user: (Hive::User, r"Software\Microsoft\Windows\CurrentVersion\Uninstall".to_string()),
+        }
+    }
+
+    /// The same layout below a key of the user hive, for tests.
+    pub fn below(base: &str) -> Places {
+        Places {
+            machine: (Hive::User, format!(r"{base}\Machine")),
+            machine32: (Hive::User, format!(r"{base}\Machine32")),
+            user: (Hive::User, format!(r"{base}\User")),
+        }
+    }
+
+    fn of(&self, origin: Origin) -> &(Hive, String) {
+        match origin {
+            Origin::Machine => &self.machine,
+            Origin::Machine32 => &self.machine32,
+            Origin::User => &self.user,
+        }
+    }
+}
+
+/// A product code of Windows Installer: `{8-4-4-4-12}` hexadecimal digits.
+fn product_code(text: &str) -> Option<&str> {
+    let start = text.find('{')?;
+    let code = text.get(start..start + 38)?;
+    let bytes = code.as_bytes();
+    let shaped = bytes[37] == b'}'
+        && bytes[1..37].iter().enumerate().all(|(index, byte)| match index {
+            8 | 13 | 18 | 23 => *byte == b'-',
+            _ => byte.is_ascii_hexdigit(),
+        });
+    shaped.then_some(code)
+}
+
+/// A date written as `YYYYMMDD`.
+fn date(text: &str) -> Option<(u16, u8, u8)> {
+    let text = text.trim();
+    if text.len() != 8 || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    let (year, month, day) = (text[..4].parse().ok()?, text[4..6].parse().ok()?, text[6..].parse().ok()?);
+    ((1980..=2200).contains(&year) && (1..=12).contains(&month) && (1..=31).contains(&day)).then_some((year, month, day))
+}
+
+fn read(registry: &dyn Registry, origin: Origin, places: &Places, key: &str) -> Option<Program> {
+    let (hive, base) = places.of(origin);
+    let path = format!(r"{base}\{key}");
+    // What decides whether the program may be removed has to be readable and
+    // of the expected form; otherwise it counts as "may not".
+    let unreadable = std::cell::Cell::new(false);
+    let text = |name: &str| match registry.get(*hive, &path, name) {
+        Ok(None) => String::new(),
+        Ok(Some(Value::Text(text))) => text.trim().to_string(),
+        _ => {
+            unreadable.set(true);
+            String::new()
+        }
+    };
+    let number = |name: &str| match registry.get(*hive, &path, name) {
+        Ok(None) => None,
+        Ok(Some(Value::Number(number))) => Some(number),
+        _ => {
+            unreadable.set(true);
+            None
+        }
+    };
+
+    let name = match registry.get(*hive, &path, "DisplayName") {
+        Ok(Some(Value::Text(text))) => text.trim().to_string(),
+        Ok(_) => return None,
+        // Shown under the name of its key rather than left out.
+        Err(_) => {
+            unreadable.set(true);
+            key.to_string()
+        }
+    };
+    // What Windows itself leaves out of its list: unnamed entries, parts of
+    // the system, updates of another entry.
+    if name.is_empty() || number("SystemComponent") == Some(1) || !text("ParentKeyName").is_empty() {
+        return None;
+    }
+    if matches!(text("ReleaseType").to_lowercase().as_str(), "security update" | "update rollup" | "hotfix" | "update") {
+        return None;
+    }
+
+    let (publisher, command) = (text("Publisher"), text("UninstallString"));
+    let installer = number("WindowsInstaller") == Some(1);
+    let kept = number("NoRemove").is_some_and(|number| number != 0);
+    let location = text("InstallLocation");
+    let own_code = product_code(key).is_some_and(|code| code.len() == key.len());
+    let uninstall = if unreadable.get() || kept {
+        None
+    } else if own_code && (installer || installer_code(&command).is_some_and(|code| code.eq_ignore_ascii_case(key))) {
+        // Registered with `/I`, which would open the installer to change
+        // the program; removal goes by the product code. Only its own: what
+        // another code stands for is not judged here.
+        Some(Uninstall::Installer(key.to_string()))
+    } else {
+        (!command.is_empty()).then_some(Uninstall::Command(command))
+    };
+    let optional = |name: &str| registry.get(*hive, &path, name).ok().flatten();
+    Some(Program {
+        origin,
+        key: key.to_string(),
+        name,
+        publisher,
+        version: match optional("DisplayVersion") {
+            Some(Value::Text(text)) => text.trim().to_string(),
+            _ => String::new(),
+        },
+        installed: match optional("InstallDate") {
+            Some(Value::Text(text)) => date(&text),
+            _ => None,
+        },
+        // Registered in kilobytes.
+        size: match optional("EstimatedSize") {
+            Some(Value::Number(kilobytes)) if kilobytes > 0 => Some(u64::from(kilobytes) * 1024),
+            _ => None,
+        },
+        location: (!location.is_empty()).then(|| PathBuf::from(location.trim_matches('"'))),
+        uninstall,
+    })
+}
+
+/// The product code of a command that is `msiexec`, `/i` or `/x` and one
+/// code, and nothing else.
+fn installer_code(command: &str) -> Option<&str> {
+    let (program, rest) = command.split_once(|letter: char| letter == '/' || letter.is_whitespace())?;
+    if !program.eq_ignore_ascii_case("msiexec") && !program.eq_ignore_ascii_case("msiexec.exe") {
+        return None;
+    }
+    let rest = rest.trim().trim_start_matches('/');
+    let code = rest.strip_prefix(['i', 'I', 'x', 'X'])?.trim();
+    product_code(code).filter(|found| found.len() == code.len())
+}
+
+/// The installed programs, sorted by name. An error if one of the three
+/// keys cannot be read: a list with programs missing looks complete.
+pub fn list(registry: &dyn Registry, places: &Places) -> Result<Vec<Program>, String> {
+    let mut programs = Vec::new();
+    for origin in [Origin::Machine, Origin::Machine32, Origin::User] {
+        let (hive, base) = places.of(origin);
+        for key in registry.subkeys(*hive, base)? {
+            // A key name that could lead elsewhere is not followed.
+            if !key.is_empty() && !key.contains(['\\', '\0']) {
+                programs.extend(read(registry, origin, places, &key));
+            }
+        }
+    }
+    programs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.key.cmp(&b.key)));
+    Ok(programs)
+}
+
+/// The program with the given origin and key, as it is registered now.
+pub fn find(registry: &dyn Registry, places: &Places, origin: Origin, key: &str) -> Option<Program> {
+    let (hive, base) = places.of(origin);
+    registry.subkeys(*hive, base).ok()?.iter().any(|other| other == key).then(|| read(registry, origin, places, key)).flatten()
+}
+
+/// Whether a program is no longer registered. What cannot be read is an
+/// error, never "gone".
+pub fn is_gone(registry: &dyn Registry, places: &Places, origin: Origin, key: &str) -> Result<bool, String> {
+    let (hive, base) = places.of(origin);
+    Ok(registry.get(*hive, &format!(r"{base}\{key}"), "DisplayName")?.is_none())
+}
+
+/// Marks of what other programs or the hardware depend on. One word has to
+/// begin a word of the name; several words have to occur in it.
+const SYSTEM_MARKS: [&str; 22] = [
+    "vulkan",
+    "windows subsystem",
+    "amd software",
+    "pc health check",
+    "level zero",
+    "update health tools",
+    "compatibility fix database",
+    "redistributable",
+    "드라이버",
+    "runtime",
+    "shared framework",
+    "visual c++",
+    "webview2",
+    "driver",
+    "chipset",
+    "firmware",
+    "management engine",
+    "windows sdk",
+    "directx",
+    "physx",
+    "targeting pack",
+    "windows software development kit",
+];
+
+/// Programs that run something else: a removal command that starts one of
+/// these is not judged and not run. Those of Windows itself are refused by
+/// their location already; these also exist elsewhere.
+const HOSTS: [&str; 40] = [
+    "cmd", "powershell", "pwsh", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "explorer", "msiexec", "reg", "conhost", "bash", "sh", "zsh", "wsl", "java", "javaw", "javaws", "jre", "node", "deno", "bun", "dotnet", "py", "pyw", "perl", "wperl", "ruby", "rubyw", "php", "wish", "tclsh", "autohotkey", "autoit3", "msbuild", "winget", "installutil", "forfiles", "curl",
+];
+
+/// What is run to remove a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Launch {
+    /// Full path of an `.exe` on a local drive.
+    pub file: String,
+    /// Everything after the program, exactly as registered.
+    pub arguments: String,
+}
+
+impl Launch {
+    /// The command line, as it is shown before it is run.
+    pub fn shown(&self) -> String {
+        format!("\"{}\" {}", self.file, self.arguments).trim_end().to_string()
+    }
+}
+
+/// `C:\a\..\b` as `C:\b`. `None` unless it is a full path on a drive.
+fn plain(path: &str) -> Option<String> {
+    let path = path.replace('/', "\\");
+    let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    let bytes = path.as_bytes();
+    if !(bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'\\') || path[2..].contains([':', '"', '*', '?', '<', '>', '|', '\0']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path[3..].split('\\') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part if part.ends_with(['.', ' ']) => return None,
+            part => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| format!(r"{}\{}", &path[..2], parts.join("\\")))
+}
+
+/// Whether a file may be run as an uninstaller: an `.exe` outside of the
+/// Windows directory that does not run something else.
+fn runnable(file: &str, variable: &dyn Fn(&str) -> Option<String>) -> bool {
+    let path = startup::folded(file);
+    let name = path.rsplit('\\').next().unwrap_or_default();
+    let windows = path.get(2..).is_some_and(|rest| rest.starts_with(r"\windows\"))
+        || variable("SystemRoot").and_then(|root| plain(&root)).is_some_and(|root| path.starts_with(&format!(r"{}\", startup::folded(&root))));
+    name.strip_suffix(".exe").is_some_and(|stem| !windows && !stem.starts_with("python") && !stem.starts_with("autohotkey") && !HOSTS.contains(&stem))
+}
+
+/// Characters that make a command look different from what it is: control
+/// characters, and those that are invisible or turn the direction of text.
+fn deceptive(letter: char) -> bool {
+    letter.is_control() || matches!(letter, '\u{200B}'..='\u{200F}' | '\u{2028}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}')
+}
+
+/// What removing the program would run, or why that is not known.
+fn launch_of(uninstall: &Uninstall, variable: &dyn Fn(&str) -> Option<String>) -> Option<Launch> {
+    // Without knowing where Windows is, nothing can be kept away from it.
+    let windows = plain(&variable("SystemRoot")?)?;
+    match uninstall {
+        Uninstall::Installer(code) => Some(Launch {
+            file: format!(r"{windows}\System32\msiexec.exe"),
+            arguments: format!("/x {code}"),
+        }),
+        Uninstall::Command(command) => {
+            let expanded = startup::expand(command.trim(), variable);
+            let (file, arguments) = match expanded.strip_prefix('"') {
+                Some(rest) => rest.split_once('"')?,
+                None => expanded.split_at(startup::program_end(&expanded)?),
+            };
+            let file = plain(file.trim())?;
+            (!expanded.chars().any(deceptive) && runnable(&file, variable)).then(|| Launch {
+                file,
+                arguments: arguments.trim().to_string(),
+            })
+        }
+    }
+}
+
+fn is_system(name: &str, publisher: &str) -> bool {
+    let name = name.to_lowercase();
+    // Parts of Windows itself, and Korean names, whose words are not always
+    // set apart.
+    if name.contains("드라이버") || (name.starts_with("windows ") && publisher.to_lowercase().starts_with("microsoft")) {
+        return true;
+    }
+    // `.NET` standing alone, not the end of another name (`Battle.net`).
+    if name.starts_with(".net") || name.contains(" .net") || name.contains("asp.net") {
+        return true;
+    }
+    // An update of Windows, named by its article number.
+    if name.split("(kb").skip(1).any(|rest| rest.starts_with(|letter: char| letter.is_ascii_digit())) {
+        return true;
+    }
+    SYSTEM_MARKS.iter().any(|mark| {
+        if mark.contains(' ') {
+            name.contains(mark)
+        } else {
+            name.split(|letter: char| !letter.is_alphanumeric()).any(|word| word.starts_with(mark))
+        }
+    })
+}
+
+/// Where the program is installed, with `%NAME%` expanded.
+pub fn location_of(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    program.location.as_deref().map(|path| PathBuf::from(startup::expand(&path.to_string_lossy(), variable)))
+}
+
+/// Why this application does not offer to remove a program, if it does not.
+/// `variable` resolves `%NAME%` in the removal command.
+pub fn lock_of(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> Option<Lock> {
+    if is_system(&program.name, &program.publisher) {
+        return Some(Lock::System);
+    }
+    let location = location_of(program, variable);
+    if startup::is_security(&program.name, location.as_deref()) || startup::is_security(&program.publisher, None) {
+        return Some(Lock::Security);
+    }
+    // Removing this application while it runs is left to Windows.
+    let Some(uninstall) = program.uninstall.as_ref().filter(|_| !program.name.eq_ignore_ascii_case("PlayvasClear")) else {
+        return Some(Lock::NoUninstaller);
+    };
+    let Some(launch) = launch_of(uninstall, variable) else {
+        return Some(Lock::Unclear);
+    };
+    startup::is_security("", Some(Path::new(&launch.file))).then_some(Lock::Security)
+}
+
+/// What removing the program runs. Refuses a locked program.
+pub fn launch(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> Result<Launch, Lock> {
+    match lock_of(program, variable) {
+        Some(lock) => Err(lock),
+        None => program.uninstall.as_ref().and_then(|uninstall| launch_of(uninstall, variable)).ok_or(Lock::Unclear),
+    }
+}
+
+/// Why an uninstaller was not started.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// The file is not there, or really is another one.
+    File,
+    /// The user declined the request for administrator rights.
+    Declined,
+    Failed(String),
+}
+
+/// An uninstaller that was started. Many hand the work to another process,
+/// so its end does not say that it is done.
+#[derive(Debug, Default)]
+pub struct Started(#[cfg(windows)] Option<isize>);
+
+#[cfg(windows)]
+impl Started {
+    fn handle(&self) -> Option<windows::Win32::Foundation::HANDLE> {
+        self.0.map(|handle| windows::Win32::Foundation::HANDLE(handle as *mut _))
+    }
+
+    pub fn is_running(&self) -> bool {
+        // SAFETY: the handle is open as long as this value exists.
+        self.handle().is_some_and(|handle| unsafe { windows::Win32::System::Threading::WaitForSingleObject(handle, 0) } == windows::Win32::Foundation::WAIT_TIMEOUT)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Started {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle() {
+            // SAFETY: the handle is owned by this value.
+            let _ = unsafe { windows::Win32::Foundation::CloseHandle(handle) };
+        }
+    }
+}
+
+#[cfg(not(windows))]
+impl Started {
+    pub fn is_running(&self) -> bool {
+        false
+    }
+}
+
+/// Starts an uninstaller and returns without waiting for it.
+#[cfg(windows)]
+pub fn start(launch: &Launch, installer: bool, variable: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
+    use windows::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
+    use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
+    use windows::core::PCWSTR;
+
+    // Judged again where links and short names really lead, and run there:
+    // a link that changes in the meantime changes nothing.
+    let real = std::fs::canonicalize(&launch.file).map_err(|_| NotStarted::File)?;
+    let file = plain(&real.to_string_lossy()).ok_or(NotStarted::File)?;
+    let allowed = if installer {
+        let mut buffer = [0u16; 260];
+        // SAFETY: the buffer is passed with its length.
+        let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
+        let expected = format!(r"{}\msiexec.exe", String::from_utf16_lossy(&buffer[..length.min(buffer.len())]));
+        startup::folded(&file) == startup::folded(&expected)
+    } else {
+        runnable(&file, variable) && !startup::is_security("", Some(Path::new(&file)))
+    };
+    if !real.is_file() || !allowed {
+        return Err(NotStarted::File);
+    }
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let directory = file.rsplit_once('\\').map_or("", |(directory, _)| directory);
+    let directory = if directory.ends_with(':') { format!(r"{directory}\") } else { directory.to_string() };
+    let (file, arguments, directory) = (wide(&file), wide(&launch.arguments), wide(&directory));
+    // A thread of its own, so that its COM mode does not depend on the caller.
+    std::thread::spawn(move || {
+        let mut info = SHELLEXECUTEINFOW {
+            cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+            fMask: SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOCLOSEPROCESS,
+            lpFile: PCWSTR(file.as_ptr()),
+            lpParameters: PCWSTR(arguments.as_ptr()),
+            lpDirectory: PCWSTR(directory.as_ptr()),
+            nShow: 1,
+            ..Default::default()
+        };
+        // SAFETY: the strings are terminated and outlive the call; COM is
+        // left again if it was entered.
+        unsafe {
+            let entered = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+            let result = match ShellExecuteExW(&mut info) {
+                Ok(()) => Ok(Started((!info.hProcess.is_invalid()).then_some(info.hProcess.0 as isize))),
+                Err(_) if GetLastError() == ERROR_CANCELLED => Err(NotStarted::Declined),
+                Err(err) if err.code() == ERROR_CANCELLED.to_hresult() => Err(NotStarted::Declined),
+                Err(err) => Err(NotStarted::Failed(err.message())),
+            };
+            if entered {
+                CoUninitialize();
+            }
+            result
+        }
+    })
+    .join()
+    .unwrap_or_else(|_| Err(NotStarted::Failed("the start ended unexpectedly".to_string())))
+}
+
+#[cfg(not(windows))]
+pub fn start(_: &Launch, _: bool, _: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
+    Err(NotStarted::Failed("not available".to_string()))
+}

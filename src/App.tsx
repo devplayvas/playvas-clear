@@ -9,13 +9,14 @@ import { Clean } from "./views/Clean";
 import { History } from "./views/History";
 import { Organize } from "./views/Organize";
 import { Settings } from "./views/Settings";
+import { Programs } from "./views/Programs";
 import { Startup } from "./views/Startup";
 import "./styles.css";
 
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "analyze" | "clean" | "organize" | "startup" | "history" | "settings" | "lab";
+type View = "analyze" | "clean" | "organize" | "programs" | "startup" | "history" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -38,7 +39,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
   {
     group: "groupManage",
     items: [
-      { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6" },
+      { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6", view: "programs" },
       { key: "startup", short: "navStartup", icon: "boot", color: "#f97316", view: "startup" },
     ],
   },
@@ -154,6 +155,11 @@ function App() {
         <div className="screen" hidden={view !== "organize"}>
           <Organize visible={view === "organize"} backRef={organizeBack} />
         </div>
+        {view === "programs" && (
+          <div className="screen">
+            <Programs />
+          </div>
+        )}
         {view === "startup" && (
           <div className="screen">
             <Startup />

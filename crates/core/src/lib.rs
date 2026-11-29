@@ -9,6 +9,7 @@ pub mod large;
 pub mod organize;
 pub mod pick;
 pub mod process;
+pub mod programs;
 pub mod protect;
 pub mod recycle;
 pub mod scan;

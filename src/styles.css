@@ -747,3 +747,25 @@ body { font-size: 12.5px; line-height: 1.4; }
 .sw.on { background: var(--p); }
 .sw.on::after { left: 15px; }
 .sw:disabled { opacity: 0.4; }
+
+/* Programs */
+.lhead.prog, .lrow.prog { grid-template-columns: 16px minmax(0, 1.5fr) minmax(0, 1fr) 76px 66px minmax(96px, auto) 50px; }
+.lrow.prog { height: 30px; }
+[data-style="graphite"] .lrow.prog { height: 28px; }
+[data-style="graphite"] .lrow.prog:nth-child(even) { background: var(--stripe); }
+.lrow.prog.locked .nm, .lrow.prog.locked .pt, .lrow.prog.locked > b { color: var(--faint); }
+.lrow.prog .ver { font-weight: 500; font-size: 11px; color: var(--faint); flex: none; }
+.lrow.prog .marks { display: flex; gap: 5px; min-width: 0; }
+.lrow.prog .marks .tag { font-size: 10px; padding: 0 5px; white-space: nowrap; }
+.btn.unbtn { height: 21px; padding: 0 8px; font-size: 11.5px; justify-self: end; min-width: 0; }
+.btn.unbtn:disabled { visibility: hidden; }
+.findbox { width: 190px; height: 26px; padding: 0 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); font: inherit; font-size: 12px; outline: 0; flex: none; }
+.findbox:focus { border-color: var(--p); }
+.findbox::placeholder { color: var(--faint); }
+.unask { width: 460px; }
+.unwho { display: flex; align-items: center; gap: 8px; font-size: 13.5px; margin-bottom: 10px; min-width: 0; }
+.unwho b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.unfacts { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 5px 10px; margin: 0; font-size: 12px; }
+.unfacts dt { color: var(--faint); }
+.unfacts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.unfacts dd.cmd { font-family: Consolas, "Cascadia Mono", monospace; font-size: 11.5px; padding: 5px 7px; border-radius: 5px; background: var(--side); border: 1px solid var(--line); max-height: 76px; overflow-y: auto; }

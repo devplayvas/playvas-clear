@@ -40,6 +40,10 @@ impl Registry for Memory {
         self.values.borrow().keys().filter(|(of, path, _)| *of == hive && path == key).map(|(_, _, name)| name.clone()).collect()
     }
 
+    fn subkeys(&self, _: Hive, _: &str) -> Result<Vec<String>, String> {
+        Ok(Vec::new())
+    }
+
     fn get(&self, hive: Hive, key: &str, name: &str) -> Result<Option<Value>, String> {
         if key.contains("StartupApproved") {
             if let Some(left) = self.readable.get() {

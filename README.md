@@ -13,7 +13,7 @@ PlayvasClear is a free and open-source disk usage analyzer and cleanup utility f
 | Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented as a tab of the disk usage screen: the largest files below the folder that is shown, selection, confirmation and removal to the Recycle Bin |
 | Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress, as a tab of the disk usage screen: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
 | Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
-| Installed programs | Size and last-used date; removal through each program's own uninstaller | Planned |
+| Installed programs | List of installed programs; removal through each program's own uninstaller | In progress: the programs Windows lists, with publisher, date and size as registered; search and sorting; removal, one at a time, after a confirmation that shows the command. Runtimes, drivers, parts of Windows, security programs and programs whose uninstaller cannot be judged are shown but locked. Store apps and leftovers are not included yet |
 | Startup programs | Enable or disable startup entries; every change can be reverted | In progress: entries of the `Run` keys and the startup folders with their publisher; switching of per-user entries the way Task Manager does it, and reverting. Entries registered for all users, parts of Windows and security programs are shown but locked. Start-up impact, signatures, scheduled tasks and services are not included yet |
 
 ## Safety model
@@ -41,6 +41,8 @@ Files in the per-user application data directories are only ever removed by clea
 Two kinds of files are removable but need a confirmation of their own in addition to the summary: files in cloud-synchronized folders, because removing them removes them on every device, and documents, because they may hold personal information. Such files are never selected in bulk and never covered by a cleanup rule. Synchronization folders are recognised by their registration with Windows, wherever they are located.
 
 Turning a startup program off removes nothing: only the record Windows itself keeps of whether a registered program starts is written, and it is written back exactly as it was when a change is reverted.
+
+Removing a program starts the uninstaller that program registered and nothing else. The application itself deletes neither its files nor its registration, and there is no forced removal. A removal is refused if the registration is not the one the confirmation showed.
 
 The following are intentionally not included: registry cleaning, memory "boosters", one-click cleanup, forced uninstallation, and manual modification of the Windows component store.
 

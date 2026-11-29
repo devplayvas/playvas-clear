@@ -2,6 +2,7 @@
 // in a plain browser during development. Never part of a release build.
 import { mockCleaner, removedItem } from "./mockClean";
 import { mockOrganizer } from "./mockOrganize";
+import { mockPrograms } from "./mockPrograms";
 import { mockStartup } from "./mockStartup";
 import type { Backend, DupeGroup, Dupes, DupesProgress, Entry, FoundFile, ScanDone, ScanProgress, Tile } from "./api";
 
@@ -224,6 +225,7 @@ export function mockBackend(): Backend {
   });
   return {
     ...mockOrganizer(),
+    ...mockPrograms(),
     ...mockStartup(),
     ...cleaner.api,
     filesRemove: async (_drive, _generation, ids, confirmed) => {

@@ -152,3 +152,87 @@ pub fn lab_startup_clear() -> Result<(), String> {
     playvas_clear_core::startup::WindowsRegistry.remove_own_tree(crate::startup_cmd::SELFTEST_KEY)?;
     Ok(())
 }
+
+/// Plays the uninstaller of a made-up program: started by the self-test as
+/// `uninstall.exe --lab-uninstall <key>`, it removes that made-up
+/// registration and ends without opening a window.
+pub fn acted_as_uninstaller() -> bool {
+    let Some(_key) = argument_after("--lab-uninstall") else {
+        return false;
+    };
+    #[cfg(windows)]
+    if sandbox_environment().is_some() && matches!(_key.as_str(), "Sample One" | "Sample Cloud") {
+        // Later than its start, as uninstallers are.
+        std::thread::sleep(std::time::Duration::from_millis(700));
+        let _ = playvas_clear_core::startup::WindowsRegistry.remove_own_tree(&format!(r"{}\User\{_key}", crate::programs_cmd::SELFTEST_KEY));
+    }
+    true
+}
+
+/// Registers made-up programs below the key of the self-test. Their
+/// uninstaller is a copy of this application that only removes such a
+/// registration. Only available with a made-up profile.
+#[tauri::command]
+pub fn lab_programs_seed() -> Result<(), String> {
+    let Some(env) = sandbox_environment() else {
+        return Err("no made-up profile".to_string());
+    };
+    #[cfg(windows)]
+    {
+        use playvas_clear_core::programs::Places;
+        use playvas_clear_core::startup::WindowsRegistry;
+        let own = std::env::current_exe().map_err(|err| err.to_string())?;
+        let app = own.with_file_name("Sample App");
+        let cloud = env.path("USERPROFILE").ok_or("no profile")?.join("OneDrive").join("App");
+        let registry = WindowsRegistry;
+        registry.remove_own_tree(crate::programs_cmd::SELFTEST_KEY)?;
+        let places = Places::below(crate::programs_cmd::SELFTEST_KEY);
+        for directory in [&app, &cloud] {
+            std::fs::create_dir_all(directory).map_err(|err| err.to_string())?;
+            std::fs::copy(&own, directory.join("uninstall.exe")).map_err(|err| err.to_string())?;
+        }
+        let command = |directory: &std::path::Path, key: &str| format!(r#""{}" --lab-uninstall "{key}""#, directory.join("uninstall.exe").display());
+        for (name, command) in [
+            ("Sample One", command(&app, "Sample One")),
+            ("Sample Cloud", command(&cloud, "Sample Cloud")),
+            // Its uninstaller ends without removing anything.
+            ("Sample Stays", command(&app, "Nothing")),
+            ("Sample Missing", format!(r#""{}""#, app.join("none.exe").display())),
+            ("Sample Runtime", command(&app, "Sample One")),
+            ("Sample Shell", r"C:\Windows\System32\cmd.exe /c exit".to_string()),
+        ] {
+            let key = format!(r"{}\{name}", places.user.1);
+            registry.set_text(places.user.0, &key, "DisplayName", name)?;
+            registry.set_text(places.user.0, &key, "UninstallString", &command)?;
+        }
+    }
+    let _ = env;
+    Ok(())
+}
+
+/// Changes the registered command of a made-up program behind the list.
+#[tauri::command]
+pub fn lab_programs_change() -> Result<(), String> {
+    if sandbox_environment().is_none() {
+        return Err("no made-up profile".to_string());
+    }
+    #[cfg(windows)]
+    playvas_clear_core::startup::WindowsRegistry.set_text(
+        playvas_clear_core::startup::Hive::User,
+        &format!(r"{}\User\Sample Stays", crate::programs_cmd::SELFTEST_KEY),
+        "UninstallString",
+        r#""C:\Other\uninstall.exe""#,
+    )?;
+    Ok(())
+}
+
+/// Removes what [`lab_programs_seed`] registered.
+#[tauri::command]
+pub fn lab_programs_clear() -> Result<(), String> {
+    if sandbox_environment().is_none() {
+        return Err("no made-up profile".to_string());
+    }
+    #[cfg(windows)]
+    playvas_clear_core::startup::WindowsRegistry.remove_own_tree(crate::programs_cmd::SELFTEST_KEY)?;
+    Ok(())
+}

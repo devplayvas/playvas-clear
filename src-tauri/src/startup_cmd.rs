@@ -44,17 +44,20 @@ fn places() -> Places {
 }
 
 #[cfg(windows)]
-fn registry() -> impl Registry {
+pub(crate) fn registry() -> impl Registry {
     startup::WindowsRegistry
 }
 
 /// On other systems there is nothing to list; the application only runs on Windows.
 #[cfg(not(windows))]
-fn registry() -> impl Registry {
+pub(crate) fn registry() -> impl Registry {
     struct Nothing;
     impl Registry for Nothing {
         fn names(&self, _: startup::Hive, _: &str) -> Vec<String> {
             Vec::new()
+        }
+        fn subkeys(&self, _: startup::Hive, _: &str) -> Result<Vec<String>, String> {
+            Ok(Vec::new())
         }
         fn get(&self, _: startup::Hive, _: &str, _: &str) -> Result<Option<startup::Value>, String> {
             Ok(None)
@@ -152,7 +155,7 @@ impl Context {
 /// A program file on a local drive, named by its full path. Only such a
 /// file is opened to read what it says about itself: a bare name would be
 /// looked up along the search path, and a network path can take long.
-fn local_file(path: &Path) -> bool {
+pub(crate) fn local_file(path: &Path) -> bool {
     let text = path.to_string_lossy();
     let bytes = text.as_bytes();
     bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')

@@ -280,6 +280,33 @@ export interface StartupEntry {
   changed: boolean;
 }
 
+/** An installed program, as Windows lists it. */
+export interface Program {
+  /** Names the program in requests; made by the core. */
+  id: string;
+  name: string;
+  publisher: string;
+  version: string;
+  /** `YYYY-MM-DD`, if registered. */
+  installed: string | null;
+  /** Bytes as the program states it, if it does. */
+  size: number | null;
+  location: string | null;
+  /** What removing it runs. */
+  command: string | null;
+  scope: "user" | "machine";
+  /** Lies in a folder synchronized with cloud storage. */
+  synced: boolean;
+  /** Why it is not offered for removal, if it is not. */
+  lock: "system" | "security" | "none" | "unclear" | null;
+}
+
+export interface ProgramList {
+  /** Which list this is; a removal is only run for the latest one. */
+  revision: number;
+  programs: Program[];
+}
+
 export interface StartupList {
   entries: StartupEntry[];
   /** Number of entries that differ from what they were. */
@@ -384,6 +411,12 @@ export interface Backend {
   onRemoveDone(handler: (event: RemoveResult) => void): Promise<() => void>;
   /** Past removals, newest first. */
   history(): Promise<RemoveResult[]>;
+  /** The installed programs; rejects if they cannot be read. */
+  programsList(): Promise<ProgramList>;
+  /** Starts the uninstaller of a program; rejects with a short code such as `declined` if it was not started. */
+  programsUninstall(revision: number, id: string, confirmed: string[]): Promise<void>;
+  /** Whether a program whose uninstaller was started is no longer registered. */
+  programsGone(id: string): Promise<boolean>;
   /** The programs that start with Windows. Read-only. */
   startupList(): Promise<StartupList>;
   /** Turns a startup program on or off; rejects with a short code such as `locked`. */
@@ -440,6 +473,9 @@ async function tauriBackend(): Promise<Backend> {
     onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
     onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),
     history: () => invoke("history"),
+    programsList: () => invoke("programs_list"),
+    programsUninstall: (revision, id, confirmed) => invoke("programs_uninstall", { revision, id, confirmed }),
+    programsGone: (id) => invoke("programs_gone", { id }),
     startupList: () => invoke("startup_list"),
     startupSet: (id, enabled) => invoke("startup_set", { id, enabled }),
     startupUndo: () => invoke("startup_undo"),

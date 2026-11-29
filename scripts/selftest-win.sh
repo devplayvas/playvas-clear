@@ -106,9 +106,18 @@ if [ "$sandboxed" = 1 ]; then
     check kept "$run_dir/sample/docs/deep/other.mp4"
     check kept "$run_dir/sample/docs/deep/note.pdf"
   fi
-  # The startup test works below a registry key of its own and removes it.
+  if [ "${#mode[@]}" = 0 ]; then
+    if jq -e '.programs | .refused == {runtime: "locked", shell: "locked", missingFile: "file", unknown: "missing", otherList: "changed", unconfirmed: "unconfirmed"}
+      and .twice == "busy" and .oneGone and .cloudGone and (.staysGone | not) and .changed == "changed"
+      and .left == ["Sample Missing", "Sample Runtime", "Sample Shell", "Sample Stays"]' "$run_dir/report.json" > /dev/null; then
+      echo "ok    programs were removed and refused as expected"
+    else
+      echo "WRONG outcome of the programs test"; status=1
+    fi
+  fi
+  # The startup and programs tests work below a registry key of their own and remove it.
   left="$(powershell.exe -NoProfile -Command "Test-Path 'HKCU:\\Software\\PlayvasClear'" </dev/null 2>/dev/null | tr -d '\r')"
-  if [ "$left" = "False" ]; then echo "ok    gone  registry key of the startup test"; else echo "WRONG kept (expected gone)  registry key of the startup test"; status=1; fi
+  if [ "$left" = "False" ]; then echo "ok    gone  registry keys of the startup and programs tests"; else echo "WRONG kept (expected gone)  registry keys of the startup and programs tests"; status=1; fi
   echo "--- history written by the run"
   cat "$profile/history.jsonl" 2>/dev/null | cut -c1-400 || true
 fi

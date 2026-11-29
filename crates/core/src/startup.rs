@@ -110,6 +110,8 @@ pub enum Hive {
 pub enum Value {
     Text(String),
     Binary(Vec<u8>),
+    /// A 32-bit number.
+    Number(u32),
     Other,
 }
 
@@ -117,6 +119,9 @@ pub enum Value {
 pub trait Registry {
     /// Names of the values of a key; empty if the key does not exist.
     fn names(&self, hive: Hive, key: &str) -> Vec<String>;
+    /// Names of the keys directly below a key; empty if it does not exist.
+    /// A key that cannot be read to its end is an error, never shorter.
+    fn subkeys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String>;
     /// A value; `Ok(None)` if it does not exist. A value that exists but
     /// cannot be read is an error, never "not there".
     fn get(&self, hive: Hive, key: &str, name: &str) -> Result<Option<Value>, String>;
@@ -277,7 +282,7 @@ const PROGRAM_ENDINGS: [&str; 13] = [".exe", ".com", ".bat", ".cmd", ".vbs", ".v
 /// ending from the list that is followed by a space or by nothing. Works on
 /// bytes and compares ASCII only, so that no letter of another alphabet can
 /// shift a position.
-fn program_end(command: &str) -> Option<usize> {
+pub(crate) fn program_end(command: &str) -> Option<usize> {
     let bytes = command.as_bytes();
     (0..bytes.len()).filter(|&at| bytes[at] == b'.').find_map(|at| {
         PROGRAM_ENDINGS.iter().find_map(|ending| {
@@ -315,7 +320,20 @@ pub fn target_of(command: &str, variable: &dyn Fn(&str) -> Option<String>) -> Op
 /// something to do from a list by accident. A mark of one word has to begin
 /// a word of the registered name or of a folder or file name of the
 /// program; a mark of several words has to occur in one of them.
-const SECURITY_MARKS: [&str; 26] = [
+const SECURITY_MARKS: [&str; 39] = [
+    "알약",
+    "estsecurity",
+    "avg",
+    "avira",
+    "trend micro",
+    "sophos",
+    "crowdstrike",
+    "microsoft defender",
+    "easy anti-cheat",
+    "easyanticheat",
+    "battleye",
+    "v3 lite",
+    "xigncode",
     "securityhealth",
     "windows defender",
     "ahnlab",
@@ -344,14 +362,14 @@ const SECURITY_MARKS: [&str; 26] = [
     "crosscert",
 ];
 
-fn folded(text: &str) -> String {
+pub(crate) fn folded(text: &str) -> String {
     text.replace('/', "\\").to_lowercase()
 }
 
 /// Whether the registered name or the path of the program names a security
 /// program. Arguments of the command line and the name of the user's own
 /// folder say nothing about that and are not looked at.
-fn is_security(name: &str, target: Option<&Path>) -> bool {
+pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
     let mut parts = vec![name.to_lowercase()];
     if let Some(target) = target {
         let path = folded(&target.to_string_lossy());
@@ -660,10 +678,10 @@ pub struct WindowsRegistry;
 
 #[cfg(windows)]
 mod windows_registry {
-    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
+    use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteTreeW,
-        RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE, REG_BINARY, REG_DWORD, REG_EXPAND_SZ, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE, RegCloseKey, RegCreateKeyExW, RegDeleteKeyW, RegDeleteTreeW,
+        RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     };
     use windows::core::{PCWSTR, PWSTR};
 
@@ -715,6 +733,36 @@ mod windows_registry {
             .unwrap_or_default()
         }
 
+        fn subkeys(&self, hive: Hive, key: &str) -> Result<Vec<String>, String> {
+            let path = wide(key);
+            let mut handle = HKEY::default();
+            let mut names = Vec::new();
+            // SAFETY: the handle is closed again; each buffer is passed with
+            // its length in characters. A key name has at most 255.
+            unsafe {
+                let status = RegOpenKeyExW(root(hive), PCWSTR(path.as_ptr()), None, KEY_READ, &mut handle);
+                if status == ERROR_FILE_NOT_FOUND {
+                    return Ok(names);
+                }
+                if status != ERROR_SUCCESS {
+                    return Err(format!("the key cannot be read ({})", status.0));
+                }
+                let mut end = ERROR_NO_MORE_ITEMS;
+                for index in 0.. {
+                    let mut name = [0u16; 256];
+                    let mut length = name.len() as u32;
+                    let status = RegEnumKeyExW(handle, index, Some(PWSTR(name.as_mut_ptr())), &mut length, None, None, None, None);
+                    if status != ERROR_SUCCESS {
+                        end = status;
+                        break;
+                    }
+                    names.push(String::from_utf16_lossy(&name[..length as usize]));
+                }
+                let _ = RegCloseKey(handle);
+                if end == ERROR_NO_MORE_ITEMS { Ok(names) } else { Err(format!("the key cannot be listed ({})", end.0)) }
+            }
+        }
+
         fn get(&self, hive: Hive, key: &str, name: &str) -> Result<Option<Value>, String> {
             let (path, value) = (wide(key), wide(name));
             let mut handle = HKEY::default();
@@ -744,7 +792,9 @@ mod windows_registry {
                     return Err(format!("the value cannot be read ({})", status.0));
                 }
                 data.truncate(size as usize);
-                Ok(Some(if kind == REG_BINARY {
+                Ok(Some(if kind == REG_DWORD && data.len() == 4 {
+                    Value::Number(u32::from_le_bytes([data[0], data[1], data[2], data[3]]))
+                } else if kind == REG_BINARY {
                     Value::Binary(data)
                 } else if kind == REG_SZ || kind == REG_EXPAND_SZ {
                     let units: Vec<u16> = data.chunks_exact(2).map(|pair| u16::from_le_bytes([pair[0], pair[1]])).collect();
@@ -810,6 +860,25 @@ mod windows_registry {
                     return Err(format!("the key cannot be opened ({})", status.0));
                 }
                 let status = RegSetValueExW(handle, PCWSTR(value.as_ptr()), None, REG_SZ, Some(&data));
+                let _ = RegCloseKey(handle);
+                if status != ERROR_SUCCESS {
+                    return Err(format!("the value cannot be written ({})", status.0));
+                }
+            }
+            Ok(())
+        }
+
+        /// Writes a 32-bit number. Used by tests, like [`WindowsRegistry::set_text`].
+        pub fn set_number(&self, hive: Hive, key: &str, name: &str, number: u32) -> Result<(), String> {
+            let (path, value) = (wide(key), wide(name));
+            let mut handle = HKEY::default();
+            // SAFETY: as in `set_binary`.
+            unsafe {
+                let status = RegCreateKeyExW(root(hive), PCWSTR(path.as_ptr()), None, PCWSTR::null(), REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, None, &mut handle, None);
+                if status != ERROR_SUCCESS {
+                    return Err(format!("the key cannot be opened ({})", status.0));
+                }
+                let status = RegSetValueExW(handle, PCWSTR(value.as_ptr()), None, REG_DWORD, Some(&number.to_le_bytes()));
                 let _ = RegCloseKey(handle);
                 if status != ERROR_SUCCESS {
                     return Err(format!("the value cannot be written ({})", status.0));

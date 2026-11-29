@@ -306,6 +306,54 @@ export async function runCommandSelftest(): Promise<boolean> {
       }
       report.startupAfterClear = (await api.startupList()).entries.length;
 
+      // Programs: made-up registrations whose uninstaller is a copy of this
+      // application. No real program is listed, let alone removed.
+      await invoke("lab_programs_seed");
+      try {
+        const first = await api.programsList();
+        const seeded = first.programs;
+        const uninstall = (name: string, confirmed: string[] = [], revision = first.revision) => api.programsUninstall(revision, id(name), confirmed);
+        if (seeded.length === 0 || seeded.some((program) => !program.name.startsWith("Sample "))) throw new Error("not the made-up programs");
+        const id = (name: string) => `user/${name}`;
+        const gone = async (name: string) => {
+          for (let turn = 0; turn < 20; turn++) {
+            if (await api.programsGone(id(name))) return true;
+            await new Promise((done) => setTimeout(done, 200));
+          }
+          return false;
+        };
+        const refused = {
+          runtime: await rejected(uninstall("Sample Runtime")),
+          shell: await rejected(uninstall("Sample Shell")),
+          missingFile: await rejected(uninstall("Sample Missing")),
+          unknown: await rejected(uninstall("No Such")),
+          otherList: await rejected(uninstall("Sample One", [], first.revision - 1)),
+          unconfirmed: await rejected(uninstall("Sample Cloud")),
+        };
+        await uninstall("Sample One");
+        const twice = await rejected(uninstall("Sample One"));
+        const oneGone = await gone("Sample One");
+        await uninstall("Sample Cloud", ["synced"]);
+        const cloudGone = await gone("Sample Cloud");
+        await uninstall("Sample Stays");
+        const staysGone = await gone("Sample Stays");
+        await invoke("lab_programs_change");
+        const changed = await rejected(uninstall("Sample Stays"));
+        report.programs = {
+          seeded: seeded.map((program) => `${program.name}/${program.lock ?? "-"}${program.synced ? "*" : ""}`),
+          command: seeded.find((program) => program.name === "Sample One")?.command,
+          refused,
+          twice,
+          oneGone,
+          cloudGone,
+          staysGone,
+          changed,
+          left: (await api.programsList()).programs.map((program) => program.name),
+        };
+      } finally {
+        await invoke("lab_programs_clear");
+      }
+
       // Disk cleanup against the made-up profile.
       const found = await api.cleanupScan();
       const chosen = found.items.filter((item) => item.running.length === 0);
@@ -679,6 +727,37 @@ export async function runUiSelftest(): Promise<void> {
         revertDisabled: (shown()?.querySelector(".head .btn") as HTMLButtonElement | null)?.disabled ?? null,
         head: flat(shown()?.querySelector(".head")),
         overflowing: startRows.some((row) => row.scrollWidth > row.clientWidth + 1),
+      };
+
+      // Programs: the real list is read and the confirmation opened and
+      // cancelled. The button that runs an uninstaller is never pressed.
+      press(menu("프로그램", "Programs"));
+      const programsShown = await waitFor(".screen:not([hidden]) .lrow.prog", 10_000);
+      await pause(300);
+      const rowsOf = () => [...(shown()?.querySelectorAll(".lrow.prog") ?? [])];
+      const plainRows = rowsOf().length;
+      press(shown()?.querySelectorAll(".head .seg span")[1] ?? null);
+      await pause(200);
+      const programRows = rowsOf();
+      const enabled = programRows.map((row) => row.querySelector(".unbtn") as HTMLButtonElement).filter((button) => !button.disabled);
+      press(enabled[0] ?? null);
+      await pause(200);
+      const askShown = document.querySelector(".veil .unask") !== null;
+      const focus = flat(document.activeElement);
+      (document.querySelector(".veil .unask .askbtns .btn:not(.pri)") as HTMLButtonElement | null)?.click();
+      await pause(200);
+      report.programsScreen = {
+        shown: programsShown,
+        plain: plainRows,
+        all: programRows.length,
+        removable: enabled.length,
+        locks: programRows.map((row) => flat(row.querySelector(".tag.lock"))).filter(Boolean).reduce<Record<string, number>>((sum, lock) => ({ ...sum, [lock]: (sum[lock] ?? 0) + 1 }), {}),
+        runRefused: await rejected((await backend).programsUninstall(0, "none", [])),
+        synced: programRows.filter((row) => row.querySelector(".tag.p")).length,
+        askShown,
+        focus,
+        askClosed: document.querySelector(".veil") === null,
+        overflowing: programRows.some((row) => row.scrollWidth > row.clientWidth + 1),
       };
 
       // History and the folder organizer are only opened and read.
