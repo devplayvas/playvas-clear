@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Advice, Children, Cleanable, Drive, Entry, NodeInfo, ScanDone, ScanProgress, Tile } from "../api";
+import type { Advice, Children, Cleanable, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
+import { Dupes } from "./Dupes";
+import { Large } from "./Large";
 import { count, percent, size } from "../format";
 import { localized, t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -48,6 +50,7 @@ const REASONS: Record<string, TextKey> = {
   cloud: "reasonCloud",
   credentials: "reasonCredentials",
   data_store: "reasonDataStore",
+  app_data: "reasonAppData",
   user_protected: "reasonUserProtected",
   drive_root: "reasonDriveRoot",
   network: "reasonNetwork",
@@ -102,8 +105,6 @@ function Marks({ entry }: { entry: Entry }) {
 
 interface Props {
   visible: boolean;
-  /** A drive to show, optionally one of its folders, or a request to scan it. */
-  jump: { drive: string; folder?: number; scan?: boolean; request: number } | null;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
   /** Receives a function that steps back to the folder shown before and tells whether there was one. */
@@ -112,7 +113,9 @@ interface Props {
   onClean: (rule: string | null) => void;
 }
 
-export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
+type Tab = "map" | "cleanable" | "large" | "dupes";
+
+export function Analyze({ visible, onStatus, backRef, onClean }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -131,8 +134,15 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
   const [rowHover, setRowHover] = useState<number | null>(null);
   /** Treemap or expandable table. */
   const [mode, setMode] = useState<"map" | "table" | "kinds">("map");
-  /** What the side list shows: the folder's entries or cleanable folders. */
-  const [panel, setPanel] = useState<"entries" | "cleanable">("entries");
+  /** What the screen shows of the scanned drive. */
+  const [tab, setTab] = useState<Tab>("map");
+  /** What the side list shows: the folder's entries, or what grew since the previous scan. */
+  const [panel, setPanel] = useState<"entries" | "growth">("entries");
+  const [overview, setOverview] = useState<Overview | null>(null);
+  // What the lists inside the tabs report for the status bar and the tab.
+  const [largeStatus, setLargeStatus] = useState<string[]>([]);
+  const [dupesStatus, setDupesStatus] = useState<string[]>([]);
+  const [dupesBytes, setDupesBytes] = useState<number | null>(null);
   const [cleanable, setCleanable] = useState<Cleanable[]>([]);
   const [colorBy, setColorBy] = useState<ColorBy>("kind");
 
@@ -196,24 +206,6 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
     };
   }, []);
 
-  // Follow a request from another screen.
-  const jumpRequest = jump?.request ?? 0;
-  useEffect(() => {
-    if (!jump) return;
-    setRoot(jump.drive);
-    if (jump.scan && !scanning) void start(jump.drive);
-    if (jump.folder !== undefined) {
-      const folder = jump.folder;
-      setViews((current) => {
-        const shown = current[jump.drive];
-        // Arriving from another screen starts a new trail: back leads to that screen.
-        return shown ? { ...current, [jump.drive]: { ...shown, dir: folder, selected: null, history: [] } } : current;
-      });
-    }
-    // Only a new request counts, not a re-render with the same one.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jumpRequest]);
-
   const hasInfo = info !== null;
   useLayoutEffect(() => {
     const element = stage.current;
@@ -228,7 +220,7 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
     measure();
     return () => observer.disconnect();
     // The drawing area exists only once the first directory has loaded.
-  }, [ready, hasInfo, visible]);
+  }, [ready, hasInfo, visible, tab]);
 
   // The folder that is shown.
   useEffect(() => {
@@ -296,7 +288,6 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
   useEffect(() => {
     if (!ready || !root) {
       setCleanable([]);
-      setPanel("entries");
       return;
     }
     let active = true;
@@ -308,6 +299,20 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
       active = false;
     };
   }, [ready, root, dir, scanId]);
+
+  // What grew since the previous scan of this drive.
+  useEffect(() => {
+    setOverview(null);
+    if (!ready || !root) return;
+    let active = true;
+    void backend.then(async (api) => {
+      const data = await api.overview(root).catch(() => null);
+      if (active) setOverview(data);
+    });
+    return () => {
+      active = false;
+    };
+  }, [ready, root, scanId]);
 
   useEffect(() => {
     if (selected === null) return;
@@ -330,6 +335,10 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
       onStatus([]);
       return;
     }
+    if (tab === "large" || tab === "dupes") {
+      onStatus(tab === "large" ? largeStatus : dupesStatus);
+      return;
+    }
     const parts = [
       `${t("scanned")} ${when(view.done.finished_at)}`,
       `${view.done.seconds.toFixed(1)} ${t("seconds")}`,
@@ -340,7 +349,7 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
     onStatus(parts);
     // `view` and `onStatus` are stable enough for the values listed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visible, ready, doneAt, mode, timing.fetch, timing.paint, tiles.length]);
+  }, [visible, ready, doneAt, mode, timing.fetch, timing.paint, tiles.length, tab, largeStatus, dupesStatus]);
 
   const start = useCallback(
     async (drive: string | null = root) => {
@@ -371,7 +380,8 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
     update({ dir: previous, selected: null, history: view.history.slice(0, -1) });
   };
   backRef.current = () => {
-    if (!ready || !view || view.history.length === 0) return false;
+    // Like the back button of the screen: without a folder shown before, the parent.
+    if (!ready || !view || previous === null) return false;
     back();
     return true;
   };
@@ -400,20 +410,10 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
     return [...groups.values()].sort((a, b) => b.size - a.size);
   }, [cleanable]);
   const freeable = cleanable.filter((item) => item.whole && item.level === "safe").reduce((sum, item) => sum + item.size, 0);
-  // Nothing to list for this folder: fall back to its entries.
+  // Nothing cleanable in this folder: back to the map.
   useEffect(() => {
-    if (panel === "cleanable" && cleanableGroups.length === 0) setPanel("entries");
-  }, [panel, cleanableGroups]);
-
-  const status = (item: Drive) => {
-    if (scanning?.drive === item.root) return <span className="spin small" />;
-    const result = views[item.root];
-    return result ? (
-      <span className="sub num">
-        {t("scanned")} {when(result.done.finished_at)}
-      </span>
-    ) : null;
-  };
+    if (tab === "cleanable" && cleanableGroups.length === 0) setTab("map");
+  }, [tab, cleanableGroups]);
 
   return (
     <>
@@ -431,6 +431,9 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
           </div>
         )}
         <span className="sp" />
+        {/* Before a scan the drive cards below carry the same choices. */}
+        {ready && (
+          <>
         <div className="seg">
           {drives.map((item) => (
             <span key={item.root} className={item.root === root ? "on" : ""} onClick={() => setRoot(item.root)}>
@@ -450,87 +453,121 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
             {view ? t("rescan") : t("scan")}
           </button>
         )}
+          </>
+        )}
       </div>
 
       <div className="cont">
-        {!ready && drive && (
-          <>
-            <div className="card drivecard">
-              <div className="row">
-                <b className="dname">{driveName(drive)}</b>
-                <span className="tag p">{drive.file_system}</span>
-                {failed === drive.root && <span className="tag warn">{t("failed")}</span>}
-              </div>
-              <div className="row base">
-                <span className="amt num">{size(used)}</span>
-                <span className="sub">
-                  {t("used")} / {size(drive.total_bytes)}
-                </span>
-                <span className="sp" />
-                <span className="sub">
-                  {t("free")} <b>{size(drive.free_bytes)}</b>
-                </span>
-              </div>
-              <div className="bar big">
-                <i style={{ width: `${percent(used, drive.total_bytes)}%` }} />
-              </div>
-              {scanningHere ? (
-                <div className="scanning">
-                  <span className="spin" />
-                  <b>{t("scanning")}</b>
-                  <span className="num">
-                    {t("files")} {count(scanning?.progress?.files ?? 0)}
-                  </span>
-                  <span className="num">
-                    {t("folders")} {count(scanning?.progress?.dirs ?? 0)}
-                  </span>
-                  <span className="num">{size(scanning?.progress?.bytes ?? 0)}</span>
-                  <span className="num sub">
-                    {(scanning?.progress?.seconds ?? 0).toFixed(1)} {t("seconds")}
-                  </span>
-                  <span className="sp" />
-                  <button className="btn" onClick={() => void backend.then((api) => api.scanCancel())}>
-                    {t("cancel")}
-                  </button>
-                </div>
-              ) : (
-                <div className="scanning">
-                  <button className="btn pri large" onClick={() => void start()}>
-                    <Icon name="scan" />
-                    {t("scan")}
-                  </button>
-                </div>
-              )}
-            </div>
-            {drives.length > 1 && (
-              <div className="drives">
-                {drives
-                  .filter((item) => item.root !== root)
-                  .map((item) => (
-                    <div key={item.root} className="card mini" onClick={() => setRoot(item.root)}>
-                      <div className="row">
-                        <b>{driveName(item)}</b>
-                        <span className="sp" />
-                        {status(item)}
-                      </div>
-                      <div className="bar">
-                        <i style={{ width: `${percent(item.total_bytes - item.free_bytes, item.total_bytes)}%` }} />
-                      </div>
-                      <div className="row sub num small">
-                        {size(item.total_bytes - item.free_bytes)} / {size(item.total_bytes)}
-                        <span className="sp" />
-                        {t("free")} {size(item.free_bytes)}
-                      </div>
+        {!ready && (
+          <div className="drives wide">
+            {drives.map((item) => {
+              const itemUsed = item.total_bytes - item.free_bytes;
+              const done = views[item.root]?.done;
+              const kinds = done && done.bytes > 0 ? done.kind_bytes : null;
+              const running = scanning?.drive === item.root ? scanning : null;
+              return (
+                <div key={item.root} className={`card mini${item.root === root ? " on" : ""}`} onClick={() => setRoot(item.root)}>
+                  <div className="row">
+                    <b>{driveName(item)}</b>
+                    {failed === item.root && <span className="tag warn">{t("failed")}</span>}
+                    <span className="sp" />
+                    <span className="sub num small">{done ? `${t("scanned")} ${when(done.finished_at)}` : t("notScanned")}</span>
+                    {running ? (
+                      <button
+                        className="btn compact"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          void backend.then((api) => api.scanCancel());
+                        }}
+                      >
+                        {t("cancel")}
+                      </button>
+                    ) : (
+                      <button
+                        className={`btn compact${done ? "" : " pri"}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setRoot(item.root);
+                          if (!done) void start(item.root);
+                        }}
+                      >
+                        <Icon name={done ? "map" : "scan"} />
+                        {t(done ? "open" : "scan")}
+                      </button>
+                    )}
+                  </div>
+                  <div className="row base">
+                    <span className="amt num">{size(itemUsed)}</span>
+                    <span className="sub">
+                      {t("used")} / {size(item.total_bytes)}
+                    </span>
+                    <span className="sp" />
+                    <span className="sub">
+                      {t("free")} <b>{size(item.free_bytes)}</b>
+                    </span>
+                  </div>
+                  <div className="bar big">
+                    {kinds && done ? (
+                      kinds.map((bytes, kind) => (
+                        <i key={kind} style={{ width: `${(percent(bytes, done.bytes) * percent(itemUsed, item.total_bytes)) / 100}%`, background: KIND_COLORS[kind] }} />
+                      ))
+                    ) : (
+                      <i style={{ width: `${percent(itemUsed, item.total_bytes)}%` }} />
+                    )}
+                  </div>
+                  {running ? (
+                    <div className="legend scanning">
+                      <span className="spin small" />
+                      <b>{t("scanning")}</b>
+                      <span className="num">
+                        {t("files")} {count(running.progress?.files ?? 0)}
+                      </span>
+                      <span className="num">{size(running.progress?.bytes ?? 0)}</span>
+                      <span className="num">
+                        {(running.progress?.seconds ?? 0).toFixed(1)} {t("seconds")}
+                      </span>
                     </div>
-                  ))}
-              </div>
-            )}
-          </>
+                  ) : (
+                    <div className="legend">
+                      {kinds &&
+                        kinds
+                          .map((bytes, kind) => ({ bytes, kind }))
+                          .filter((part) => part.bytes > 0)
+                          .sort((a, b) => b.bytes - a.bytes)
+                          .slice(0, 4)
+                          .map((part) => (
+                            <span key={part.kind} className="num">
+                              <i style={{ background: KIND_COLORS[part.kind] }} />
+                              {t(KIND_NAMES[part.kind])} {size(part.bytes)}
+                            </span>
+                          ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         )}
 
         {ready && view && info && (
           <>
             <div className="row crumbrow">
+              <div className="bigtabs">
+                <span className={tab === "map" ? "on" : ""} onClick={() => setTab("map")}>
+                  {t("tabMap")}
+                </span>
+                <span className={tab === "cleanable" ? "on" : cleanableGroups.length === 0 ? "none" : ""} onClick={() => cleanableGroups.length > 0 && setTab("cleanable")}>
+                  {t("cleanable")}
+                  {freeable > 0 && <i className="num">{size(freeable)}</i>}
+                </span>
+                <span className={tab === "large" ? "on" : ""} onClick={() => setTab("large")}>
+                  {t("bigFiles")}
+                </span>
+                <span className={tab === "dupes" ? "on" : ""} onClick={() => setTab("dupes")}>
+                  {t("duplicates")}
+                  {dupesBytes !== null && dupesBytes > 0 && <i className="num">{size(dupesBytes)}</i>}
+                </span>
+              </div>
               <button className="btn icon" disabled={previous === null} title={t("back")} onClick={back}>
                 <Icon name="back" />
               </button>
@@ -567,12 +604,54 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
                   {t("unread")} {count(view.done.errors)}
                 </span>
               )}
-              {freeable > 0 && (
-                <span className="tag safe num link" onClick={() => setPanel("cleanable")}>
-                  {t("cleanable")} {size(freeable)}
-                </span>
-              )}
             </div>
+            {tab === "cleanable" && (
+              <div className="card found">
+                <div className="listact">
+                  <button className="btn pri" onClick={() => onClean(cleanableGroups[0]?.items[0].rule ?? null)}>
+                    <Icon name="clean" />
+                    {t("diskClean")}
+                  </button>
+                </div>
+                <div className="list">
+                  {cleanableGroups.map((group) => {
+                    const first = group.items[0];
+                    return (
+                      <div
+                        key={group.name}
+                        className="it go"
+                        onClick={() => {
+                          update({ dir: first.id, selected: null, history: [...(view.history ?? []), dir].slice(-50) });
+                          setTab("map");
+                        }}
+                      >
+                        <i className="dot dir" style={{ background: first.level === "safe" ? "var(--safe)" : "var(--warn)" }} />
+                        <div className="grow">
+                          <div className="nm">
+                            <span>{group.name}</span>
+                            {!first.whole && <span className="tag lock">{t("partly")}</span>}
+                          </div>
+                          <div className="path one">{group.items.length > 1 ? `${t("location")} ${count(group.items.length)}` : first.path}</div>
+                        </div>
+                        <b className="num">{size(group.size)}</b>
+                        <button
+                          className="btn icon ghost"
+                          title={t("diskClean")}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            onClean(first.rule);
+                          }}
+                        >
+                          <Icon name="clean" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} />}
+            {tab === "map" && (
             <div className="split">
               <div className="card stage">
                 <div className="stagebar">
@@ -656,47 +735,25 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
                   <span className={panel === "entries" ? "on" : ""} onClick={() => setPanel("entries")}>
                     {t("items")} {count(list?.total ?? 0)}
                   </span>
-                  <span className={panel === "cleanable" ? "on" : cleanableGroups.length === 0 ? "none" : ""} onClick={() => cleanableGroups.length > 0 && setPanel("cleanable")}>
-                    {t("cleanable")} {count(cleanableGroups.length)}
-                    {freeable > 0 && <i className="num">{size(freeable)}</i>}
+                  <span className={panel === "growth" ? "on" : ""} onClick={() => setPanel("growth")}>
+                    {t("grownSince")} {count(overview?.growth.length ?? 0)}
                   </span>
                 </div>
-                {panel === "cleanable" && (
-                  <div className="listact">
-                    <button className="btn pri" onClick={() => onClean(cleanableGroups[0]?.items[0].rule ?? null)}>
-                      <Icon name="clean" />
-                      {t("diskClean")}
-                    </button>
-                  </div>
-                )}
-                {panel === "cleanable" && (
+                {panel === "growth" && (
                   <div className="list">
-                    {cleanableGroups.map((group) => {
-                      const first = group.items[0];
-                      return (
-                        <div key={group.name} className="it go" onClick={() => update({ dir: first.id, selected: null })}>
-                          <i className="dot dir" style={{ background: first.level === "safe" ? "var(--safe)" : "var(--warn)" }} />
-                          <div className="grow">
-                            <div className="nm">
-                              <span>{group.name}</span>
-                              {!first.whole && <span className="tag lock">{t("partly")}</span>}
-                            </div>
-                            <div className="path one">{group.items.length > 1 ? `${t("location")} ${count(group.items.length)}` : first.path}</div>
+                    {overview?.previous_at == null && <div className="sub none">{t("noPrevious")}</div>}
+                    {overview?.previous_at != null && overview.growth.length === 0 && <div className="sub none">{t("noGrowth")}</div>}
+                    {overview?.growth.map((item) => (
+                      <div key={item.path} className="grown">
+                        <div className="grow">
+                          <div className="nm">{item.path.split("\\").slice(-2).join(" › ")}</div>
+                          <div className="path" title={item.path}>
+                            {item.path}
                           </div>
-                          <b className="num">{size(group.size)}</b>
-                          <button
-                            className="btn icon ghost"
-                            title={t("diskClean")}
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              onClean(first.rule);
-                            }}
-                          >
-                            <Icon name="clean" />
-                          </button>
                         </div>
-                      );
-                    })}
+                        <b className="num up">+{size(item.after - item.before)}</b>
+                      </div>
+                    ))}
                   </div>
                 )}
                 <div className="list" ref={rows} hidden={panel !== "entries"} onMouseLeave={() => setRowHover(null)}>
@@ -769,8 +826,21 @@ export function Analyze({ visible, jump, onStatus, backRef, onClean }: Props) {
                 )}
               </div>
             </div>
+            )}
           </>
         )}
+        {/* Kept mounted so that a comparison keeps reporting while something else is shown. */}
+        <div className="tabpane" hidden={!(ready && tab === "dupes")}>
+          <Dupes
+            visible={visible && ready && tab === "dupes"}
+            onScan={(target) => {
+              setRoot(target);
+              void start(target);
+            }}
+            onStatus={setDupesStatus}
+            onReclaimable={setDupesBytes}
+          />
+        </div>
       </div>
     </>
   );

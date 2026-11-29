@@ -55,6 +55,18 @@ pub(crate) fn environment() -> Env {
     Env::from_process()
 }
 
+/// The protected list for this computer. Besides what the environment
+/// names, it knows the synchronization folders registered with Windows.
+pub(crate) fn guard() -> Result<Guard, String> {
+    let mut guard = Guard::new(&environment(), &[])?;
+    #[cfg(feature = "lab")]
+    if crate::lab::sandbox_environment().is_some() {
+        return Ok(guard); // a made-up profile has nothing to do with this computer
+    }
+    guard.add_synced(&playvas_clear_core::sync_roots::registered());
+    Ok(guard)
+}
+
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
@@ -122,7 +134,7 @@ fn method_name(method: Method) -> &'static str {
 #[tauri::command(async)]
 pub fn cleanup_scan(state: State<'_, CleanupState>) -> Result<CleanScanDto, String> {
     let env = environment();
-    let guard = Guard::new(&env, &[])?;
+    let guard = guard()?;
     let rules = cleanup::builtin_rules();
     let findings = cleanup::find(&rules, &env, &guard, SystemTime::now());
     let running = process::running_names();
@@ -321,7 +333,7 @@ fn history_file(app: &AppHandle) -> Option<PathBuf> {
 /// Without a protected list nothing is judged safe to remove: the call then
 /// fails, releases the slot and removes nothing.
 pub(crate) fn spawn_removal(app: AppHandle, source: &'static str, progress: Arc<RemoveProgress>, work: impl FnOnce(&Guard, &RemoveProgress) -> Finished + Send + 'static) -> Result<(), String> {
-    let guard = match Guard::new(&environment(), &[]) {
+    let guard = match guard() {
         Ok(guard) => guard,
         Err(err) => {
             if let Ok(mut inner) = app.state::<CleanupState>().inner.lock() {

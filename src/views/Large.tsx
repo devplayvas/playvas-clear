@@ -1,21 +1,23 @@
 import { useEffect, useMemo, useState } from "react";
 import { backend } from "../api";
-import type { Drive, FoundFile, ScanDone } from "../api";
+import type { FoundFile } from "../api";
 import { Check } from "../Check";
 import { count, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
 import { PickBar } from "./PickBar";
-import { Method, RemoveDialog } from "./RemoveDialog";
+import { Marks, Method, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
 import { KIND_COLORS } from "./Treemap";
 
 const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocument", "kindArchive", "kindProgram", "kindSystem", "kindOther"];
 
 interface Props {
-  /** Starts a scan of a drive on the disk usage screen. */
-  onScan: (drive: string) => void;
+  /** The scanned drive, the generation of its scan, and the folder whose files are listed. */
+  drive: string;
+  scanId: number;
+  within: number;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
 }
@@ -27,10 +29,11 @@ export function day(seconds: number): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 
-export function Large({ onScan, onStatus }: Props) {
-  const [drives, setDrives] = useState<Drive[]>([]);
-  const [results, setResults] = useState<Record<string, ScanDone>>({});
-  const [root, setRoot] = useState<string | null>(null);
+/** Protected files stay; a file without a known date cannot be confirmed unchanged. */
+export const removable = (file: FoundFile) => !file.protected && file.modified > 0;
+
+/** The largest files at or below a folder of a scanned drive, with selection and removal. */
+export function Large({ drive, scanId, within, onStatus }: Props) {
   const [kind, setKind] = useState<number | null>(null);
   const [order, setOrder] = useState<"size" | "oldest">("size");
   const [files, setFiles] = useState<FoundFile[] | null>(null);
@@ -41,68 +44,21 @@ export function Large({ onScan, onStatus }: Props) {
   const [removals, setRemovals] = useState(0);
 
   useEffect(() => {
-    let active = true;
-    void backend.then(async (api) => {
-      const [found, stored] = await Promise.all([api.drives(), api.results()]);
-      if (!active) return;
-      const byDrive: Record<string, ScanDone> = {};
-      for (const done of stored) byDrive[done.drive] = done;
-      setDrives(found);
-      setResults(byDrive);
-      setRoot((current) => current ?? found.find((drive) => byDrive[drive.root])?.root ?? found[0]?.root ?? null);
-    });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const scanned = root ? results[root] : undefined;
-  const scanId = scanned?.generation ?? 0;
-  useEffect(() => {
     setFiles(null);
-    if (!root || !scanId) return;
     let active = true;
     void backend.then(async (api) => {
-      const found = await api.largeFiles(root, kind).catch(() => []);
+      const found = await api.largeFiles(drive, within, kind).catch(() => []);
       if (active) setFiles(found);
     });
     return () => {
       active = false;
     };
-  }, [root, scanId, kind, removals]);
+  }, [drive, scanId, within, kind, removals]);
 
-  // A selection belongs to one scan of one drive.
+  // A selection belongs to one scan of one drive and to the folder it was made in.
   useEffect(() => {
     setPicked(new Map());
-  }, [root, scanId, removals]);
-
-  /** Protected files stay; a file without a known date cannot be confirmed unchanged. */
-  const removable = (file: FoundFile) => !file.protected && file.modified > 0;
-  const toggle = (file: FoundFile) => {
-    if (!removable(file)) return;
-    setPicked((current) => {
-      const next = new Map(current);
-      if (!next.delete(file.id)) next.set(file.id, file);
-      return next;
-    });
-  };
-  const pickedBytes = useMemo(() => [...picked.values()].reduce((sum, file) => sum + file.size, 0), [picked]);
-  const review = () => {
-    if (!root || picked.size === 0) return;
-    const chosen = [...picked.values()].sort((a, b) => b.size - a.size);
-    setPlan({
-      source: "large",
-      bytes: pickedBytes,
-      figures: [{ value: count(chosen.length), label: t("files") }],
-      rows: chosen.map((file) => ({ key: String(file.id), name: file.name, note: file.folder, method: "recycle", size: file.size })),
-      start: (api) =>
-        api.filesRemove(
-          root,
-          scanId,
-          chosen.map((file) => file.id),
-        ),
-    });
-  };
+  }, [drive, scanId, within, removals]);
 
   const shown = useMemo(() => {
     if (!files || order === "size") return files ?? [];
@@ -112,103 +68,105 @@ export function Large({ onScan, onStatus }: Props) {
 
   useEffect(() => {
     onStatus(files ? [`${t("files")} ${count(files.length)}`, size(files.reduce((sum, file) => sum + file.size, 0))] : []);
-    return () => onStatus([]);
   }, [files, onStatus]);
+
+  const toggle = (file: FoundFile) => {
+    if (!removable(file)) return;
+    setPicked((current) => {
+      const next = new Map(current);
+      if (!next.delete(file.id)) next.set(file.id, file);
+      return next;
+    });
+  };
+  const chosen = useMemo(() => [...picked.values()].sort((a, b) => b.size - a.size), [picked]);
+  const pickedBytes = chosen.reduce((sum, file) => sum + file.size, 0);
+  const cautions = cautionsOf(chosen);
+  const review = () => {
+    if (chosen.length === 0) return;
+    setPlan({
+      source: "large",
+      bytes: pickedBytes,
+      figures: [{ value: count(chosen.length), label: t("files") }],
+      rows: chosen.map((file) => ({ key: String(file.id), name: file.name, note: file.folder, method: "recycle", size: file.size, synced: file.synced, document: file.document })),
+      cautions,
+      start: (api, confirmed) =>
+        api.filesRemove(
+          drive,
+          scanId,
+          chosen.map((file) => file.id),
+          confirmed,
+        ),
+    });
+  };
 
   return (
     <>
-      <div className="head">
-        <h1>{t("bigFiles")}</h1>
-        <span className="sp" />
-        <div className="seg">
-          {drives.map((item) => (
-            <span key={item.root} className={item.root === root ? "on" : ""} onClick={() => setRoot(item.root)}>
-              {item.root.replace(/\\$/, "")}
-              <i className={`state${results[item.root] ? " done" : ""}`} />
+      <div className="card found">
+        <div className="foundbar">
+          <div className="seg">
+            <span className={kind === null ? "on" : ""} onClick={() => setKind(null)}>
+              {t("all")}
             </span>
+            {KIND_NAMES.map((name, index) => (
+              <span key={name} className={kind === index ? "on" : ""} onClick={() => setKind(index)}>
+                <i className="dot" style={{ background: KIND_COLORS[index] }} />
+                {t(name)}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="lhead pick">
+          <span />
+          <span>{t("name")}</span>
+          <span className={`r sort${order === "oldest" ? " on" : ""}`} onClick={() => setOrder("oldest")}>
+            {t("modified")}
+          </span>
+          <span className={`r sort${order === "size" ? " on" : ""}`} onClick={() => setOrder("size")}>
+            {t("size")}
+          </span>
+          <span />
+        </div>
+        <div className="lbody">
+          {files && shown.length === 0 && <div className="sub none">{t("noFiles")}</div>}
+          {shown.map((file) => (
+            <div key={file.path} className={`lrow pick${picked.has(file.id) ? " on" : ""}`} onClick={() => toggle(file)}>
+              <Check state={picked.has(file.id)} disabled={!removable(file)} onChange={() => toggle(file)} />
+              <div className="who">
+                <i className="dot" style={{ background: KIND_COLORS[file.kind] }} />
+                <div className="grow">
+                  <div className="nm">
+                    <span title={file.name}>{file.name}</span>
+                    {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
+                  </div>
+                  <div className="path sub" title={file.folder}>
+                    {file.folder}
+                  </div>
+                </div>
+              </div>
+              <span className="num r sub">{day(file.modified)}</span>
+              <b className="num r">{size(file.size)}</b>
+              <button
+                className="btn icon ghost"
+                title={t("reveal")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void backend.then((api) => api.reveal(file.path));
+                }}
+              >
+                <Icon name="open" />
+              </button>
+            </div>
           ))}
         </div>
       </div>
-      <div className="cont">
-        {root && !scanned && (
-          <div className="card empty">
-            <button className="btn pri large" onClick={() => onScan(root)}>
-              <Icon name="scan" />
-              {t("scan")}
-            </button>
-          </div>
-        )}
-        {root && scanned && (
-          <div className="card found">
-            <div className="foundbar">
-              <div className="seg">
-                <span className={kind === null ? "on" : ""} onClick={() => setKind(null)}>
-                  {t("all")}
-                </span>
-                {KIND_NAMES.map((name, index) => (
-                  <span key={name} className={kind === index ? "on" : ""} onClick={() => setKind(index)}>
-                    <i className="dot" style={{ background: KIND_COLORS[index] }} />
-                    {t(name)}
-                  </span>
-                ))}
-              </div>
-            </div>
-            <div className="lhead pick">
-              <span />
-              <span>{t("name")}</span>
-              <span className={`r sort${order === "oldest" ? " on" : ""}`} onClick={() => setOrder("oldest")}>
-                {t("modified")}
-              </span>
-              <span className={`r sort${order === "size" ? " on" : ""}`} onClick={() => setOrder("size")}>
-                {t("size")}
-              </span>
-              <span />
-            </div>
-            <div className="lbody">
-              {files && shown.length === 0 && <div className="sub none">{t("noFiles")}</div>}
-              {shown.map((file) => (
-                <div key={file.path} className={`lrow pick${picked.has(file.id) ? " on" : ""}`} onClick={() => toggle(file)}>
-                  <Check state={picked.has(file.id)} disabled={!removable(file)} onChange={() => toggle(file)} />
-                  <div className="who">
-                    <i className="dot" style={{ background: KIND_COLORS[file.kind] }} />
-                    <div className="grow">
-                      <div className="nm">
-                        <span title={file.name}>{file.name}</span>
-                        {file.protected && <span className="tag lock">{t("adviceProtected")}</span>}
-                      </div>
-                      <div className="path sub" title={file.folder}>
-                        {file.folder}
-                      </div>
-                    </div>
-                  </div>
-                  <span className="num r sub">{day(file.modified)}</span>
-                  <b className="num r">{size(file.size)}</b>
-                  <button
-                    className="btn icon ghost"
-                    title={t("reveal")}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void backend.then((api) => api.reveal(file.path));
-                    }}
-                  >
-                    <Icon name="open" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-        {root && scanned && (
-          <PickBar
-            bytes={pickedBytes}
-            note={`${t("files")} ${count(picked.size)}`}
-            mark={<Method method="recycle" />}
-            empty={picked.size === 0}
-            onClear={() => setPicked(new Map())}
-            onReview={review}
-          />
-        )}
-      </div>
+      <PickBar
+        bytes={pickedBytes}
+        note={[`${t("files")} ${count(chosen.length)}`, ...cautions.map((caution) => `${t(caution.key === "synced" ? "synced" : "kindDocument")} ${count(caution.count)}`)].join(" · ")}
+        mark={<Method method="recycle" />}
+        empty={chosen.length === 0}
+        onClear={() => setPicked(new Map())}
+        onReview={review}
+      />
       {plan && (
         <RemoveDialog
           plan={plan}

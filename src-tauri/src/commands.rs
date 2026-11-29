@@ -36,7 +36,7 @@ pub(crate) struct Advisor {
 impl Advisor {
     fn new() -> Option<Advisor> {
         let env = crate::cleanup_cmd::environment();
-        let guard = Guard::new(&env, &[]).ok()?;
+        let guard = crate::cleanup_cmd::guard().ok()?;
         let rules = cleanup::builtin_rules();
         let roots = cleanup::roots(&rules, &env, &guard)
             .into_iter()
@@ -102,15 +102,20 @@ fn advise(advisor: Option<&Advisor>, path: &std::path::Path) -> AdviceDto {
         Verdict::PartlyCleanable(rule) => AdviceDto { level: "partly", reason: None, rule: Some(name(rule)), known },
         Verdict::Personal => AdviceDto { level: "personal", reason: None, rule: None, known },
         Verdict::Unknown => AdviceDto { level: "unknown", reason: None, rule: None, known },
+        // Synchronized folders hold personal files that can be removed from
+        // the lists after a separate confirmation, unless something else
+        // protects the entry.
+        Verdict::Protected(Reason::CloudSync) if advisor.guard.check_picked(path).is_ok() => AdviceDto { level: "personal", reason: Some("cloud"), rule: None, known },
         Verdict::Protected(reason) => AdviceDto {
             level: "protected",
-            reason: Some(match reason {
+            reason: Some(match advisor.guard.check_picked(path).err().filter(|_| reason == Reason::CloudSync).unwrap_or(reason) {
                 Reason::System => "system",
                 Reason::Programs => "programs",
                 Reason::UserFolder => "user_folder",
                 Reason::CloudSync => "cloud",
                 Reason::Credentials => "credentials",
                 Reason::DataStore => "data_store",
+                Reason::AppData => "app_data",
                 Reason::UserProtected => "user_protected",
                 Reason::DriveRoot => "drive_root",
                 Reason::Network => "network",

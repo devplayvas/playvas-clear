@@ -119,10 +119,19 @@ export async function runCommandSelftest(): Promise<boolean> {
     report.storedResults = (await api.results()).map((result) => result.drive);
 
     // Large files and duplicates of the scanned directory.
-    const largest = await api.largeFiles(directory, null);
+    const largest = await api.largeFiles(directory, 0, null);
     report.largest = largest.slice(0, 4).map((item) => `${item.name}: ${item.size}`);
     report.largestSorted = largest.every((item, index) => index === 0 || largest[index - 1].size >= item.size);
-    report.largestImages = (await api.largeFiles(directory, 1)).length;
+    report.largestImages = (await api.largeFiles(directory, 0, 1)).length;
+    // Limited to a folder, only what lies below it is listed.
+    const docs = list.entries.find((item) => item.dir && item.name === "docs");
+    if (docs) {
+      const inDocs = await api.largeFiles(directory, docs.id, null);
+      report.largestInDocs = inDocs.map((item) => item.name).sort();
+      report.largestInDocsOnly = inDocs.every((item) => item.folder.toLowerCase().includes("\\sample\\docs"));
+      report.largestWithinFile = await rejected(api.largeFiles(directory, largest[0].id, null));
+    }
+    report.documentsMarked = largest.filter((item) => item.document).map((item) => item.name).sort();
     let dupesProgress = 0;
     const stopDupes = await api.onDupesProgress(() => {
       dupesProgress += 1;
@@ -200,37 +209,62 @@ export async function runCommandSelftest(): Promise<boolean> {
       const other = largest.find((item) => item.name === "other.mp4");
       const aFolder = list.entries.find((item) => item.dir);
       if (!other || !aFolder) throw new Error("sample files are missing");
-      const large = await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id, other.id]));
+      const large = await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id, other.id], []));
       recycled.push(...large.items.flatMap((item) => item.paths));
       report.removeLarge = {
-        olderScan: await rejected(api.filesRemove(directory, done.generation + 1000, [other.id])),
-        folder: await rejected(api.filesRemove(directory, done.generation, [aFolder.id])),
-        unknownId: await rejected(api.filesRemove(directory, done.generation, [4_000_000_000])),
-        nothing: await rejected(api.filesRemove(directory, done.generation, [])),
+        olderScan: await rejected(api.filesRemove(directory, done.generation + 1000, [other.id], [])),
+        folder: await rejected(api.filesRemove(directory, done.generation, [aFolder.id], [])),
+        unknownId: await rejected(api.filesRemove(directory, done.generation, [4_000_000_000], [])),
+        nothing: await rejected(api.filesRemove(directory, done.generation, [], [])),
         result: { files: large.removed_files, bytes: large.removed_bytes, cancelled: large.cancelled, items: large.items.map((item) => `${item.rule}/${item.method}`) },
-        stillListed: (await api.largeFiles(directory, null)).some((item) => item.id === other.id),
+        stillListed: (await api.largeFiles(directory, 0, null)).some((item) => item.id === other.id),
         folderAfter: await names(`${base}\\docs\\deep`),
-        again: await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id])).then((result) => `${result.removed_files} removed, ${result.items[0]?.missing} missing`),
+        again: await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id], [])).then((result) => `${result.removed_files} removed, ${result.items[0]?.missing} missing`),
       };
 
       const group = dupes?.groups.findIndex((item) => item.files.some((file) => file.name === "video copy.mp4")) ?? -1;
       if (!dupes || group < 0) throw new Error("the sample duplicate was not found");
       const copy = dupes.groups[group].files.findIndex((file) => file.name === "video copy.mp4");
-      const everyCopy = await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: dupes.groups[group].files.map((_, at) => at) }]));
-      const copies = await removal(api, "dupes", () => api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }]));
+      const everyCopy = await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: dupes.groups[group].files.map((_, at) => at) }], []));
+      const copies = await removal(api, "dupes", () => api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }], []));
       recycled.push(...copies.items.flatMap((item) => item.paths));
       const afterCopies = await api.dupesResult();
       report.removeDupes = {
         everyCopy,
-        olderResult: await rejected(api.dupesRemove(dupes.generation + 1000, dupes.revision, [{ group, files: [copy] }])),
-        unknownGroup: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group: 99, files: [0] }])),
+        olderResult: await rejected(api.dupesRemove(dupes.generation + 1000, dupes.revision, [{ group, files: [copy] }], [])),
+        unknownGroup: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group: 99, files: [0] }], [])),
         result: { files: copies.removed_files, bytes: copies.removed_bytes },
         revisions: [dupes.revision, afterCopies?.revision],
-        oldRevision: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }])),
+        oldRevision: await rejected(api.dupesRemove(dupes.generation, dupes.revision, [{ group, files: [copy] }], [])),
         groupsAfter: afterCopies?.total_groups,
         reclaimableAfter: afterCopies?.reclaimable,
         docsAfter: await names(`${base}\\docs`),
         topAfter: (await names(base)).includes("video.mp4"),
+      };
+
+      // A document and a file in a synchronized folder are only removed
+      // when the request says that each kind was confirmed. The profile is
+      // scanned as a location of its own for this.
+      const note = largest.find((item) => item.name === "note.pdf");
+      if (!note) throw new Error("the sample document is missing");
+      const unconfirmedDocument = await rejected(api.filesRemove(directory, done.generation, [note.id], ["synced"]));
+      const document = await removal(api, "large", () => api.filesRemove(directory, done.generation, [note.id], ["documents"]));
+      recycled.push(...document.items.flatMap((item) => item.paths));
+      const profileScan = await new Promise<ScanDone>((resolve) => {
+        void api.onDone((event) => event.drive === sandbox && resolve(event)).then(() => api.scanStart(sandbox));
+      });
+      const cloudFile = (await api.largeFiles(sandbox, 0, null)).find((item) => item.name === "family.mp4");
+      if (!cloudFile) throw new Error("the sample synchronized file is missing");
+      const unconfirmedSynced = await rejected(api.filesRemove(sandbox, profileScan.generation, [cloudFile.id], ["documents"]));
+      const synced = await removal(api, "large", () => api.filesRemove(sandbox, profileScan.generation, [cloudFile.id], ["synced"]));
+      recycled.push(...synced.items.flatMap((item) => item.paths));
+      report.cautions = {
+        documentMarked: note.document && !note.synced,
+        unconfirmedDocument,
+        documentRemoved: document.removed_files,
+        syncedMarked: cloudFile.synced && !cloudFile.protected,
+        unconfirmedSynced,
+        syncedRemoved: synced.removed_files,
       };
 
       // Disk cleanup against the made-up profile.
@@ -278,10 +312,11 @@ export async function runCommandSelftest(): Promise<boolean> {
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
 /**
- * Drives the real user interface: selects the drive, presses the scan
- * button and follows the screen until the result is shown. A heartbeat is
- * written while it runs, so a user interface that stops responding leaves a
- * trace of where it stopped.
+ * Drives the real user interface on a real drive, reading only: scans the
+ * drive from its card, walks through the tabs of the result and visits the
+ * other screens. The one confirmation window it opens is cancelled. A
+ * heartbeat is written while it runs, so a user interface that stops
+ * responding leaves a trace of where it stopped.
  */
 export async function runUiSelftest(): Promise<void> {
   const { invoke } = await import("@tauri-apps/api/core");
@@ -291,7 +326,9 @@ export async function runUiSelftest(): Promise<void> {
   const errors: string[] = [];
   window.addEventListener("error", (event) => errors.push(`error: ${event.message}`));
   window.addEventListener("unhandledrejection", (event) => errors.push(`rejection: ${String(event.reason)}`));
-  const text = (selector: string) => document.querySelector(selector)?.textContent?.replace(/\s+/g, " ").trim() ?? "";
+  const flat = (element: Element | null | undefined) => (element?.textContent ?? "").replace(/\s+/g, " ").trim();
+  const text = (selector: string) => flat(document.querySelector(selector));
+  const all = (selector: string) => [...document.querySelectorAll(selector)];
   const beat = (note: string) => void invoke("selftest_beat", { line: `${seconds()}s ${note}` });
   const waitFor = async (selector: string, limit: number) => {
     const deadline = performance.now() + limit;
@@ -306,26 +343,30 @@ export async function runUiSelftest(): Promise<void> {
     element.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     return true;
   };
-
-  const menu = (...labels: string[]) => [...document.querySelectorAll(".side a")].find((element) => labels.some((label) => element.textContent?.includes(label)));
+  const menu = (...labels: string[]) => all(".side a").find((element) => labels.some((label) => element.textContent?.includes(label)));
+  const tab = (index: number) => all(".bigtabs > span")[index];
+  const folderRow = () => all(".list:not([hidden]) .it").find((row) => row.querySelector(".dot.dir"));
+  const back = () => {
+    for (const type of ["mousedown", "mouseup"]) window.dispatchEvent(new MouseEvent(type, { button: 3, bubbles: true, cancelable: true }));
+  };
   const report: Record<string, unknown> = { mode: "ui", drive };
-  const pulse = setInterval(() => beat(`alive | ${text(".scanning") || text(".crumbrow").slice(0, 80) || "idle"}`), 500);
+  const pulse = setInterval(() => beat(`alive | ${text(".mini .scanning") || text(".crumb").slice(0, 80) || "idle"}`), 500);
   try {
-    report.homeShown = await waitFor(".home .mini", 10_000);
+    // The first screen: one card per drive, each with its own scan button.
+    report.cardsShown = await waitFor(".drives .mini", 10_000);
     report.titleBar = Boolean(document.querySelector(".tbar"));
-    report.homeDriveButtons = document.querySelectorAll(".home .mini .btn.compact").length;
-    press(menu("용량 분석", "Disk usage"));
-    report.overviewShown = await waitFor(".drivecard", 10_000);
-    const tab = [...document.querySelectorAll(".seg span")].find((element) => element.textContent?.startsWith(drive.replace(/\\$/, "")));
-    report.driveTabPressed = press(tab);
-    await pause(200);
-    report.scanPressed = press(document.querySelector(".btn.pri.large"));
+    report.menu = all(".side a").map(flat);
+    report.firstScreen = text(".side a.on");
+    report.cards = all(".drives .mini").length;
+    const letter = drive.replace(/\\$/, "");
+    const card = all(".drives .mini").find((element) => element.textContent?.includes(`(${letter})`));
+    report.scanPressed = press(card?.querySelector(".btn.compact"));
     beat("scan pressed");
 
     const samples = new Set<string>();
     const deadline = performance.now() + 150_000;
     while (performance.now() < deadline && !document.querySelector(".treemap canvas")) {
-      const line = text(".scanning");
+      const line = text(".mini .scanning");
       if (line) samples.add(line);
       await pause(50);
     }
@@ -337,27 +378,24 @@ export async function runUiSelftest(): Promise<void> {
 
     if (report.resultShown) {
       await pause(600);
+      report.tabs = all(".bigtabs > span").map(flat);
       report.crumbs = text(".crumb");
       report.summary = text(".crumbrow .tag");
-      report.rows = document.querySelectorAll(".list .it").length;
-      report.unreadableRows = document.querySelectorAll(".list .it .tag.lock").length;
+      report.usage = text(".usage");
+      report.rows = all(".list:not([hidden]) .it").length;
+      report.unreadableRows = all(".list:not([hidden]) .it .tag.lock").length;
       const canvas = document.querySelector<HTMLCanvasElement>(".treemap canvas");
       report.canvas = canvas ? [canvas.width, canvas.height] : null;
 
-      const firstFolder = [...document.querySelectorAll(".list .it")].find((row) => row.querySelector(".dot.dir"));
+      const firstFolder = folderRow();
       press(firstFolder);
       await pause(200);
       report.rowSelected = Boolean(document.querySelector(".list .it.on"));
       report.detail = text(".info .nm");
-      report.pickedInPath = [...document.querySelectorAll(".crumb .picked")].map((element) => element.textContent ?? "");
-      report.listHeaderWhileSelected = text(".side2 .hd b");
+      report.pickedInPath = all(".crumb .picked").map((element) => element.textContent ?? "");
       firstFolder?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
       await pause(500);
       report.crumbsAfterOpen = text(".crumb");
-      report.rowsAfterOpen = document.querySelectorAll(".list .it").length;
-      press(document.querySelector(".btn.icon"));
-      await pause(400);
-      report.crumbsAfterUp = text(".crumb");
 
       // Advice for well-known entries and the folders cleanup rules cover.
       const api = await backend;
@@ -368,144 +406,162 @@ export async function runUiSelftest(): Promise<void> {
       }
       report.advice = advised;
       const cleanable = await api.cleanable(drive, 0);
-      report.cleanable = cleanable.map((item) => `${item.name.en}${item.whole ? "" : " (partly)"}: ${Math.round(item.size / 1048576)} MB`);
-      report.cleanableChip = text(".crumbrow .tag.safe");
-      // Narrowed to a folder, the result is a subset of that of the drive.
-      const users = (await api.children(drive, 0, 40)).entries.find((item) => item.name.toLowerCase() === "users");
-      if (users) {
-        const inside = await api.cleanable(drive, users.id);
-        report.cleanableInUsers = inside.length;
-        report.cleanableNarrowed = inside.length <= cleanable.length && inside.every((item) => cleanable.some((all) => all.id === item.id));
+      report.cleanable = cleanable.length;
+      report.cleanableMegabytes = Math.round(cleanable.reduce((sum, item) => sum + item.size, 0) / 1048576);
+
+      // The back button of the mouse steps back through the folders of
+      // this screen and never changes the screen.
+      press(all(".crumb span")[0]);
+      await pause(400);
+      const top = text(".crumb");
+      const trail = [top];
+      for (let level = 0; level < 3; level += 1) {
+        const folder = folderRow();
+        if (!folder) break;
+        folder.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+        await pause(350);
+        trail.push(text(".crumb"));
       }
-      const colour = [...document.querySelectorAll(".stagebar .seg")].pop()?.querySelectorAll("span")[1];
+      const steps = trail.length - 1;
+      const returned: string[] = [];
+      for (let step = 0; step < steps + 2; step += 1) {
+        back();
+        await pause(300);
+        returned.push(text(".crumb"));
+      }
+      report.backTrail = { entered: trail, returned };
+      report.backRetraced = returned.slice(0, steps).every((crumb, index) => crumb === trail[steps - 1 - index]);
+      report.backStayedOnScreen = text(".side a.on") === report.firstScreen && Boolean(document.querySelector(".treemap canvas"));
+
+      // The views of the map and the legend of its colours.
+      const colour = all(".stagebar .seg").pop()?.querySelectorAll("span")[1];
       press(colour);
       await pause(300);
-      report.ageLegend = document.querySelectorAll(".ages i").length;
-      press([...document.querySelectorAll(".stagebar .seg")].pop()?.querySelectorAll("span")[0]);
-      const modified = (await api.children(drive, 0, 40)).entries.map((item) => item.modified);
-      report.modifiedKnown = `${modified.filter((value) => value > 0).length}/${modified.length}`;
-      report.usage = text(".usage");
-      press([...document.querySelectorAll(".stagebar .seg span")][1]);
-      report.tableShown = await waitFor(".frow", 5_000);
-      report.tableRows = document.querySelectorAll(".frow").length;
-      press([...document.querySelectorAll(".stagebar .seg span")][2]);
-      report.kindRows = (await waitFor(".kindrow", 5_000)) ? document.querySelectorAll(".kindrow").length : 0;
-      press([...document.querySelectorAll(".stagebar .seg span")][0]);
+      report.legendEntries = all(".stagefoot span").length;
+      press(all(".stagebar .seg").pop()?.querySelectorAll("span")[0]);
+      press(all(".stagebar .seg span")[1]);
+      report.tableRows = (await waitFor(".frow", 5_000)) ? all(".frow").length : 0;
+      press(all(".stagebar .seg span")[2]);
+      report.kindRows = (await waitFor(".kindrow", 5_000)) ? all(".kindrow").length : 0;
+      press(all(".stagebar .seg span")[0]);
+      await pause(300);
+      press(all(".side2 .tabs span")[1]);
+      await pause(200);
+      report.growthPanel = flat(document.querySelector(".side2 .list:not([hidden])")).slice(0, 160);
+      press(all(".side2 .tabs span")[0]);
       await pause(300);
 
       // A deep path must not push the rest of the row around.
-      const rowHeight = () => Math.round(document.querySelector(".crumbrow")?.getBoundingClientRect().height ?? 0);
-      const shallowRow = rowHeight();
+      const rowBox = () => {
+        const row = document.querySelector(".crumbrow");
+        return row ? [Math.round(row.getBoundingClientRect().height), row.scrollWidth > row.clientWidth + 1] : null;
+      };
+      const shallowRow = rowBox();
       for (let level = 0; level < 7; level += 1) {
-        const folder = [...document.querySelectorAll(".list:not([hidden]) .it")].find((row) => row.querySelector(".dot.dir"));
+        const folder = folderRow();
         if (!folder) break;
         folder.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
         await pause(350);
       }
-      report.deepCrumbs = [...document.querySelectorAll(".crumb span")].map((element) => element.textContent ?? "");
-      report.rowHeights = [shallowRow, rowHeight()];
+      report.deepCrumbs = all(".crumb span").map((element) => element.textContent ?? "");
+      report.rowBoxes = [shallowRow, rowBox()];
       report.overflowing = document.documentElement.scrollWidth > window.innerWidth;
       report.statusBar = text(".statusbar");
-      for (let step = 0; step < 3; step += 1) {
-        press(document.querySelector(".crumbrow .btn.icon"));
-        await pause(250);
-      }
-      report.crumbsAfterBackThrice = text(".crumb");
 
-      // Home and back: the result must still be there.
-      press(menu("홈", "Home"));
-      report.homeAfterScan = await waitFor(".home .pair", 8_000);
-      await pause(400);
-      report.homeTopFolders = [...document.querySelectorAll(".home .cul .path")].map((element) => element.textContent ?? "");
-      report.homeGrowth = text(".home .pair .box:nth-child(2)").slice(0, 200);
-      report.homeLegend = document.querySelectorAll(".home .legend span").length;
-      press(document.querySelector(".home .cul"));
-      await waitFor(".treemap canvas", 5_000);
-      await pause(400);
-      report.crumbsAfterHomeJump = text(".crumb");
-      press(menu("홈", "Home"));
+      // Large files of the folder that is shown, then of the whole drive.
+      press(tab(2));
+      await waitFor(".lrow.pick, .lbody .none", 8_000);
       await pause(300);
-      press(menu("용량 분석", "Disk usage"));
-      await pause(400);
-      report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".treemap canvas")) && text(".crumb") === report.crumbsAfterHomeJump;
-    }
-    if (report.resultShown) {
-      // Large files, duplicates, and the back button of the mouse.
-      press(menu("큰 파일", "Large files"));
-      report.largeRows = (await waitFor(".lrow", 8_000)) ? document.querySelectorAll(".lrow").length : 0;
+      report.largeInFolder = { rows: all(".lrow.pick").length, crumb: text(".crumb .cur"), status: text(".statusbar") };
+      press(tab(0));
       await pause(200);
-      report.largeFirst = text(".lrow .nm") + " | " + text(".lrow b.num");
+      press(all(".crumb span")[0]);
+      await pause(400);
+      press(tab(2));
+      report.largeRows = (await waitFor(".lrow.pick", 8_000)) ? all(".lrow.pick").length : 0;
+      await pause(300);
+      report.largeFirst = `${text(".lrow .nm")} | ${text(".lrow b.num")}`;
       report.largeStatus = text(".statusbar");
-      press(menu("중복 파일", "Duplicates"));
-      await pause(500);
-      const shown = () => document.querySelector(".screen:not([hidden])");
-      press([...(shown()?.querySelectorAll(".foundbar .seg span") ?? [])][2]); // 100 MB or more
-      await pause(100);
-      report.dupesStarted = press(shown()?.querySelector(".head .btn.pri"));
-      beat("duplicates started");
-      const comparing = new Set<string>();
-      const limit = performance.now() + 45_000;
-      while (performance.now() < limit && !shown()?.querySelector(".group") && !shown()?.querySelector(".lbody .none")) {
-        const line = (shown()?.querySelector(".comparing")?.textContent ?? "").replace(/\s+/g, " ").trim();
-        if (line) comparing.add(line);
-        await pause(100);
-      }
-      report.dupesProgressTexts = comparing.size;
-      report.dupesLastProgress = [...comparing].pop() ?? "";
-      report.dupesFinished = Boolean(shown()?.querySelector(".group") || shown()?.querySelector(".lbody .none"));
-      if (report.dupesFinished) {
-        report.dupesGroupsShown = shown()?.querySelectorAll(".group").length ?? 0;
-        report.dupesHead = text(".screen:not([hidden]) .usage");
-        report.dupesFirstGroup = (shown()?.querySelector(".ghead")?.textContent ?? "").replace(/\s+/g, " ").trim();
-        report.dupesStatus = text(".statusbar");
+      report.largeMarks = { protected: all(".lrow .tag.lock").length, synced: all(".lrow .tag.p").length, documents: all(".lrow .tag.warn").length, checkable: all(".lrow.pick .chk:not(:disabled)").length };
+      report.largeChecked = all(".lrow.pick .chk:checked").length;
+
+      // Cleanable folders, and the way to the disk cleanup screen. What
+      // that screen lists is real: the confirmation window is cancelled.
+      if (press(all(".bigtabs > span:not(.none)").find((element) => element === tab(1)))) {
+        report.cleanableTab = (await waitFor(".listact", 3_000)) ? all(".it.go").length : 0;
+        press(document.querySelector(".listact .btn"));
       } else {
-        press(shown()?.querySelector(".head .btn"));
-        await pause(1_500);
-        report.dupesCancelled = !shown()?.querySelector(".comparing");
+        press(menu("디스크 정리", "Disk cleanup"));
       }
-      // The folder organizer is only opened and read here: its folders are real.
-      press(menu("폴더 정리", "Organize"));
-      report.organizerShown = await waitFor(".screen:not([hidden]) .opane .crumb span", 8_000);
-      await pause(800);
-      report.organizerPanes = [...(shown()?.querySelectorAll(".opane .crumb") ?? [])].map((element) => [...element.querySelectorAll("span")].map((part) => part.textContent ?? "").join(" > "));
-      report.organizerCounts = [...(shown()?.querySelectorAll(".opane .ofoot") ?? [])].map((element) => (element.textContent ?? "").replace(/\s+/g, " ").trim());
-      report.organizerTree = [...(shown()?.querySelectorAll(".otree .tnode") ?? [])].map((element) => element.textContent ?? "");
-      report.organizerFoot = (shown()?.querySelector(".orgfoot")?.textContent ?? "").replace(/\s+/g, " ").trim();
-      // Disk cleanup and history are only opened and read here: what the
-      // cleanup screen lists is real. The confirmation window is cancelled.
-      press(menu("디스크 정리", "Disk cleanup"));
+      const shown = () => document.querySelector(".screen:not([hidden])");
       const cleanShown = await waitFor(".screen:not([hidden]) .crow, .screen:not([hidden]) .empty", 30_000);
       await pause(300);
       report.clean = {
         shown: cleanShown,
-        rows: [...(shown()?.querySelectorAll(".crow") ?? [])].map((row) => (row.textContent ?? "").replace(/\s+/g, " ").trim()),
+        screen: text(".side a.on"),
+        rows: [...(shown()?.querySelectorAll(".crow") ?? [])].map(flat),
         checked: shown()?.querySelectorAll(".crow .chk:checked").length ?? 0,
         reviewChecked: [...(shown()?.querySelectorAll(".group") ?? [])].filter((group) => group.querySelector(".ghead .tag.warn")).reduce((sum, group) => sum + group.querySelectorAll(".chk:checked").length, 0),
-        selection: (shown()?.querySelector(".pickbar")?.textContent ?? "").replace(/\s+/g, " ").trim(),
+        selection: flat(shown()?.querySelector(".pickbar")),
         status: text(".statusbar"),
       };
       if (press(shown()?.querySelector(".pickbar .btn.review:not(:disabled)"))) {
         await waitFor(".removal", 3_000);
-        report.cleanConfirm = { focus: document.activeElement?.textContent ?? "", figures: text(".removal .figures"), rows: document.querySelectorAll(".removal .planrow").length };
-        press(document.activeElement);
+        report.cleanConfirm = { focus: document.activeElement?.textContent ?? "", figures: text(".removal .figures"), rows: all(".removal .planrow").length };
+        // Only the button that cancels is ever pressed here.
+        const cancel = all(".removal .askbtns .btn").find((button) => !button.classList.contains("pri"));
+        press(cancel);
         await pause(200);
         report.cleanConfirmCancelled = !document.querySelector(".removal");
       }
+
+      // Duplicates of the scanned drive.
+      press(menu("용량 분석", "Disk usage"));
+      await pause(300);
+      report.resultKeptAfterOtherScreen = Boolean(document.querySelector(".bigtabs"));
+      press(tab(3));
+      await pause(400);
+      const pane = () => document.querySelector(".tabpane:not([hidden])");
+      press(pane()?.querySelectorAll(".foundbar .seg")[1]?.querySelectorAll("span")[2]); // 100 MB or more
+      await pause(100);
+      report.dupesStarted = press(pane()?.querySelector(".btn.compare"));
+      beat("duplicates started");
+      const comparing = new Set<string>();
+      const limit = performance.now() + 45_000;
+      while (performance.now() < limit && !pane()?.querySelector(".group") && !pane()?.querySelector(".lbody .none")) {
+        const line = flat(pane()?.querySelector(".comparing"));
+        if (line) comparing.add(line);
+        await pause(100);
+      }
+      report.dupesProgressTexts = comparing.size;
+      report.dupesFinished = Boolean(pane()?.querySelector(".group") || pane()?.querySelector(".lbody .none"));
+      if (report.dupesFinished) {
+        report.dupesGroupsShown = pane()?.querySelectorAll(".group").length ?? 0;
+        report.dupesTab = flat(tab(3));
+        report.dupesFirstGroup = flat(pane()?.querySelector(".ghead"));
+        report.dupesChecked = pane()?.querySelectorAll(".chk:checked").length ?? 0;
+        report.dupesStatus = text(".statusbar");
+      } else {
+        press(pane()?.querySelector(".btn.compare"));
+        await pause(1_500);
+        report.dupesCancelled = !pane()?.querySelector(".comparing");
+      }
+
+      // History and the folder organizer are only opened and read.
       press(menu("기록", "History"));
       report.historyShown = await waitFor(".screen:not([hidden]) .lhead.hist", 5_000);
       report.historyRows = shown()?.querySelectorAll(".lrow.hist").length ?? 0;
-      press(menu("중복 파일", "Duplicates"));
+      press(menu("폴더 정리", "Organize"));
+      report.organizerShown = await waitFor(".screen:not([hidden]) .opane .crumb span", 8_000);
+      await pause(800);
+      report.organizerPanes = [...(shown()?.querySelectorAll(".opane .crumb") ?? [])].map((element) => [...element.querySelectorAll("span")].map((part) => part.textContent ?? "").join(" > "));
+      report.organizerTree = [...(shown()?.querySelectorAll(".otree .tnode") ?? [])].map((element) => element.textContent ?? "").length;
+      // On a screen without folders to step back through, the back button does nothing.
+      press(menu("기록", "History"));
+      await pause(200);
+      back();
       await pause(300);
-      const back = () => {
-        for (const type of ["mousedown", "mouseup"]) window.dispatchEvent(new MouseEvent(type, { button: 3, bubbles: true, cancelable: true }));
-      };
-      const screens: string[] = [];
-      for (let step = 0; step < 3; step += 1) {
-        back();
-        await pause(300);
-        screens.push(text(".side a.on"));
-      }
-      report.backButtonTrail = screens;
+      report.backOnHistory = text(".side a.on");
     }
     report.ok = Boolean(report.resultShown);
   } catch (error) {
@@ -549,7 +605,7 @@ export async function runCleanSelftest(): Promise<void> {
   const rows = () => [...(shown()?.querySelectorAll(".crow") ?? [])].map(flat);
   try {
     if (!sandbox) throw new Error("no made-up profile; nothing was touched");
-    await waitFor(".home", 10_000);
+    await waitFor(".drives .mini", 10_000);
     press(menu("디스크 정리", "Disk cleanup"));
     report.listShown = await waitFor(".screen:not([hidden]) .crow", 30_000);
     await pause(300);

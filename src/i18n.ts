@@ -146,6 +146,7 @@ const ko = {
   reasonCloud: "클라우드 동기화",
   reasonCredentials: "로그인 · 인증 정보",
   reasonDataStore: "가상 디스크 · 메일 보관",
+  reasonAppData: "프로그램 자료",
   reasonUserProtected: "보호 폴더",
   reasonDriveRoot: "드라이브",
   reasonNetwork: "네트워크 위치",
@@ -209,6 +210,9 @@ const ko = {
   keepManual: "직접 선택",
   keepOldest: "가장 오래된 것",
   keepNewest: "가장 최근 것",
+  tabMap: "지도",
+  synced: "동기화",
+  syncedNote: "다른 기기에서도 삭제",
 };
 
 const en: typeof ko = {
@@ -359,6 +363,7 @@ const en: typeof ko = {
   reasonCloud: "Cloud-synchronized",
   reasonCredentials: "Sign-in data",
   reasonDataStore: "Virtual disk or mail archive",
+  reasonAppData: "Program data",
   reasonUserProtected: "Protected folder",
   reasonDriveRoot: "Drive",
   reasonNetwork: "Network location",
@@ -422,6 +427,9 @@ const en: typeof ko = {
   keepManual: "Manual",
   keepOldest: "Oldest",
   keepNewest: "Newest",
+  tabMap: "Map",
+  synced: "Synced",
+  syncedNote: "Removed on other devices too",
 };
 
 export type TextKey = keyof typeof ko;

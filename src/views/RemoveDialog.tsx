@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Backend, RemoveResult, RemoveSource, RemovedItem } from "../api";
+import type { Backend, FoundFile, RemoveResult, RemoveSource, RemovedItem } from "../api";
+import { Check } from "../Check";
 import { count, percent, size } from "../format";
 import { localized, t } from "../i18n";
 
@@ -10,6 +11,15 @@ export interface RemoveRow {
   note?: string;
   method: "delete" | "recycle";
   size: number;
+  synced?: boolean;
+  document?: boolean;
+}
+
+/** A kind of file the user has to confirm separately before it is removed. */
+export interface Caution {
+  key: "synced" | "documents";
+  count: number;
+  note: string;
 }
 
 /** What is about to be removed, as the confirmation window lists it. */
@@ -19,8 +29,31 @@ export interface RemovePlan {
   /** The figures above the list, e.g. the number of items and of files. */
   figures: { value: string; label: string }[];
   rows: RemoveRow[];
-  /** Asks the core to start; the outcome arrives as an event. */
-  start: (api: Backend) => Promise<void>;
+  /** Each of these has to be ticked before the removal can start. */
+  cautions?: Caution[];
+  /** Asks the core to start, naming what was confirmed; the outcome arrives as an event. */
+  start: (api: Backend, confirmed: string[]) => Promise<void>;
+}
+
+/** Marks a file in a synchronized folder and a document. */
+export function Marks({ synced, document }: { synced?: boolean; document?: boolean }) {
+  return (
+    <>
+      {synced && <span className="tag p">{t("synced")}</span>}
+      {document && <span className="tag warn">{t("kindDocument")}</span>}
+    </>
+  );
+}
+
+/** What has to be confirmed separately for a selection of files. */
+export function cautionsOf(files: FoundFile[]): Caution[] {
+  const synced = files.filter((file) => file.synced);
+  const documents = files.filter((file) => file.document);
+  const names = (list: FoundFile[]) => list.slice(0, 2).map((file) => file.name).join(" · ") + (list.length > 2 ? ` ${t("more")} ${count(list.length - 2)}` : "");
+  const found: Caution[] = [];
+  if (synced.length > 0) found.push({ key: "synced", count: synced.length, note: t("syncedNote") });
+  if (documents.length > 0) found.push({ key: "documents", count: documents.length, note: names(documents) });
+  return found;
 }
 
 interface Props {
@@ -93,6 +126,10 @@ export function RemoveDialog({ plan, onClose }: Props) {
   // True from the moment the removal is requested until its result arrives.
   // Events outside that span belong to nothing this window started.
   const running = useRef(false);
+  /** The cautions the user ticked. */
+  const [confirmed, setConfirmed] = useState<string[]>([]);
+  const cautions = plan.cautions ?? [];
+  const cleared = cautions.every((caution) => confirmed.includes(caution.key));
   const listening = useRef<Promise<void> | null>(null);
   const source = plan.source;
 
@@ -136,12 +173,12 @@ export function RemoveDialog({ plan, onClose }: Props) {
   }, []);
 
   const run = async () => {
-    if (running.current) return;
+    if (running.current || !cleared) return;
     running.current = true;
     setStage("running");
     try {
       await listening.current;
-      await plan.start(await backend);
+      await plan.start(await backend, confirmed);
     } catch {
       running.current = false;
       setStage("failed");
@@ -178,6 +215,7 @@ export function RemoveDialog({ plan, onClose }: Props) {
                 <div key={row.key} className="planrow">
                   <div className="who">
                     <b title={row.name}>{row.name}</b>
+                    <Marks synced={row.synced} document={row.document} />
                     {row.note && (
                       <span className="sub" title={row.note}>
                         {row.note}
@@ -190,11 +228,31 @@ export function RemoveDialog({ plan, onClose }: Props) {
               ))}
             </div>
             {source === "cleanup" && permanent && <div className="assure">{t("notIncluded")}</div>}
+            {cautions.map((caution) => {
+              const on = confirmed.includes(caution.key);
+              const flip = () => setConfirmed((current) => (on ? current.filter((key) => key !== caution.key) : [...current, caution.key]));
+              return (
+                <div key={caution.key} className="caution" onClick={flip}>
+                  <Check state={on} onChange={flip} />
+                  <span className={`tag ${caution.key === "synced" ? "p" : "warn"} num`}>
+                    {t(caution.key === "synced" ? "synced" : "kindDocument")} {count(caution.count)}
+                  </span>
+                  <span className="fit" title={caution.note}>
+                    {caution.note}
+                  </span>
+                </div>
+              );
+            })}
             <div className="askbtns">
+              {cautions.length > 0 && (
+                <span className="sub num pending">
+                  {t("adviceReview")} {count(cautions.filter((caution) => confirmed.includes(caution.key)).length)} / {count(cautions.length)}
+                </span>
+              )}
               <button className="btn" autoFocus onClick={close}>
                 {t("cancel")}
               </button>
-              <button className="btn pri" onClick={() => void run()}>
+              <button className="btn pri" disabled={!cleared} onClick={() => void run()}>
                 {size(plan.bytes)} {t("remove")}
               </button>
             </div>

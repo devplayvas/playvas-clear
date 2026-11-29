@@ -481,3 +481,29 @@ input.addr { border: 1px solid var(--p); background: var(--panel); color: var(--
 @media (max-width: 1150px) {
   .split.clean { grid-template-columns: minmax(0, 1fr) 320px; }
 }
+
+/* One screen for a drive: tabs for the map and the lists made from its scan */
+.bigtabs { display: flex; align-items: stretch; flex: none; margin-right: 6px; align-self: stretch; }
+.bigtabs > span { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; font-weight: 700; font-size: 14px; color: var(--sub); border-bottom: 2.5px solid transparent; white-space: nowrap; }
+.bigtabs > span.on { color: var(--p); border-bottom-color: var(--p); }
+.bigtabs > span:not(.on):not(.none):hover { color: var(--ink); }
+.bigtabs > span.none { opacity: 0.4; }
+.bigtabs > span i { font-style: normal; font-size: 11.5px; border-radius: 99px; padding: 0 7px; background: var(--safe-bg); color: var(--safe); }
+.crumbrow { border-bottom: 1px solid var(--line); min-height: 40px; }
+.tabpane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 14px; }
+.tabpane[hidden] { display: none; }
+.mini .legend.scanning { margin: 0; padding: 0; border: 0; gap: 10px; color: var(--ink); }
+.foundbar .btn.compare { height: 30px; flex: none; }
+.foundbar > .sub { flex: none; }
+.foundbar > .sub.fit { flex: 0 1 auto; }
+.lrow .nm .tag, .planrow .who .tag { font-size: 10.5px; padding: 0 6px; flex: none; }
+/* What has to be confirmed separately in the removal window */
+.caution { display: flex; align-items: center; gap: 10px; margin-top: 8px; padding: 10px 12px; border-radius: 9px; background: var(--warn-bg); color: var(--warn); font-weight: 600; font-size: 13px; flex: none; min-width: 0; }
+.caution .tag { flex: none; background: var(--panel); }
+.planrows + .caution, .assure + .caution { margin-top: 12px; }
+.askbtns .pending { margin-right: auto; align-self: center; font-size: 12.5px; }
+@media (max-width: 1150px) {
+  .bigtabs > span { padding: 0 9px; }
+  .bigtabs > span i { display: none; }
+  .crumbrow > .tag.lock { display: none; }
+}

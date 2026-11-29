@@ -46,6 +46,10 @@ function build() {
   const documents = add(me, "Documents", 0, 7, true);
   add(documents, "카카오톡 받은 파일.zip", 6.5, 4);
   add(documents, "보고서.hwpx", 1.9, 3);
+  add(documents, "회계 자료 2019-2025.xlsx", 2.3, 3);
+  const cloud = add(me, "OneDrive", 0, 7, true);
+  add(cloud, "가족 영상 원본.mp4", 8.4, 0);
+  add(cloud, "프로젝트 백업.7z", 4.4, 4);
   const programs = add(root, "Program Files", 0, 7, true);
   for (let i = 0; i < 40; i += 1) add(programs, `app-${i}.dll`, 1.4, 5);
   const windows = add(root, "Windows", 0, 7, true, true);
@@ -214,20 +218,28 @@ export function mockBackend(): Backend {
     modified: stamp(id),
     kind: nodes[id].kind,
     protected: folderOf(id).includes("Windows") || nodes[id].name.endsWith(".sys"),
+    synced: folderOf(id).includes("OneDrive"),
+    document: nodes[id].kind === 3,
   });
   return {
     ...mockOrganizer(),
     ...cleaner.api,
-    filesRemove: async (_drive, _generation, ids) => {
+    filesRemove: async (_drive, _generation, ids, confirmed) => {
+      const picked = ids.map((id) => found(id, ""));
+      if (picked.some((file) => file.synced) && !confirmed.includes("synced")) throw new Error("synchronized files were not confirmed");
+      if (picked.some((file) => file.document) && !confirmed.includes("documents")) throw new Error("documents were not confirmed");
       const allowed = ids.filter((id) => !found(id, "").protected);
       const bytes = allowed.reduce((sum, id) => sum + nodes[id].size, 0);
       const item = { ...removedItem("large", { ko: "", en: "" }, "recycle", allowed.length, bytes), refused: ids.length - allowed.length, paths: allowed.map((id) => `${folderOf(id)}\\${nodes[id].name}`) };
       cleaner.play("large", bytes, [item], () => allowed.forEach((id) => removed.add(id)));
     },
-    dupesRemove: async (generation, revision, picks) => {
+    dupesRemove: async (generation, revision, picks, confirmed) => {
       const result = dupes;
       if (!result || result.generation !== generation || result.revision !== revision) throw new Error("the list belongs to an older comparison");
       if (picks.some(({ group, files }) => files.length >= result.groups[group].files.length)) throw new Error("a group must keep one copy");
+      const chosen = picks.flatMap(({ group, files: indices }) => indices.map((at) => result.groups[group].files[at]));
+      if (chosen.some((file) => file.synced) && !confirmed.includes("synced")) throw new Error("synchronized files were not confirmed");
+      if (chosen.some((file) => file.document) && !confirmed.includes("documents")) throw new Error("documents were not confirmed");
       const files = picks.reduce((sum, pick) => sum + pick.files.length, 0);
       const bytes = picks.reduce((sum, pick) => sum + result.groups[pick.group].size * pick.files.length, 0);
       const paths = picks.flatMap(({ group, files: indices }) => indices.map((at) => result.groups[group].files[at].path));
@@ -242,9 +254,13 @@ export function mockBackend(): Backend {
         dupes = { ...result, revision: result.revision + 1, groups, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0) };
       });
     },
-    largeFiles: async (drive, kind) =>
+    largeFiles: async (drive, within, kind) =>
       nodes
         .map((node, id) => ({ node, id }))
+        .filter(({ id }) => {
+          for (let at = id; at >= 0; at = nodes[at].parent) if (at === within) return true;
+          return false;
+        })
         .filter(({ node, id }) => !node.dir && !removed.has(id) && (kind === null || node.kind === kind))
         .sort((a, b) => b.node.size - a.node.size)
         .slice(0, 500)
@@ -261,7 +277,7 @@ export function mockBackend(): Backend {
         if (step < 12 || new URLSearchParams(location.search).has("hold")) return;
         clearInterval(dupesTimer);
         const files = nodes.map((node, id) => ({ node, id })).filter(({ node }) => !node.dir).sort((a, b) => b.node.size - a.node.size);
-        const copy = (id: number, folder: string, name?: string, locked = false): FoundFile => ({ ...found(id, drives[0]), folder, name: name ?? nodes[id].name, path: `${folder}\\${name ?? nodes[id].name}`, protected: locked });
+        const copy = (id: number, folder: string, name?: string, synced = false): FoundFile => ({ ...found(id, drives[0]), folder, name: name ?? nodes[id].name, path: `${folder}\\${name ?? nodes[id].name}`, protected: false, synced });
         const groups: DupeGroup[] = [0, 3, 8, 14].map((at, index) => {
           const { id, node } = files[at];
           const members = [found(id, drives[0]), copy(id, "D:\\백업\\2025", `사본_${node.name}`)];

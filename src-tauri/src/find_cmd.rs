@@ -40,10 +40,15 @@ pub struct FileDto {
     kind: u8,
     /// The file is on the protected list and cannot be removed.
     protected: bool,
+    /// In a cloud-synchronized folder; removal needs a separate confirmation.
+    synced: bool,
+    /// A document; removal needs a separate confirmation.
+    document: bool,
 }
 
 fn file(tree: &Tree, id: u32, drive: &str, path: &Path, guard: Option<&Guard>) -> FileDto {
     let node = tree.node(id);
+    let caution = guard.map(|guard| pick::caution(path, guard)).unwrap_or_default();
     FileDto {
         drive: drive.to_string(),
         id,
@@ -53,22 +58,36 @@ fn file(tree: &Tree, id: u32, drive: &str, path: &Path, guard: Option<&Guard>) -
         size: node.size,
         modified: node.modified(),
         kind: node.kind() as u8,
-        protected: guard.is_some_and(|guard| guard.check(path).is_err()),
+        protected: guard.is_some_and(|guard| guard.check_picked(path).is_err()),
+        synced: caution.synced,
+        document: caution.document,
     }
 }
 
-/// The largest files of a scanned drive, optionally of one kind only. Files
-/// removed since the scan are left out.
+/// The largest files at or below directory `within` of a scanned drive,
+/// optionally of one kind only. Files removed since the scan are left out.
 #[tauri::command]
-pub fn large_files(state: State<'_, AppState>, find: State<'_, FindState>, drive: String, kind: Option<u8>) -> Result<Vec<FileDto>, String> {
+pub fn large_files(state: State<'_, AppState>, find: State<'_, FindState>, drive: String, within: u32, kind: Option<u8>) -> Result<Vec<FileDto>, String> {
     let (tree, generation) = commands::stored(&state, &drive)?;
     let advisor = commands::advisor(&state);
     let wanted = kind.map(Kind::from_index);
-    let ids = large::largest_files(&tree, LIST_LIMIT, |node| wanted.is_none_or(|kind| node.kind() == kind));
+    if within as usize >= tree.len() || !tree.node(within).is_dir() {
+        return Err("unknown entry".to_string());
+    }
+    let ids = large::largest_files_below(&tree, within, LIST_LIMIT, |node| wanted.is_none_or(|kind| node.kind() == kind));
     let removed = find.removed.lock().map_err(|e| e.to_string())?;
+    let ids: Vec<u32> = ids.into_iter().filter(|id| !removed.contains(&(generation, *id))).collect();
+    {
+        let mut listed = find.listed.lock().map_err(|e| e.to_string())?;
+        // Other drives keep what was listed of them; only when the set has
+        // grown large are the entries of other scans dropped.
+        if listed.len() > 200_000 {
+            listed.retain(|(of, _)| *of == generation);
+        }
+        listed.extend(ids.iter().map(|id| (generation, *id)));
+    }
     Ok(ids
         .into_iter()
-        .filter(|id| !removed.contains(&(generation, *id)))
         .filter_map(|id| {
             let path = tree.path(id)?;
             Some(file(&tree, id, &drive, &path, advisor.as_deref().map(|advisor| &advisor.guard)))
@@ -82,6 +101,9 @@ pub struct FindState {
     /// Files removed from a scan result, as scan generation and node id.
     /// A new scan has a new generation, so stale entries never match.
     removed: Mutex<HashSet<(u64, u32)>>,
+    /// Files the large files list has shown, as scan generation and node
+    /// id. Only these can be removed by id.
+    listed: Mutex<HashSet<(u64, u32)>>,
 }
 
 #[derive(Default)]
@@ -182,10 +204,11 @@ pub fn dupes_start(app: AppHandle, state: State<'_, AppState>, find: State<'_, F
     std::thread::spawn(move || {
         let guard = advisor.as_deref().map(|advisor| &advisor.guard);
         let borrowed: Vec<&Tree> = trees.iter().map(|tree| tree.as_ref()).collect();
-        // Parts of Windows and installed programs are left out: copies there
-        // are intended and none of them can be removed.
+        // Parts of Windows, installed programs and what programs keep for
+        // themselves are left out: copies there are intended and none of
+        // them can be removed.
         let candidates = dupes::candidates(&borrowed, min_size, |_, _, path| {
-            guard.is_none_or(|guard| !matches!(guard.check(path), Err(Reason::System | Reason::Programs)))
+            guard.is_none_or(|guard| !matches!(guard.check_picked(path), Err(Reason::System | Reason::Programs | Reason::AppData)))
         });
         let threads = std::thread::available_parallelism().map_or(2, |n| n.get()).min(4);
         let report = dupes::find(&candidates, threads, &progress);
@@ -272,10 +295,26 @@ pub fn dupes_result(find: State<'_, FindState>) -> Result<Option<DupesDto>, Stri
 /// by their ids in the scan with the given generation. Progress and result
 /// arrive as for a disk cleanup.
 #[tauri::command]
-pub fn files_remove(app: AppHandle, state: State<'_, AppState>, cleanup: State<'_, CleanupState>, drive: String, generation: u64, ids: Vec<u32>) -> Result<(), String> {
+pub fn files_remove(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    find: State<'_, FindState>,
+    cleanup: State<'_, CleanupState>,
+    drive: String,
+    generation: u64,
+    ids: Vec<u32>,
+    confirmed: Vec<String>,
+) -> Result<(), String> {
     let (tree, stored_generation) = commands::stored(&state, &drive)?;
     if stored_generation != generation {
         return Err("the list belongs to an older scan".to_string());
+    }
+    {
+        // Only what a list showed can be chosen from it.
+        let listed = find.listed.lock().map_err(|e| e.to_string())?;
+        if let Some(id) = ids.iter().find(|id| (**id as usize) < tree.len() && !tree.node(**id).is_dir() && !listed.contains(&(generation, **id))) {
+            return Err(format!("entry {id} was not listed"));
+        }
     }
     let mut seen = HashSet::new();
     let mut files: Vec<(u32, Picked)> = Vec::new();
@@ -310,6 +349,7 @@ pub fn files_remove(app: AppHandle, state: State<'_, AppState>, cleanup: State<'
     if files.is_empty() && cloud_only == 0 {
         return Err("nothing selected".to_string());
     }
+    require_confirmation(files.iter().map(|(_, file)| file.path.as_path()), &confirmed)?;
 
     let progress = cleanup.claim()?;
     let worker = app.clone();
@@ -337,6 +377,24 @@ pub fn files_remove(app: AppHandle, state: State<'_, AppState>, cleanup: State<'
     })
 }
 
+/// Files in synchronized folders and documents are only removed when the
+/// request says that the user confirmed that kind of file separately. The
+/// user interface asks; this makes sure it did.
+fn require_confirmation<'a>(paths: impl Iterator<Item = &'a Path>, confirmed: &[String]) -> Result<(), String> {
+    let guard = cleanup_cmd::guard()?;
+    let has = |kind: &str| confirmed.iter().any(|name| name == kind);
+    for path in paths {
+        let caution = pick::caution(path, &guard);
+        if caution.synced && !has("synced") {
+            return Err("synchronized files were not confirmed".to_string());
+        }
+        if caution.document && !has("documents") {
+            return Err("documents were not confirmed".to_string());
+        }
+    }
+    Ok(())
+}
+
 /// Copies chosen in one group of duplicates: the group by its index in the
 /// result, the copies by their index in the group.
 #[derive(Deserialize)]
@@ -350,7 +408,7 @@ pub struct CopyPick {
 /// never loses all of its copies. Progress and result arrive as for a disk cleanup; the
 /// stored result no longer lists what was removed.
 #[tauri::command]
-pub fn dupes_remove(app: AppHandle, find: State<'_, FindState>, cleanup: State<'_, CleanupState>, generation: u64, revision: u64, picks: Vec<CopyPick>) -> Result<(), String> {
+pub fn dupes_remove(app: AppHandle, find: State<'_, FindState>, cleanup: State<'_, CleanupState>, generation: u64, revision: u64, picks: Vec<CopyPick>, confirmed: Vec<String>) -> Result<(), String> {
     let mut work: Vec<(usize, Vec<Picked>, Vec<usize>)> = Vec::new();
     {
         let slot = find.dupes.lock().map_err(|e| e.to_string())?;
@@ -395,6 +453,7 @@ pub fn dupes_remove(app: AppHandle, find: State<'_, FindState>, cleanup: State<'
     if work.is_empty() {
         return Err("nothing selected".to_string());
     }
+    require_confirmation(work.iter().flat_map(|(_, files, chosen)| chosen.iter().map(|&index| files[index].path.as_path())), &confirmed)?;
 
     let progress = cleanup.claim()?;
     let worker = app.clone();

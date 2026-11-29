@@ -139,6 +139,9 @@ export interface FoundFile {
   kind: number;
   /** On the protected list. */
   protected: boolean;
+  /** In a cloud-synchronized folder, or a document: removal needs a separate confirmation. */
+  synced: boolean;
+  document: boolean;
 }
 
 /** Files with identical content. */
@@ -329,8 +332,8 @@ export interface Backend {
   onProgress(handler: (event: ScanProgress) => void): Promise<() => void>;
   onDone(handler: (event: ScanDone) => void): Promise<() => void>;
   reveal(path: string): Promise<void>;
-  /** The largest files of a scanned drive, optionally of one kind only. */
-  largeFiles(drive: string, kind: number | null): Promise<FoundFile[]>;
+  /** The largest files at or below a folder of a scanned drive, optionally of one kind only. */
+  largeFiles(drive: string, within: number, kind: number | null): Promise<FoundFile[]>;
   /** Compares the files of scanned drives that are at least `minSize` bytes long. */
   dupesStart(drives: string[], minSize: number): Promise<number>;
   dupesCancel(): Promise<void>;
@@ -346,9 +349,9 @@ export interface Backend {
   /** Removes the selected locations of a scan; the scan is used up. */
   cleanupRun(scan: number, selection: CleanSelection[]): Promise<void>;
   /** Moves files of a scanned drive to the Recycle Bin, by their ids in that scan. */
-  filesRemove(drive: string, generation: number, ids: number[]): Promise<void>;
+  filesRemove(drive: string, generation: number, ids: number[], confirmed: string[]): Promise<void>;
   /** Moves copies of duplicate files to the Recycle Bin, by group and file index. */
-  dupesRemove(generation: number, revision: number, picks: { group: number; files: number[] }[]): Promise<void>;
+  dupesRemove(generation: number, revision: number, picks: { group: number; files: number[] }[], confirmed: string[]): Promise<void>;
   /** Stops the removal that is running, whichever screen started it. */
   removeCancel(): Promise<void>;
   onRemoveProgress(handler: (event: RemoveProgress) => void): Promise<() => void>;
@@ -389,7 +392,7 @@ async function tauriBackend(): Promise<Backend> {
     onProgress: (handler) => listen<ScanProgress>("scan-progress", (event) => handler(event.payload)),
     onDone: (handler) => listen<ScanDone>("scan-done", (event) => handler(event.payload)),
     reveal: (path) => revealItemInDir(path),
-    largeFiles: (drive, kind) => invoke("large_files", { drive, kind }),
+    largeFiles: (drive, within, kind) => invoke("large_files", { drive, within, kind }),
     dupesStart: (drives, minSize) => invoke("dupes_start", { drives, minSize }),
     dupesCancel: () => invoke("dupes_cancel"),
     dupesResult: () => invoke("dupes_result"),
@@ -398,8 +401,8 @@ async function tauriBackend(): Promise<Backend> {
     cleanupScan: () => invoke("cleanup_scan"),
     cleanupFiles: (rule, location, offset, limit) => invoke("cleanup_files", { rule, location, offset, limit }),
     cleanupRun: (scan, selection) => invoke("cleanup_run", { scan, selection }),
-    filesRemove: (drive, generation, ids) => invoke("files_remove", { drive, generation, ids }),
-    dupesRemove: (generation, revision, picks) => invoke("dupes_remove", { generation, revision, picks }),
+    filesRemove: (drive, generation, ids, confirmed) => invoke("files_remove", { drive, generation, ids, confirmed }),
+    dupesRemove: (generation, revision, picks, confirmed) => invoke("dupes_remove", { generation, revision, picks, confirmed }),
     removeCancel: () => invoke("cleanup_cancel"),
     onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
     onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),

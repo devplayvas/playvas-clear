@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Drive, Dupes as Result, DupesProgress, FoundFile } from "../api";
+import type { Drive, Dupes as Result, DupesProgress } from "../api";
 import { Check } from "../Check";
 import { count, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
-import { day } from "./Large";
+import { day, removable } from "./Large";
 import { PickBar } from "./PickBar";
-import { Method, RemoveDialog } from "./RemoveDialog";
+import { Marks, Method, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
 import { KIND_COLORS } from "./Treemap";
 
@@ -22,18 +22,18 @@ const KEEP: ["manual" | "oldest" | "newest", TextKey][] = [
   ["newest", "keepNewest"],
 ];
 
-/** Protected files stay; a file without a known date cannot be confirmed unchanged. */
-const removable = (file: FoundFile) => !file.protected && file.modified > 0;
-
 interface Props {
   visible: boolean;
   /** Starts a scan of a drive on the disk usage screen. */
   onScan: (drive: string) => void;
   /** Reports what the status bar of the window should show. */
   onStatus: (parts: string[]) => void;
+  /** Reports what removing the duplicates found would free; null without a result. */
+  onReclaimable: (bytes: number | null) => void;
 }
 
-export function Dupes({ visible, onScan, onStatus }: Props) {
+/** Duplicate files of the scanned drives, with selection and removal. */
+export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [scannedDrives, setScannedDrives] = useState<string[]>([]);
   // Drives the user took out of the scope.
@@ -143,7 +143,11 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
         const dated = group.files.map((file, at) => ({ file, at })).filter(({ file }) => file.modified > 0);
         dated.sort((a, b) => (mode === "oldest" ? a.file.modified - b.file.modified : b.file.modified - a.file.modified) || a.at - b.at);
         if (dated.length === 0) continue;
-        const chosen = group.files.map((_, at) => at).filter((at) => at !== dated[0].at && removable(group.files[at]));
+        // Files that need a separate confirmation are only ever selected by hand.
+        const careful = (at: number) => group.files[at].synced || group.files[at].document;
+        const chosen = group.files.map((_, at) => at).filter((at) => at !== dated[0].at && removable(group.files[at]) && !careful(at));
+        // What was selected by hand among them stays selected.
+        chosen.push(...(current[index] ?? []).filter((at) => at !== dated[0].at && careful(at)));
         if (chosen.length > 0) next[index] = chosen;
         else delete next[index];
       }
@@ -164,6 +168,7 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
   const review = () => {
     if (!result || chosen.files === 0) return;
     const picks = Object.entries(picked).map(([group, files]) => ({ group: Number(group), files }));
+    const selected = picks.flatMap(({ group, files }) => files.map((at) => result.groups[group].files[at]));
     setPlan({
       source: "dupes",
       bytes: chosen.bytes,
@@ -174,10 +179,11 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
       rows: picks.flatMap(({ group, files }) =>
         files.map((at) => {
           const file = result.groups[group].files[at];
-          return { key: `${group}:${at}`, name: file.name, note: file.folder, method: "recycle" as const, size: file.size };
+          return { key: `${group}:${at}`, name: file.name, note: file.folder, method: "recycle" as const, size: file.size, synced: file.synced, document: file.document };
         }),
       ),
-      start: (api) => api.dupesRemove(result.generation, result.revision, picks),
+      cautions: cautionsOf(selected),
+      start: (api, confirmed) => api.dupesRemove(result.generation, result.revision, picks, confirmed),
     });
   };
   const kindsFound = useMemo(() => new Set(result?.groups.map((group) => group.kind)), [result]);
@@ -196,64 +202,35 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
     );
   }, [visible, result, onStatus]);
 
-  const firstUnscanned = drives.find((drive) => !scannedDrives.includes(drive.root));
+  const reclaimable = result ? result.reclaimable : null;
+  useEffect(() => {
+    onReclaimable(reclaimable);
+  }, [reclaimable, onReclaimable]);
 
   return (
     <>
-      <div className="head">
-        <h1>{t("duplicates")}</h1>
-        {result && !running && (
-          <div className="usage">
-            <b className="num">{size(result.reclaimable)}</b>
-            <span className="sub">
-              {t("reclaimable")} · {t("groups")} {count(result.total_groups)}
-            </span>
+      <div className="card found">
+        <div className="foundbar">
+          <span className="sub small">{t("scope")}</span>
+          <div className="seg">
+            {drives.map((item) => {
+              const scanned = scannedDrives.includes(item.root);
+              const inScope = scanned && !left.includes(item.root);
+              return (
+                <span
+                  key={item.root}
+                  className={inScope ? "on" : scanned ? "" : "none"}
+                  onClick={() => {
+                    if (!scanned) onScan(item.root);
+                    else setLeft((now) => (now.includes(item.root) ? now.filter((drive) => drive !== item.root) : [...now, item.root]));
+                  }}
+                >
+                  {item.root.replace(/\\$/, "")}
+                  <i className={`state${scanned ? " done" : ""}`} />
+                </span>
+              );
+            })}
           </div>
-        )}
-        <span className="sp" />
-        <span className="sub small">{t("scope")}</span>
-        <div className="seg">
-          {drives.map((item) => {
-            const scanned = scannedDrives.includes(item.root);
-            const inScope = scanned && !left.includes(item.root);
-            return (
-              <span
-                key={item.root}
-                className={inScope ? "on" : scanned ? "" : "none"}
-                onClick={() => {
-                  if (!scanned) onScan(item.root);
-                  else setLeft((now) => (now.includes(item.root) ? now.filter((drive) => drive !== item.root) : [...now, item.root]));
-                }}
-              >
-                {item.root.replace(/\\$/, "")}
-                <i className={`state${scanned ? " done" : ""}`} />
-              </span>
-            );
-          })}
-        </div>
-        {running ? (
-          <button className="btn" onClick={() => void backend.then((api) => api.dupesCancel())}>
-            {t("cancel")}
-          </button>
-        ) : (
-          <button className="btn pri" disabled={scope.length === 0} onClick={() => void start()}>
-            <Icon name="scan" />
-            {result ? t("rescan") : t("scan")}
-          </button>
-        )}
-      </div>
-      <div className="cont">
-        {scannedDrives.length === 0 && firstUnscanned && (
-          <div className="card empty">
-            <button className="btn pri large" onClick={() => onScan(firstUnscanned.root)}>
-              <Icon name="scan" />
-              {t("scan")}
-            </button>
-          </div>
-        )}
-        {scannedDrives.length > 0 && (
-          <div className="card found">
-            <div className="foundbar">
               <span className="sub small">{t("minSize")}</span>
               <div className="seg">
                 {MIN_SIZES.map((megabytes) => (
@@ -263,7 +240,33 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
                 ))}
               </div>
               <span className="sp" />
-              {result && !running && (
+              {result && !running && result.total_groups > 0 && (
+                <span className="sub num small fit">
+                  {t("groups")} {count(result.total_groups)} · {t("reclaimable")} {size(result.reclaimable)}
+                </span>
+              )}
+              {running ? (
+                <button className="btn compare" onClick={() => void backend.then((api) => api.dupesCancel())}>
+                  {t("cancel")}
+                </button>
+              ) : (
+                <button className="btn pri compare" disabled={scope.length === 0} onClick={() => void start()}>
+                  <Icon name="scan" />
+                  {result ? t("rescan") : t("scan")}
+                </button>
+              )}
+            </div>
+            {result && !running && result.groups.length > 0 && (
+              <div className="foundbar">
+                <span className="sub small">{t("keepWhich")}</span>
+                <div className="seg">
+                  {KEEP.map(([mode, label]) => (
+                    <span key={mode} className={keep === mode ? "on" : ""} onClick={() => keepBy(mode)}>
+                      {t(label)}
+                    </span>
+                  ))}
+                </div>
+                <span className="sp" />
                 <div className="seg">
                   <span className={kind === null ? "on" : ""} onClick={() => setKind(null)}>
                     {t("all")}
@@ -277,18 +280,6 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
                         </span>
                       ),
                   )}
-                </div>
-              )}
-            </div>
-            {result && !running && result.groups.length > 0 && (
-              <div className="foundbar">
-                <span className="sub small">{t("keepWhich")}</span>
-                <div className="seg">
-                  {KEEP.map(([mode, label]) => (
-                    <span key={mode} className={keep === mode ? "on" : ""} onClick={() => keepBy(mode)}>
-                      {t(label)}
-                    </span>
-                  ))}
                 </div>
               </div>
             )}
@@ -331,7 +322,7 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
                           <div className="grow">
                             <div className="nm">
                               <span title={file.name}>{file.name}</span>
-                              {file.protected && <span className="tag lock">{t("adviceProtected")}</span>}
+                              {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
                               {!on && selected.length > 0 && <span className="tag safe">{t("keeps")}</span>}
                             </div>
                             <div className="path sub" title={file.folder}>
@@ -358,8 +349,7 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
                 ))}
               </div>
             )}
-          </div>
-        )}
+      </div>
         {result && !running && result.groups.length > 0 && (
           <PickBar
             bytes={chosen.bytes}
@@ -370,7 +360,6 @@ export function Dupes({ visible, onScan, onStatus }: Props) {
             onReview={review}
           />
         )}
-      </div>
       {plan && (
         <RemoveDialog
           plan={plan}
