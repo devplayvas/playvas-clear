@@ -6,6 +6,8 @@ import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Outcome } from "./RemoveDialog";
 
+type SortKey = "date" | "files" | "freed";
+
 const SOURCES: Record<RemoveResult["source"], TextKey> = { cleanup: "diskClean", large: "bigFiles", dupes: "duplicates" };
 
 function when(milliseconds: number): string {
@@ -16,6 +18,7 @@ function when(milliseconds: number): string {
 export function History() {
   const [entries, setEntries] = useState<RemoveResult[] | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "date", down: true });
 
   useEffect(() => {
     let active = true;
@@ -29,6 +32,14 @@ export function History() {
   }, []);
 
   const freed = (entries ?? []).reduce((sum, entry) => sum + entry.removed_bytes, 0);
+  const value: Record<SortKey, (entry: RemoveResult) => number> = { date: (entry) => entry.finished_at, files: (entry) => entry.removed_files, freed: (entry) => entry.removed_bytes };
+  // Each entry keeps its place in the history as its key, whatever the order shown.
+  const rows = (entries ?? []).map((entry, index) => ({ entry, index })).sort((a, b) => (value[sort.key](a.entry) - value[sort.key](b.entry)) * (sort.down ? -1 : 1) || a.index - b.index);
+  const sortBy = (key: SortKey) => {
+    setOpen(null);
+    setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: true }));
+  };
+  const heading = (key: SortKey) => `sort${sort.key === key ? (sort.down ? " on" : " on up") : ""}`;
 
   return (
     <>
@@ -48,14 +59,20 @@ export function History() {
         {entries && (
           <div className="card found">
             <div className="lhead hist">
-              <span>{t("date")}</span>
+              <span className={heading("date")} onClick={() => sortBy("date")}>
+                {t("date")}
+              </span>
               <span>{t("source")}</span>
-              <span className="r">{t("files")}</span>
-              <span className="r">{t("freed")}</span>
+              <span className={`r ${heading("files")}`} onClick={() => sortBy("files")}>
+                {t("files")}
+              </span>
+              <span className={`r ${heading("freed")}`} onClick={() => sortBy("freed")}>
+                {t("freed")}
+              </span>
             </div>
             <div className="lbody">
               {entries.length === 0 && <div className="sub none">{t("noHistory")}</div>}
-              {entries.map((entry, index) => {
+              {rows.map(({ entry, index }) => {
                 const paths = entry.items.flatMap((item) => item.paths ?? []);
                 return (
                   <div key={`${entry.finished_at}-${index}`} className="group">

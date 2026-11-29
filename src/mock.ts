@@ -254,14 +254,14 @@ export function mockBackend(): Backend {
         dupes = { ...result, revision: result.revision + 1, groups, total_groups: groups.length, reclaimable: groups.reduce((sum, group) => sum + group.reclaimable, 0) };
       });
     },
-    largeFiles: async (drive, within, kind) =>
+    largeFiles: async (drive, within, kind, removableOnly) =>
       nodes
         .map((node, id) => ({ node, id }))
         .filter(({ id }) => {
           for (let at = id; at >= 0; at = nodes[at].parent) if (at === within) return true;
           return false;
         })
-        .filter(({ node, id }) => !node.dir && !removed.has(id) && (kind === null || node.kind === kind))
+        .filter(({ node, id }) => !node.dir && !removed.has(id) && (kind === null || node.kind === kind) && !(removableOnly && found(id, drive).protected))
         .sort((a, b) => b.node.size - a.node.size)
         .slice(0, 500)
         .map(({ id }) => found(id, drive)),

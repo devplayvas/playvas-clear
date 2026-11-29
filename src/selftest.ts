@@ -119,17 +119,17 @@ export async function runCommandSelftest(): Promise<boolean> {
     report.storedResults = (await api.results()).map((result) => result.drive);
 
     // Large files and duplicates of the scanned directory.
-    const largest = await api.largeFiles(directory, 0, null);
+    const largest = await api.largeFiles(directory, 0, null, false);
     report.largest = largest.slice(0, 4).map((item) => `${item.name}: ${item.size}`);
     report.largestSorted = largest.every((item, index) => index === 0 || largest[index - 1].size >= item.size);
-    report.largestImages = (await api.largeFiles(directory, 0, 1)).length;
+    report.largestImages = (await api.largeFiles(directory, 0, 1, false)).length;
     // Limited to a folder, only what lies below it is listed.
     const docs = list.entries.find((item) => item.dir && item.name === "docs");
     if (docs) {
-      const inDocs = await api.largeFiles(directory, docs.id, null);
+      const inDocs = await api.largeFiles(directory, docs.id, null, false);
       report.largestInDocs = inDocs.map((item) => item.name).sort();
       report.largestInDocsOnly = inDocs.every((item) => item.folder.toLowerCase().includes("\\sample\\docs"));
-      report.largestWithinFile = await rejected(api.largeFiles(directory, largest[0].id, null));
+      report.largestWithinFile = await rejected(api.largeFiles(directory, largest[0].id, null, false));
     }
     report.documentsMarked = largest.filter((item) => item.document).map((item) => item.name).sort();
     let dupesProgress = 0;
@@ -217,7 +217,7 @@ export async function runCommandSelftest(): Promise<boolean> {
         unknownId: await rejected(api.filesRemove(directory, done.generation, [4_000_000_000], [])),
         nothing: await rejected(api.filesRemove(directory, done.generation, [], [])),
         result: { files: large.removed_files, bytes: large.removed_bytes, cancelled: large.cancelled, items: large.items.map((item) => `${item.rule}/${item.method}`) },
-        stillListed: (await api.largeFiles(directory, 0, null)).some((item) => item.id === other.id),
+        stillListed: (await api.largeFiles(directory, 0, null, false)).some((item) => item.id === other.id),
         folderAfter: await names(`${base}\\docs\\deep`),
         again: await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id], [])).then((result) => `${result.removed_files} removed, ${result.items[0]?.missing} missing`),
       };
@@ -253,7 +253,7 @@ export async function runCommandSelftest(): Promise<boolean> {
       const profileScan = await new Promise<ScanDone>((resolve) => {
         void api.onDone((event) => event.drive === sandbox && resolve(event)).then(() => api.scanStart(sandbox));
       });
-      const cloudFile = (await api.largeFiles(sandbox, 0, null)).find((item) => item.name === "family.mp4");
+      const cloudFile = (await api.largeFiles(sandbox, 0, null, false)).find((item) => item.name === "family.mp4");
       if (!cloudFile) throw new Error("the sample synchronized file is missing");
       const unconfirmedSynced = await rejected(api.filesRemove(sandbox, profileScan.generation, [cloudFile.id], ["documents"]));
       const synced = await removal(api, "large", () => api.filesRemove(sandbox, profileScan.generation, [cloudFile.id], ["synced"]));
@@ -484,6 +484,37 @@ export async function runUiSelftest(): Promise<void> {
       report.largeStatus = text(".statusbar");
       report.largeMarks = { protected: all(".lrow .tag.lock").length, synced: all(".lrow .tag.p").length, documents: all(".lrow .tag.warn").length, checkable: all(".lrow.pick .chk:not(:disabled)").length };
       report.largeChecked = all(".lrow.pick .chk:checked").length;
+      // Protected files are left out until asked for, and a column sorts
+      // both ways.
+      const firstName = () => text(".lrow.pick .nm > span");
+      const firstSize = () => text(".lrow.pick b.num");
+      // The hidden duplicates tab has bars of its own; only the list that is shown counts.
+      const filter = all(".cont > .card.found .foundbar .seg").pop()?.querySelectorAll("span");
+      press(filter?.[0]);
+      await pause(900);
+      const withProtected = { rows: all(".lrow.pick").length, protected: all(".lrow .tag.lock").length, first: firstSize() };
+      press(filter?.[1]);
+      await pause(900);
+      report.largeFilter = { hidden: report.largeMarks, all: withProtected, backToHidden: all(".lrow .tag.lock").length };
+      const heads = all(".lhead.pick .sort");
+      const sizeDown = firstSize();
+      press(heads[2]);
+      await pause(200);
+      const sizeUp = firstSize();
+      press(heads[0]);
+      await pause(200);
+      const nameUp = firstName();
+      press(heads[0]);
+      await pause(200);
+      const nameDown = firstName();
+      press(heads[2]);
+      await pause(200);
+      report.largeSort = { sizeDown, sizeUp, sizeTurned: sizeDown !== sizeUp, nameTurned: nameUp !== nameDown, arrow: text(".lhead.pick .sort.on"), backToSize: firstSize() === sizeDown };
+      report.selectionBar = flat(document.querySelector(".pickbar"));
+      // The menu of the web view is suppressed.
+      const menuEvent = new MouseEvent("contextmenu", { bubbles: true, cancelable: true });
+      document.querySelector(".lrow.pick")?.dispatchEvent(menuEvent);
+      report.webMenuSuppressed = menuEvent.defaultPrevented;
 
       // Cleanable folders, and the way to the disk cleanup screen. What
       // that screen lists is real: the confirmation window is cancelled.

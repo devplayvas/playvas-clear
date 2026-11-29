@@ -8,7 +8,7 @@ import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
 import { day, removable } from "./Large";
 import { PickBar } from "./PickBar";
-import { Marks, Method, RemoveDialog, cautionsOf } from "./RemoveDialog";
+import { Marks, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
 import { KIND_COLORS } from "./Treemap";
 
@@ -240,11 +240,6 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
                 ))}
               </div>
               <span className="sp" />
-              {result && !running && result.total_groups > 0 && (
-                <span className="sub num small fit">
-                  {t("groups")} {count(result.total_groups)} · {t("reclaimable")} {size(result.reclaimable)}
-                </span>
-              )}
               {running ? (
                 <button className="btn compare" onClick={() => void backend.then((api) => api.dupesCancel())}>
                   {t("cancel")}
@@ -353,8 +348,7 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable }: Props) {
         {result && !running && result.groups.length > 0 && (
           <PickBar
             bytes={chosen.bytes}
-            note={`${t("files")} ${count(chosen.files)} · ${t("keepOnePerGroup")}`}
-            mark={<Method method="recycle" />}
+            note={`${t("files")} ${count(chosen.files)}`}
             empty={chosen.files === 0}
             onClear={() => keepBy("manual")}
             onReview={review}

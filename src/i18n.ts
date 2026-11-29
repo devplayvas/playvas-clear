@@ -211,6 +211,8 @@ const ko = {
   keepOldest: "가장 오래된 것",
   keepNewest: "가장 최근 것",
   tabMap: "지도",
+  removeChecked: "체크 목록 삭제",
+  hideProtected: "보호 제외",
   synced: "동기화",
   syncedNote: "다른 기기에서도 삭제",
 };
@@ -428,6 +430,8 @@ const en: typeof ko = {
   keepOldest: "Oldest",
   keepNewest: "Newest",
   tabMap: "Map",
+  removeChecked: "Delete checked",
+  hideProtected: "Hide protected",
   synced: "Synced",
   syncedNote: "Removed on other devices too",
 };

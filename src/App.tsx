@@ -83,10 +83,16 @@ function App() {
       event.preventDefault();
       stepBack.current();
     };
+    // The menu of the web view (reload, save as, print) has no use here.
+    const onMenu = (event: MouseEvent) => {
+      if (!(event.target instanceof HTMLInputElement)) event.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
     window.addEventListener("mousedown", onMouse);
     window.addEventListener("mouseup", onMouse);
     window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("contextmenu", onMenu);
       window.removeEventListener("mousedown", onMouse);
       window.removeEventListener("mouseup", onMouse);
       window.removeEventListener("keydown", onKey);

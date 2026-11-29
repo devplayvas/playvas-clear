@@ -7,7 +7,7 @@ import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
 import { PickBar } from "./PickBar";
-import { Marks, Method, RemoveDialog, cautionsOf } from "./RemoveDialog";
+import { Marks, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
 import { KIND_COLORS } from "./Treemap";
 
@@ -22,6 +22,8 @@ interface Props {
   onStatus: (parts: string[]) => void;
 }
 
+type SortKey = "name" | "modified" | "size";
+
 /** Calendar date of a time given in seconds since the Unix epoch. */
 export function day(seconds: number): string {
   if (!seconds) return "";
@@ -35,7 +37,9 @@ export const removable = (file: FoundFile) => !file.protected && file.modified >
 /** The largest files at or below a folder of a scanned drive, with selection and removal. */
 export function Large({ drive, scanId, within, onStatus }: Props) {
   const [kind, setKind] = useState<number | null>(null);
-  const [order, setOrder] = useState<"size" | "oldest">("size");
+  /** Protected files cannot be removed; they are left out unless asked for. */
+  const [hide, setHide] = useState(true);
+  const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "size", down: true });
   const [files, setFiles] = useState<FoundFile[] | null>(null);
   /** Selected files by their id in the scan; kept while the kind filter changes. */
   const [picked, setPicked] = useState<Map<number, FoundFile>>(new Map());
@@ -47,13 +51,13 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
     setFiles(null);
     let active = true;
     void backend.then(async (api) => {
-      const found = await api.largeFiles(drive, within, kind).catch(() => []);
+      const found = await api.largeFiles(drive, within, kind, hide).catch(() => []);
       if (active) setFiles(found);
     });
     return () => {
       active = false;
     };
-  }, [drive, scanId, within, kind, removals]);
+  }, [drive, scanId, within, kind, hide, removals]);
 
   // A selection belongs to one scan of one drive and to the folder it was made in.
   useEffect(() => {
@@ -61,10 +65,19 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
   }, [drive, scanId, within, removals]);
 
   const shown = useMemo(() => {
-    if (!files || order === "size") return files ?? [];
-    // Files without a known date go last.
-    return [...files].sort((a, b) => (a.modified || Number.MAX_SAFE_INTEGER) - (b.modified || Number.MAX_SAFE_INTEGER) || b.size - a.size);
-  }, [files, order]);
+    if (!files) return [];
+    const turn = sort.down ? -1 : 1;
+    const by: Record<SortKey, (a: FoundFile, b: FoundFile) => number> = {
+      name: (a, b) => a.name.localeCompare(b.name) * turn,
+      size: (a, b) => (a.size - b.size) * turn,
+      // Files without a known date go last either way.
+      modified: (a, b) => (a.modified && b.modified ? (a.modified - b.modified) * turn : (b.modified ? 1 : 0) - (a.modified ? 1 : 0)),
+    };
+    return [...files].sort((a, b) => by[sort.key](a, b) || b.size - a.size);
+  }, [files, sort]);
+  /** A column sorts on its first press and turns round on the next. */
+  const sortBy = (key: SortKey) => setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: key !== "name" }));
+  const heading = (key: SortKey) => `sort${sort.key === key ? (sort.down ? " on" : " on up") : ""}`;
 
   useEffect(() => {
     onStatus(files ? [`${t("files")} ${count(files.length)}`, size(files.reduce((sum, file) => sum + file.size, 0))] : []);
@@ -114,14 +127,25 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
               </span>
             ))}
           </div>
+          <span className="sp" />
+          <div className="seg">
+            <span className={hide ? "" : "on"} onClick={() => setHide(false)}>
+              {t("all")}
+            </span>
+            <span className={hide ? "on" : ""} onClick={() => setHide(true)}>
+              {t("hideProtected")}
+            </span>
+          </div>
         </div>
         <div className="lhead pick">
           <span />
-          <span>{t("name")}</span>
-          <span className={`r sort${order === "oldest" ? " on" : ""}`} onClick={() => setOrder("oldest")}>
+          <span className={heading("name")} onClick={() => sortBy("name")}>
+            {t("name")}
+          </span>
+          <span className={`r ${heading("modified")}`} onClick={() => sortBy("modified")}>
             {t("modified")}
           </span>
-          <span className={`r sort${order === "size" ? " on" : ""}`} onClick={() => setOrder("size")}>
+          <span className={`r ${heading("size")}`} onClick={() => sortBy("size")}>
             {t("size")}
           </span>
           <span />
@@ -162,7 +186,6 @@ export function Large({ drive, scanId, within, onStatus }: Props) {
       <PickBar
         bytes={pickedBytes}
         note={[`${t("files")} ${count(chosen.length)}`, ...cautions.map((caution) => `${t(caution.key === "synced" ? "synced" : "kindDocument")} ${count(caution.count)}`)].join(" · ")}
-        mark={<Method method="recycle" />}
         empty={chosen.length === 0}
         onClear={() => setPicked(new Map())}
         onReview={review}

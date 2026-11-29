@@ -284,19 +284,13 @@ export function Clean({ visible, onStatus, focus }: Props) {
                     const group = items.filter((item) => item.level === level);
                     if (group.length === 0) return null;
                     const total = group.reduce((sum, item) => sum + item.bytes, 0);
-                    const selected = group.reduce(
-                      (sum, item) => sum + item.locations.filter((location) => checked[item.id]?.includes(location.index)).reduce((part, location) => part + location.bytes, 0),
-                      0,
-                    );
                     return (
                       <div key={level} className="group">
                         <div className="ghead">
                           <span className={`tag ${level === "safe" ? "safe" : "warn"}`}>{t(level === "safe" ? "safe" : "adviceReview")}</span>
                           <span className="sub fit">{t(level === "safe" ? "levelSafeNote" : "levelReviewNote")}</span>
                           <span className="sp" />
-                          <span className="sub num">
-                            {t("selected")} {size(selected)} / {size(total)}
-                          </span>
+                          <span className="sub num">{size(total)}</span>
                         </div>
                         {group.map((item) => {
                           const busy = item.running.length > 0;

@@ -332,8 +332,8 @@ export interface Backend {
   onProgress(handler: (event: ScanProgress) => void): Promise<() => void>;
   onDone(handler: (event: ScanDone) => void): Promise<() => void>;
   reveal(path: string): Promise<void>;
-  /** The largest files at or below a folder of a scanned drive, optionally of one kind only. */
-  largeFiles(drive: string, within: number, kind: number | null): Promise<FoundFile[]>;
+  /** The largest files at or below a folder of a scanned drive, optionally of one kind only and without protected files. */
+  largeFiles(drive: string, within: number, kind: number | null, removableOnly: boolean): Promise<FoundFile[]>;
   /** Compares the files of scanned drives that are at least `minSize` bytes long. */
   dupesStart(drives: string[], minSize: number): Promise<number>;
   dupesCancel(): Promise<void>;
@@ -392,7 +392,7 @@ async function tauriBackend(): Promise<Backend> {
     onProgress: (handler) => listen<ScanProgress>("scan-progress", (event) => handler(event.payload)),
     onDone: (handler) => listen<ScanDone>("scan-done", (event) => handler(event.payload)),
     reveal: (path) => revealItemInDir(path),
-    largeFiles: (drive, within, kind) => invoke("large_files", { drive, within, kind }),
+    largeFiles: (drive, within, kind, removableOnly) => invoke("large_files", { drive, within, kind, removableOnly }),
     dupesStart: (drives, minSize) => invoke("dupes_start", { drives, minSize }),
     dupesCancel: () => invoke("dupes_cancel"),
     dupesResult: () => invoke("dupes_result"),

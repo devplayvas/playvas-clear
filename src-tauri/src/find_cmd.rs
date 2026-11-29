@@ -65,18 +65,28 @@ fn file(tree: &Tree, id: u32, drive: &str, path: &Path, guard: Option<&Guard>) -
 }
 
 /// The largest files at or below directory `within` of a scanned drive,
-/// optionally of one kind only. Files removed since the scan are left out.
+/// optionally of one kind only and without files on the protected list.
+/// Files removed since the scan are left out.
 #[tauri::command]
-pub fn large_files(state: State<'_, AppState>, find: State<'_, FindState>, drive: String, within: u32, kind: Option<u8>) -> Result<Vec<FileDto>, String> {
+pub fn large_files(state: State<'_, AppState>, find: State<'_, FindState>, drive: String, within: u32, kind: Option<u8>, removable_only: bool) -> Result<Vec<FileDto>, String> {
     let (tree, generation) = commands::stored(&state, &drive)?;
     let advisor = commands::advisor(&state);
     let wanted = kind.map(Kind::from_index);
     if within as usize >= tree.len() || !tree.node(within).is_dir() {
         return Err("unknown entry".to_string());
     }
-    let ids = large::largest_files_below(&tree, within, LIST_LIMIT, |node| wanted.is_none_or(|kind| node.kind() == kind));
+    // Protected files are many among the largest; to still fill the list
+    // without them, more candidates are taken than the list holds.
+    let wide = if removable_only { LIST_LIMIT * 12 } else { LIST_LIMIT };
+    let ids = large::largest_files_below(&tree, within, wide, |node| wanted.is_none_or(|kind| node.kind() == kind) && !(removable_only && node.is_cloud_only()));
     let removed = find.removed.lock().map_err(|e| e.to_string())?;
-    let ids: Vec<u32> = ids.into_iter().filter(|id| !removed.contains(&(generation, *id))).collect();
+    let guard = advisor.as_deref().map(|advisor| &advisor.guard);
+    let ids: Vec<u32> = ids
+        .into_iter()
+        .filter(|id| !removed.contains(&(generation, *id)))
+        .filter(|id| !removable_only || guard.is_some_and(|guard| tree.path(*id).is_some_and(|path| guard.check_picked(&path).is_ok())))
+        .take(LIST_LIMIT)
+        .collect();
     {
         let mut listed = find.listed.lock().map_err(|e| e.to_string())?;
         // Other drives keep what was listed of them; only when the set has

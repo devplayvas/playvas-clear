@@ -301,6 +301,8 @@ body {
 .lhead .sort:hover { color: var(--ink); }
 .lhead .sort.on { color: var(--p); }
 .lhead .sort.on::after { content: " ↓"; }
+.lhead .sort.on.up::after { content: " ↑"; }
+.lhead .sort { cursor: default; }
 .lbody { flex: 1; min-height: 0; overflow-y: auto; }
 .lrow { height: 48px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
 .lrow:hover { background: var(--hover); }
