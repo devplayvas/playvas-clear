@@ -241,7 +241,19 @@ export function Clean({ visible, onStatus }: Props) {
   return (
     <>
       <div className="head">
-        <span className="sp" />
+        {scan && items.length > 0 ? (
+          <PickBar
+            inline
+            label={t("removeCaches")}
+            bytes={chosen.bytes}
+            note={`${t("items")} ${count(chosen.rules)} · ${t("files")} ${count(chosen.files)}`}
+            empty={chosen.rules === 0 || loading}
+            onClear={() => setChecked({})}
+            onReview={review}
+          />
+        ) : (
+          <span className="sp" />
+        )}
         {loading && (
           <span className="sub row">
             <i className="spin" />
@@ -374,13 +386,6 @@ export function Clean({ visible, onStatus }: Props) {
                 </div>
               )}
             </div>
-            <PickBar
-              bytes={chosen.bytes}
-              note={`${t("items")} ${count(chosen.rules)} · ${t("files")} ${count(chosen.files)}`}
-              empty={chosen.rules === 0 || loading}
-              onClear={() => setChecked({})}
-              onReview={review}
-            />
           </>
         )}
       </div>

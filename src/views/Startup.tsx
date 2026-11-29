@@ -101,7 +101,8 @@ export function Startup() {
     try {
       setList(await (await backend).startupSet(entry.id, !entry.enabled));
     } catch (reason) {
-      setRefused({ id: entry.id, text: reason === "declined" ? "startDeclined" : reason === "busy" ? "startBusy" : "cannotChange" });
+      // Declining the request of Windows is a choice, not a failure.
+      if (reason !== "declined") setRefused({ id: entry.id, text: reason === "busy" ? "startBusy" : "cannotChange" });
       // What is registered may have changed; show it as it is now.
       const now = await (await backend).startupList().catch(() => null);
       if (now) setList(now);

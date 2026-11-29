@@ -26,6 +26,8 @@ pub enum Origin {
 pub enum Uninstall {
     /// Installed with Windows Installer; removed by product code.
     Installer(String),
+    /// A package of the NVIDIA installer, by the drive that is on and its name.
+    Nvidia(char, &'static str),
     /// The command line the program registered.
     Command(String),
 }
@@ -173,6 +175,10 @@ fn read(registry: &dyn Registry, origin: Origin, places: &Places, key: &str) -> 
         // the program; removal goes by the product code. Only its own: what
         // another code stands for is not judged here.
         Some(Uninstall::Installer(key.to_string()))
+    } else if let Some(code) = twin(registry, *hive, base, origin, &name, &publisher, &command) {
+        Some(Uninstall::Installer(code))
+    } else if let Some((drive, package)) = nvidia(&command).filter(|(_, package)| origin == Origin::Machine && key.eq_ignore_ascii_case(&format!("{NVIDIA_KEY}_{package}"))) {
+        Some(Uninstall::Nvidia(drive, package))
     } else {
         (!command.is_empty()).then_some(Uninstall::Command(command))
     };
@@ -197,6 +203,47 @@ fn read(registry: &dyn Registry, origin: Origin, places: &Places, key: &str) -> 
         },
         location: (!location.is_empty()).then(|| PathBuf::from(location.trim_matches('"'))),
         uninstall,
+    })
+}
+
+/// The product code a program of all users is really removed by, if it
+/// registered itself a second time beside Windows Installer: `msiexec` with
+/// that code and settings, and an entry under the code with the same name
+/// and publisher. What is judged and shown is then the same product.
+fn twin(registry: &dyn Registry, hive: Hive, base: &str, origin: Origin, name: &str, publisher: &str, command: &str) -> Option<String> {
+    let (call, settings) = command.split_once('}')?;
+    let call = format!("{call}}}");
+    let code = installer_code(&call)?;
+    let plain_settings = settings.split_whitespace().all(|setting| setting.split_once('=').is_some_and(|(name, value)| !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_uppercase() || byte == b'_') && value.len() == 1 && value.as_bytes()[0].is_ascii_digit()));
+    if origin == Origin::User || !plain_settings {
+        return None;
+    }
+    let path = format!(r"{base}\{code}");
+    let same = |value: &str, text: &str| matches!(registry.get(hive, &path, value), Ok(Some(Value::Text(found))) if found.trim() == text);
+    let installer = matches!(registry.get(hive, &path, "WindowsInstaller"), Ok(Some(Value::Number(1))));
+    let may = matches!(registry.get(hive, &path, "NoRemove"), Ok(None | Some(Value::Number(0))));
+    let of_its_own = ["ParentKeyName", "ReleaseType"].iter().all(|value| matches!(registry.get(hive, &path, value), Ok(None)));
+    (installer && may && of_its_own && !publisher.is_empty() && same("DisplayName", name) && same("Publisher", publisher)).then(|| code.to_string())
+}
+
+/// What the keys of the NVIDIA installer begin with.
+const NVIDIA_KEY: &str = "{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}";
+
+/// Packages of the NVIDIA installer that are programs. Drivers are not among them.
+const NVIDIA_PACKAGES: [&str; 3] = ["Display.NvApp", "NVIDIABroadcast", "FrameViewSdk"];
+
+fn nvidia_library(drive: char) -> String {
+    format!(r"{drive}:\Program Files\NVIDIA Corporation\Installer2\InstallerCore\NVI2.DLL")
+}
+
+/// The drive and package of a command that has `rundll32` call the NVIDIA
+/// installer, in exactly the form that installer registers.
+fn nvidia(command: &str) -> Option<(char, &'static str)> {
+    let drive = command.strip_prefix('"')?.chars().next().filter(char::is_ascii_alphabetic)?;
+    let library = command.split('"').nth(3)?.chars().next().filter(char::is_ascii_alphabetic)?;
+    NVIDIA_PACKAGES.into_iter().find_map(|package| {
+        let expected = format!(r#""{drive}:\Windows\SysWOW64\RunDll32.EXE" "{}",UninstallPackage {package}"#, nvidia_library(library));
+        command.eq_ignore_ascii_case(&expected).then_some((library, package))
     })
 }
 
@@ -272,7 +319,8 @@ const SYSTEM_MARKS: [&str; 22] = [
 /// Programs that run something else: a removal command that starts one of
 /// these is not judged and not run. Those of Windows itself are refused by
 /// their location already; these also exist elsewhere.
-const HOSTS: [&str; 40] = [
+const HOSTS: [&str; 43] = [
+    "pwsh-preview", "git-bash", "git-cmd",
     "cmd", "powershell", "pwsh", "wscript", "cscript", "mshta", "rundll32", "regsvr32", "explorer", "msiexec", "reg", "conhost", "bash", "sh", "zsh", "wsl", "java", "javaw", "javaws", "jre", "node", "deno", "bun", "dotnet", "py", "pyw", "perl", "wperl", "ruby", "rubyw", "php", "wish", "tclsh", "autohotkey", "autoit3", "msbuild", "winget", "installutil", "forfiles", "curl",
 ];
 
@@ -321,7 +369,7 @@ fn runnable(file: &str, variable: &dyn Fn(&str) -> Option<String>) -> bool {
     let name = path.rsplit('\\').next().unwrap_or_default();
     let windows = path.get(2..).is_some_and(|rest| rest.starts_with(r"\windows\"))
         || variable("SystemRoot").and_then(|root| plain(&root)).is_some_and(|root| path.starts_with(&format!(r"{}\", startup::folded(&root))));
-    name.strip_suffix(".exe").is_some_and(|stem| !windows && !stem.starts_with("python") && !stem.starts_with("autohotkey") && !HOSTS.contains(&stem))
+    name.ends_with(".exe") && !windows && !is_host(name)
 }
 
 /// Characters that make a command look different from what it is: control
@@ -339,6 +387,10 @@ fn launch_of(uninstall: &Uninstall, variable: &dyn Fn(&str) -> Option<String>) -
             file: format!(r"{windows}\System32\msiexec.exe"),
             arguments: format!("/x {code}"),
         }),
+        Uninstall::Nvidia(drive, package) => Some(Launch {
+            file: format!(r"{windows}\SysWOW64\rundll32.exe"),
+            arguments: format!(r#""{}",UninstallPackage {package}"#, nvidia_library(*drive)),
+        }),
         Uninstall::Command(command) => {
             let expanded = startup::expand(command.trim(), variable);
             let (file, arguments) = match expanded.strip_prefix('"') {
@@ -352,6 +404,13 @@ fn launch_of(uninstall: &Uninstall, variable: &dyn Fn(&str) -> Option<String>) -
             })
         }
     }
+}
+
+/// Whether a file of this name runs something else.
+pub(crate) fn is_host(name: &str) -> bool {
+    let name = name.to_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    stem.starts_with("python") || stem.starts_with("autohotkey") || HOSTS.contains(&stem)
 }
 
 fn is_system(name: &str, publisher: &str) -> bool {
@@ -523,13 +582,14 @@ impl Started {
     }
 }
 
-/// Starts an uninstaller and returns without waiting for it. `listed` says
+/// Starts an uninstaller and returns without waiting for it. `windows` says
+/// that a program of Windows does the removal, `listed` says
 /// that the program is one of [`recommend`].
 #[cfg(windows)]
-pub fn start(launch: &Launch, installer: bool, listed: bool, variable: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
+pub fn start(launch: &Launch, windows: bool, listed: bool, variable: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
     use windows::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-    use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
+    use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWow64DirectoryW};
     use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::core::PCWSTR;
 
@@ -537,12 +597,31 @@ pub fn start(launch: &Launch, installer: bool, listed: bool, variable: &dyn Fn(&
     // a link that changes in the meantime changes nothing.
     let real = std::fs::canonicalize(&launch.file).map_err(|_| NotStarted::File)?;
     let file = plain(&real.to_string_lossy()).ok_or(NotStarted::File)?;
-    let allowed = if installer {
+    let allowed = if windows {
+        // A program of Windows, where Windows itself says it is, and only
+        // with what is made here.
         let mut buffer = [0u16; 260];
         // SAFETY: the buffer is passed with its length.
         let length = unsafe { GetSystemDirectoryW(Some(&mut buffer)) } as usize;
-        let expected = format!(r"{}\msiexec.exe", String::from_utf16_lossy(&buffer[..length.min(buffer.len())]));
-        startup::folded(&file) == startup::folded(&expected)
+        let system = String::from_utf16_lossy(&buffer[..length.min(buffer.len())]);
+        // SAFETY: as above.
+        let length = unsafe { GetSystemWow64DirectoryW(Some(&mut buffer)) } as usize;
+        let system32 = String::from_utf16_lossy(&buffer[..length.min(buffer.len())]);
+        let is = |directory: &str, name: &str| !directory.is_empty() && startup::folded(&file) == startup::folded(&format!(r"{directory}\{name}"));
+        if is(&system, "msiexec.exe") {
+            launch.arguments.strip_prefix("/x ").and_then(product_code).is_some_and(|code| launch.arguments.len() == code.len() + 3)
+        } else if is(&system32, "rundll32.exe") {
+            // The library is run as much as the program is: no link may lead
+            // elsewhere from its place.
+            NVIDIA_PACKAGES.iter().any(|package| {
+                launch.arguments.strip_prefix('"').and_then(|rest| rest.chars().next()).is_some_and(|drive| {
+                    let library = nvidia_library(drive);
+                    launch.arguments == format!(r#""{library}",UninstallPackage {package}"#) && std::fs::canonicalize(&library).ok().and_then(|real| plain(&real.to_string_lossy())).is_some_and(|real| startup::folded(&real) == startup::folded(&library))
+                })
+            })
+        } else {
+            false
+        }
     } else {
         runnable(&file, variable) && !(startup::is_protection("", Some(Path::new(&file))) || (!listed && startup::is_security("", Some(Path::new(&file)))))
     };

@@ -29,6 +29,8 @@ struct Run {
     id: String,
     origin: Origin,
     key: String,
+    /// The product code it is removed by, if that is registered apart from it.
+    code: Option<String>,
     process: Started,
 }
 
@@ -208,8 +210,8 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
     if programs::keeps_personal_data(&now, &variable(&env)) && !confirmed.iter().any(|kind| kind == "personal") {
         return Err("unconfirmed".to_string());
     }
-    let installer = matches!(now.uninstall, Some(Uninstall::Installer(_)));
-    let process = programs::start(&launch, installer, recommend::item_of(&now).is_some(), &variable(&env)).map_err(|why| match why {
+    let windows = matches!(now.uninstall, Some(Uninstall::Installer(_) | Uninstall::Nvidia(..)));
+    let process = programs::start(&launch, windows, recommend::item_of(&now).is_some(), &variable(&env)).map_err(|why| match why {
         NotStarted::File => "file".to_string(),
         NotStarted::Declined => "declined".to_string(),
         NotStarted::Failed(why) => format!("failed: {why}"),
@@ -219,6 +221,10 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
     runs.push(Run {
         id,
         origin: now.origin,
+        code: match now.uninstall {
+            Some(Uninstall::Installer(code)) if code != now.key => Some(code),
+            _ => None,
+        },
         key: now.key,
         process,
     });
@@ -228,6 +234,8 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
 /// Whether a program whose uninstaller was started is no longer registered.
 #[tauri::command(async)]
 pub fn programs_gone(state: State<'_, ProgramsState>, id: String) -> Result<bool, String> {
-    let (origin, key) = held(&state.runs).iter().find(|run| run.id == id).map(|run| (run.origin, run.key.clone())).ok_or("missing")?;
-    programs::is_gone(&crate::startup_cmd::registry(), &places(), origin, &key)
+    let (origin, key, code) = held(&state.runs).iter().find(|run| run.id == id).map(|run| (run.origin, run.key.clone(), run.code.clone())).ok_or("missing")?;
+    let gone = |key: &str| programs::is_gone(&crate::startup_cmd::registry(), &places(), origin, key);
+    // With the product gone, the entry beside it is only a remnant.
+    Ok(gone(&key)? || code.is_some_and(|code| gone(&code).unwrap_or(false)))
 }

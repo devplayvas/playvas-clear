@@ -13,7 +13,7 @@ const ROWS: Row[] = [
   ["Epic Games Launcher", "Epic Games, Inc.", '"C:\\Program Files\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe" -silent', "user", "run", true, null],
   ["updater_x64.exe", "", "C:\\Users\\user\\AppData\\Roaming\\Updater\\updater_x64.exe", "user", "run", true, null],
   ["wsl-autostart.vbs", "", "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\wsl-autostart.vbs", "user", "folder", true, null],
-  ["V3 Lite", "AhnLab, Inc.", '"C:\\Program Files\\AhnLab\\V3Lite40\\V3LTray.exe"', "user", "run", true, "security"],
+  ["V3 Lite", "AhnLab, Inc.", '"C:\\Program Files\\AhnLab\\V3Lite40\\V3LTray.exe"', "user", "run", true, null],
   ["Windows Security notification icon", "Microsoft Corporation", "C:\\WINDOWS\\system32\\SecurityHealthSystray.exe", "machine", "run", true, "system"],
   ["Realtek HD Audio Universal Service", "Realtek Semiconductor", '"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\realtekservice.inf_amd64\\RtkAudUService64.exe" -background', "machine", "run", false, "system"],
   ["AnySign4PC", "Hancom Secure Inc.", '"C:\\Program Files (x86)\\SoftForum\\XecureWeb\\AnySign\\dll\\AnySign4PC.exe"', "machine", "run32", true, null],

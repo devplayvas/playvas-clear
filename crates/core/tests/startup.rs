@@ -296,51 +296,102 @@ fn machine_entries_windows_parts_and_security_programs_are_locked() {
     // What cannot be judged is locked.
     assert_eq!(judged("Java", r"C:\Program Files\Java\bin\javaw -jar app.jar"), Some(Lock::Unclear));
     assert_eq!(startup::lock_of(&entry("Steam", r#""C:\Program Files (x86)\Steam\steam.exe""#), None, &variable), Some(Lock::Unclear));
-    // Security programs, by the folders and the name of the program.
-    assert_eq!(judged("V3 Lite", r#""C:\Program Files\AhnLab\V3Lite40\V3LTray.exe""#), Some(Lock::Security));
-    assert_eq!(judged("Riot Vanguard", r#""C:\Program Files\Riot Vanguard\vgtray.exe""#), Some(Lock::Security));
-    assert_eq!(judged("GameGuard", r"C:\Program Files\INCAInternet\GameGuard\gg.exe"), Some(Lock::Security));
-    assert_eq!(judged("SmartCert", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe"), Some(Lock::Security));
-    assert_eq!(judged("nProtect Netizen", r"C:\Program Files\INCAInternet\Netizen\n.exe"), Some(Lock::Security));
+    // What protects the computer as a part of Windows.
+    for (name, command) in [
+        ("SecurityHealth", r"C:\Tools\a.exe"),
+        ("Defender", r#""C:\Program Files\Windows Defender\MSASCuiL.exe""#),
+        ("Windows Defender", r"C:\Tools\a.exe"),
+        ("Microsoft Defender", r#""C:\Program Files\Microsoft Defender\a.exe""#),
+        ("Platform", r"C:\ProgramData\Microsoft\Windows Defender\Platform\4.18\MsMpEng.exe"),
+    ] {
+        assert_eq!(judged(name, command), Some(Lock::Security), "{name} {command}");
+    }
+    // Other security programs are the choice of the user.
+    for (name, command) in [
+        ("Riot Vanguard", r#""C:\Program Files\Riot Vanguard\vgtray.exe""#),
+        ("V3 Lite", r#""C:\Program Files\AhnLab\V3Lite40\V3LTray.exe""#),
+        ("SmartCert", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe"),
+        ("ViRobot", r"C:\Program Files\HAURI\ViRobot\v.exe"),
+    ] {
+        assert_eq!(judged(name, command), None, "{name} {command}");
+    }
+    // Ordinary programs are not locked by an argument, an account name or a word that merely contains a mark.
+    assert_eq!(judged("App", r#""C:\Program Files\App\app.exe" --windefender"#), None);
+    assert_eq!(judged("KakaoTalk", r"C:\Users\Windefend\AppData\Local\Kakao\KakaoTalk.exe"), None);
     // Paths that lead elsewhere than they look.
     for command in [r"C:\\Windows\\System32\\x.exe", r"C:\Temp\..\Windows\System32\x.exe", r"%NoSuch%\System32\x.exe", r"C:\PROGRA~1\RIOTVA~1\x.exe", r"D:\Windows\System32\x.exe"] {
         assert!(judged("Odd", command).is_some(), "{command}");
     }
-    for command in [r"한글\app.exe", r"\Windows\System32\x.exe", r"C:\Windows.\System32\x.exe", r"C:\Windows \System32\x.exe", r"\\localhost\C$\Windows\System32\x.exe", r"C:\Program Files\HAURI\ViRobot\v.exe", r"é\x.exe", "\"\"", "%", r"C:", r"\"] {
+    for command in [r"한글\app.exe", r"\Windows\System32\x.exe", r"C:\Windows.\System32\x.exe", r"C:\Windows \System32\x.exe", r"\\localhost\C$\Windows\System32\x.exe", r"é\x.exe", "\"\"", "%", r"C:", r"\"] {
         assert!(judged("Odd", command).is_some(), "{command}");
     }
     for command in [r"C:\Program Files\App\\app.exe", r"C:\Users\HONGGI~1\AppData\Local\App\app.exe", r"C:\프로그램\앱.exe", r"C:\Users\me\AppData\Local\Discord\Update.exe --processStart Discord.exe"] {
         assert_eq!(judged("App", command), None, "{command}");
     }
-    // Of all users, only what is known, by name, location and exact path.
+    // Of all users, only programs below a program directory, as written.
     let machine = |source: Source, name: &str, command: &str| startup::lock_of(&Entry { key: Key { scope: Scope::Machine, source, name: name.to_string() }, ..entry(name, command) }, Some(&root), &variable);
     let cert = r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe";
-    assert_eq!(machine(Source::Run32, "SmartCert", cert), None);
-    assert_eq!(machine(Source::Run32, "AnySign4PC", r#""C:\Program Files (x86)\SoftForum\XecureWeb\AnySign\dll\AnySign4PC.exe" "port=10530""#), None);
-    assert_eq!(machine(Source::Run32, "Intel® Graphics Software", r#""C:\Program Files\Intel\Intel Graphics Software\IntelGraphicsSoftware.exe" -s"#), None);
     for (source, name, command) in [
-        (Source::Run, "SmartCert", cert),
+        (Source::Run32, "SmartCert", cert),
+        (Source::Run32, "AnySign4PC", r#""C:\Program Files (x86)\SoftForum\XecureWeb\AnySign\dll\AnySign4PC.exe" "port=10530""#),
+        (Source::Run32, "Intel® Graphics Software", r#""C:\Program Files\Intel\Intel Graphics Software\IntelGraphicsSoftware.exe" -s"#),
+        (Source::Run, "Riot Vanguard", r#""C:\Program Files\Riot Vanguard\vgtray.exe""#),
+        (Source::Run, "ViRobot", r"C:\Program Files\HAURI\ViRobot\v.exe"),
+        (Source::Run, "Any", r#""C:\Program Files\프로그램\앱.exe" --tray /start:1"#),
+        (Source::Run, "Any", r"C:/Program Files/App/a.exe -silent"),
+        (Source::Run, "OneDrive", r#""C:\Program Files\Microsoft OneDrive\OneDrive.exe" /background"#),
+    ] {
+        assert_eq!(machine(source, name, command), None, "{name} {command}");
+    }
+    for (source, name, command) in [
         (Source::Folder, "SmartCert", cert),
-        (Source::Run32, "SmartCert2", cert),
-        (Source::Run32, "SmartCert", r"C:\Temp\DreamSecurity\SmartCert\SmartCert.exe"),
-        (Source::Run32, "SmartCert", r"C:\Program Files (x86)\x\..\DreamSecurity\SmartCert\SmartCert.exe"),
-        (Source::Run32, "SmartCert", r"%ProgramFiles(x86)%\DreamSecurity\SmartCert\SmartCert.exe"),
-        (Source::Run32, "SmartCert", r#"C:\Windows\System32\cmd.exe /c "C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe""#),
-        (Source::Run32, "ViRobot", r"C:\Program Files\HAURI\ViRobot\v.exe"),
-        (Source::Run, "WRSVC", r"C:\Program Files\Webroot\WRSA.exe"),
-        (Source::Run, "FACEIT AC", r"C:\Program Files\FACEIT AC\faceitclient.exe"),
-        (Source::Run, "Any Other", r"C:\Program Files\Any\other.exe"),
         (Source::Folder, "Tray.lnk", r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Tray.lnk"),
+        (Source::Run, "SecurityHealth", r"%windir%\system32\SecurityHealthSystray.exe"),
+        (Source::Run, "RtkAudUService", r#""C:\WINDOWS\System32\DriverStore\FileRepository\r\RtkAudUService64.exe" -background"#),
+        (Source::Run, "Any", r"C:\Temp\DreamSecurity\SmartCert.exe"),
+        (Source::Run, "Any", r"C:\ProgramData\Any\any.exe"),
+        (Source::Run, "Any", r"C:\Program Files\any.exe"),
+        (Source::Run, "Any", r"C:\Program Files\x\..\Windows Defender\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\x\..\..\Windows\System32\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Windows Defender Advanced Threat Protection\MsSense.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Windows NT\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files (x86)\Common Files\Microsoft Shared\a.exe"),
+        (Source::Run, "Any", r"C:\PROGRA~1\WINDOW~1\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\WINDOW~1\a.exe"),
+        (Source::Run, "Any", r"%ProgramFiles%\Any\any.exe"),
+        (Source::Run, "Any", r#""C:\Program Files\Any\any.exe" %windir%\system32\x.dll"#),
+        (Source::Run, "Any", r#""C:\Program Files\Any\any.exe" C:\Windows\System32\x.dll"#),
+        (Source::Run, "Any", r#""C:\Program Files\Python\python.exe" C:\x.py"#),
+        (Source::Run, "Any", r"C:\Program Files\Any\any.bat"),
+        (Source::Run32, "SmartCert", r"C:\Program Files (x86)\x\..\DreamSecurity\SmartCert\SmartCert.exe"),
+        (Source::Run32, "SmartCert", r#"C:\Windows\System32\cmd.exe /c "C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe""#),
+        (Source::Run, "Any", r"C:\Temp\..\Program Files\App\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\App\\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Internet Explorer\iexplore.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Common Files\System\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Common Files\Services\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Microsoft Update Health Tools\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\PCHealthCheck\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\RUXIM\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Hyper-V\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\ModifiableWindowsApps\a\a.exe"),
+        (Source::Run, "Any", r"C:\Program Files\Users\Windows Defender\a.exe"),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" C:\\Windows\\System32\\ctfmon.exe"#),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" C:\.\Windows\System32\x"#),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" "C:\Program Files\Windows Defender\x""#),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" ctfmon.exe"#),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" --run=ctfmon.exe"#),
+        (Source::Run, "Any", r#""C:\Program Files\App\run.exe" a.dll,Entry"#),
+        (Source::Run, "Any", r#""C:\Program Files\Git\git-bash.exe""#),
+        (Source::Run, "Any", "\""),
+        (Source::Run, "Any", "\0"),
+        (Source::Run, "Any", "C:\\"),
+        (Source::Run, "Any", "C:한\\"),
+        (Source::Run, "Any", r"한글\any.exe"),
+        (Source::Run, "Any", ""),
     ] {
         assert!(machine(source, name, command).is_some(), "{name} {command}");
     }
-    assert_eq!(judged("egui", r#""C:\Program Files\ESET\ESET Security\ecmds.exe""#), Some(Lock::Security));
-    // Ordinary programs are not locked by an argument, an account name or a word that merely contains a mark.
-    assert_eq!(judged("Steam", r#""C:\Program Files (x86)\Steam\steam.exe" -silent"#), None);
-    assert_eq!(judged("App", r#""C:\Program Files\App\app.exe" --reset-window --preset=fast"#), None);
-    assert_eq!(judged("Typesetter", r#""C:\Program Files\Typesetter\typesetter.exe""#), None);
-    assert_eq!(judged("KakaoTalk", r"C:\Users\Norton\AppData\Local\Kakao\KakaoTalk.exe"), None);
-    assert_eq!(judged("Vanguard Investments", r#""C:\Program Files\Vanguard Investments\app.exe""#), None);
 }
 
 #[test]

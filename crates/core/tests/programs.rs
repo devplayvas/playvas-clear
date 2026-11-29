@@ -415,6 +415,75 @@ fn listed_banking_helpers_can_be_removed_and_nothing_else_of_their_kind() {
     assert_eq!(programs::lock_of(&program("AnySign4PC", r"C:\Program Files\AhnLab\V3\Uninst.exe"), &variable), Some(Lock::Security));
 }
 
+#[test]
+fn a_second_registration_of_an_installer_product_is_removed_by_its_code() {
+    let code = "{7B382909-B257-4F14-A338-F0A2A8F1FF7D}";
+    let lock = |origin: Origin, command: &str, name: &str, publisher: &str, extra: &[(&str, Value)]| {
+        let (memory, places) = sample();
+        let place = if origin == Origin::User { &places.user } else { &places.machine };
+        memory.program(place, "Surfshark 6.22.1999", &[("DisplayName", text("Surfshark")), ("Publisher", text("Surfshark")), ("UninstallString", text(command))]);
+        memory.program(place, code, &[("DisplayName", text(name)), ("Publisher", text(publisher)), ("SystemComponent", Value::Number(1)), ("WindowsInstaller", Value::Number(1)), ("UninstallString", text(&format!("MsiExec.exe /I{code}")))]);
+        memory.program(place, code, extra);
+        let listed = programs::list(&memory, &places).unwrap();
+        let program = listed.iter().find(|program| program.key == "Surfshark 6.22.1999").unwrap();
+        programs::launch(program, &variable).map(|launch| launch.shown())
+    };
+    let good = format!("msiexec.exe /i {code} AI_UNINSTALLER_CTP=1");
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Surfshark", &[]), Ok(format!(r#""D:\WinNT\System32\msiexec.exe" /x {code}"#)));
+    for command in [
+        format!("msiexec.exe /i {code} TRANSFORMS=evil.mst"),
+        format!("msiexec.exe /i {code} A=1 /qn"),
+        format!("msiexec.exe /i {code} PROP=12"),
+        format!("msiexec.exe /i {code} {{00000000-1111-2222-3333-444444444444}}"),
+        format!("msiexec.exe /p {code} A=1"),
+        format!("evil.exe /i {code} A=1"),
+        "msiexec.exe /i {00000000-1111-2222-3333-444444444444} A=1".to_string(),
+    ] {
+        assert_eq!(lock(Origin::Machine, &command, "Surfshark", "Surfshark", &[]), Err(Lock::Unclear), "{command}");
+    }
+    assert_eq!(lock(Origin::Machine, &good, "Other Product", "Surfshark", &[]), Err(Lock::Unclear));
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Someone", &[]), Err(Lock::Unclear));
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Surfshark", &[("NoRemove", Value::Number(1))]), Err(Lock::Unclear));
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Surfshark", &[("WindowsInstaller", Value::Number(0))]), Err(Lock::Unclear));
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Surfshark", &[("ParentKeyName", text("x"))]), Err(Lock::Unclear));
+    assert_eq!(lock(Origin::Machine, &good, "Surfshark", "Surfshark", &[("ReleaseType", text("Hotfix"))]), Err(Lock::Unclear));
+    // A registration of the user could name any product.
+    assert_eq!(lock(Origin::User, &good, "Surfshark", "Surfshark", &[]), Err(Lock::Unclear));
+}
+
+#[test]
+fn only_programs_of_the_nvidia_installer_are_removed_through_rundll32() {
+    let lock = |place: fn(&Places) -> &(Hive, String), key: &str, name: &str, command: &str| {
+        let (memory, places) = sample();
+        memory.program(place(&places), key, &[("DisplayName", text(name)), ("Publisher", text("NVIDIA Corporation")), ("UninstallString", text(command))]);
+        programs::launch(find(&programs::list(&memory, &places).unwrap(), name), &variable).map(|launch| launch.shown())
+    };
+    let machine: fn(&Places) -> &(Hive, String) = |places| &places.machine;
+    let key = |package: &str| format!("{{B2FE1952-0186-46C3-BAEC-A80AA35AC5B8}}_{package}");
+    let command = |package: &str| format!(r#""C:\WINDOWS\SysWOW64\RunDll32.EXE" "C:\Program Files\NVIDIA Corporation\Installer2\InstallerCore\NVI2.DLL",UninstallPackage {package}"#);
+    for (package, name) in [("Display.NvApp", "NVIDIA App 11.0.9.585"), ("NVIDIABroadcast", "NVIDIA Broadcast 2.1.0"), ("FrameViewSdk", "NVIDIA FrameView SDK 1.9")] {
+        assert_eq!(lock(machine, &key(package), name, &command(package)), Ok(format!(r#""D:\WinNT\SysWOW64\rundll32.exe" "C:\Program Files\NVIDIA Corporation\Installer2\InstallerCore\NVI2.DLL",UninstallPackage {package}"#)));
+    }
+    let app = "NVIDIA App";
+    for (key, command) in [
+        (key("Display.Driver"), command("Display.Driver")),
+        (key("Display.NvApp"), command("Display.Driver")),
+        (key("Display.NvApp"), command("NVIDIABroadcast")),
+        ("Other".to_string(), command("Display.NvApp")),
+        (key("Display.NvApp"), command("Display.NvApp & calc")),
+        (key("Display.NvApp"), command("Display.NvApp").replace("NVI2.DLL", r"..\evil.DLL")),
+        (key("Display.NvApp"), command("Display.NvApp").replace(r"C:\Program Files\", r"C:\Temp\")),
+        (key("Display.NvApp"), command("Display.NvApp").replace("RunDll32", "evil")),
+        (key("Display.NvApp"), command("Display.NvApp").replace("UninstallPackage", "Other")),
+        (key("Display.NvApp"), "\"한".to_string()),
+    ] {
+        assert_eq!(lock(machine, &key, app, &command), Err(Lock::Unclear), "{key} {command}");
+    }
+    assert_eq!(lock(|places| &places.user, &key("Display.NvApp"), app, &command("Display.NvApp")), Err(Lock::Unclear));
+    // A driver stays a driver, whatever its command.
+    assert_eq!(lock(machine, &key("Display.NvApp"), "NVIDIA 그래픽 드라이버", &command("Display.NvApp")), Err(Lock::System));
+}
+
 /// The same reading through the real registry functions, below a key of
 /// this application.
 #[cfg(windows)]

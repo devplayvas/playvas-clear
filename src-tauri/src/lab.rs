@@ -144,7 +144,7 @@ pub fn lab_startup_seed() -> Result<(), String> {
         registry.set_text(places.user_run.0, &places.user_run.1, "Sample Chat", r#""C:\Program Files\Sample\chat.exe" --tray"#)?;
         registry.set_text(places.user_run.0, &places.user_run.1, "Sample Updater ", r"C:\Tools\Sample Updater\update.exe /background")?;
         registry.set_binary(places.user_approved.0, &format!(r"{}\Run", places.user_approved.1), "Sample Updater ", &[3, 0, 0, 0, 0x7D, 0x19, 0xE5, 0x65, 0x46, 0xE1, 0xDC, 0x01])?;
-        registry.set_text(places.user_run.0, &places.user_run.1, "Sample Guard", r#""C:\Program Files\AhnLab\Sample\guard.exe""#)?;
+        registry.set_text(places.user_run.0, &places.user_run.1, "Sample Guard", r#""C:\Program Files\Windows Defender\guard.exe""#)?;
         registry.set_text(places.machine_run.0, &places.machine_run.1, "Sample Driver", r"%SystemRoot%\System32\sample.exe")?;
         registry.set_text(places.machine_run32.0, &places.machine_run32.1, "SmartCert", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe")?;
         for (name, kind) in [("nossvc", 0x10), ("WinDefend", 0x10)] {

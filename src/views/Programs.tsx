@@ -222,8 +222,9 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
       started.current.set(asked.id, { name: asked.name, publisher: asked.publisher, at: Date.now() });
       setStage("running");
     } catch (reason) {
-      const texts: Record<string, TextKey> = { declined: "startDeclined", busy: "startBusy", changed: "startChanged" };
-      setMark({ id: asked.id, text: texts[String(reason)] ?? "notStarted" });
+      const texts: Record<string, TextKey> = { busy: "startBusy", changed: "startChanged" };
+      // Declining the request of Windows is a choice, not a failure.
+      if (reason !== "declined") setMark({ id: asked.id, text: texts[String(reason)] ?? "notStarted" });
       leave();
       // What is installed may have changed; show it as it is now.
       await again.current();

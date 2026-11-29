@@ -434,7 +434,7 @@ fn marked(marks: &[&str], name: &str, target: Option<&Path>) -> bool {
         let components: Vec<&str> = path.split('\\').collect();
         for (index, component) in components.iter().enumerate() {
             // `C:\Users\<name>`: the account name is not a program.
-            if index > 0 && components[index - 1] == "users" {
+            if index == 2 && components[1] == "users" {
                 continue;
             }
             parts.push((*component).to_string());
@@ -461,16 +461,6 @@ pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
     is_protection(name, target) || marked(&BANKING_MARKS, name, target)
 }
 
-/// Entries of all users that may be switched, each by its location, its exact
-/// name and what follows the program directory in its path. They were looked
-/// at one by one. Everything else registered for all users stays locked: a
-/// list of what to keep out would always miss something.
-const KNOWN: [(Source, &str, &str); 3] = [
-    (Source::Run32, "AnySign4PC", r"softforum\xecureweb\anysign\dll\anysign4pc.exe"),
-    (Source::Run32, "SmartCert", r"dreamsecurity\smartcert\smartcert.exe"),
-    (Source::Run32, "Intel® Graphics Software", r"intel\intel graphics software\intelgraphicssoftware.exe"),
-];
-
 /// Whether a path is exactly `<drive>:\Program Files\<rest>`, or the same
 /// below the directory of 32-bit programs. No variable takes part in this.
 pub(crate) fn is_program(path: &str, rest: &str) -> bool {
@@ -487,21 +477,65 @@ pub(crate) fn literal_target(command: &str) -> Option<PathBuf> {
     target_of(command, &|_| None)
 }
 
-fn is_known(entry: &Entry) -> bool {
-    KNOWN.iter().any(|(source, name, rest)| {
-        entry.key.scope == Scope::Machine && entry.key.source == *source && entry.key.name == *name && literal_target(&entry.command).is_some_and(|target| is_program(&target.to_string_lossy(), rest))
-    })
+/// Marks of what protects the computer as a part of Windows. Other security
+/// programs are the choice of the user, and can be switched.
+const WINDOWS_SECURITY_MARKS: [&str; 8] = ["securityhealth", "windows defender", "microsoft defender", "windows security", "microsoft security", "msmpeng", "mssense", "windefend"];
+
+/// Short names can stand for anything; that of an account does not matter.
+fn has_short_name(path: &str) -> bool {
+    let parts: Vec<&str> = path.split('\\').collect();
+    parts.iter().enumerate().any(|(at, part)| !(at == 2 && parts[1] == "users") && part.rsplit_once('~').is_some_and(|(_, number)| number.starts_with(|letter: char| letter.is_ascii_digit())))
+}
+
+/// Directories below the program directory that are parts of Windows; those
+/// that begin with `windows` come on top.
+const WINDOWS_DIRECTORIES: [&str; 12] = [
+    r"internet explorer\",
+    r"common files\system\",
+    r"common files\services\",
+    r"common files\microsoft shared\",
+    r"microsoft.net\",
+    r"microsoft update health tools\",
+    r"microsoft security client\",
+    r"modifiablewindowsapps\",
+    r"pchealthcheck\",
+    r"ruxim\",
+    r"hyper-v\",
+    r"reference assemblies\",
+];
+
+/// Whether an entry of all users starts a program that was installed: one
+/// below a program directory that is not a part of Windows, written without
+/// detours. The command is taken as it is written, so that no variable takes
+/// part in this.
+fn is_installed_program(entry: &Entry) -> bool {
+    // What a file in the startup folder leads to is not looked at.
+    if entry.key.source == Source::Folder || entry.command.contains('%') {
+        return false;
+    }
+    let command = folded(entry.command.trim());
+    let Some(written) = literal_target(&entry.command).map(|target| folded(&target.to_string_lossy())) else { return false };
+    let Some(path) = crate::programs::plain(&written).filter(|path| *path == written) else { return false };
+    let Some(rest) = [r"\program files\", r"\program files (x86)\"].iter().find_map(|base| path.get(2..).and_then(|path| path.strip_prefix(base))) else { return false };
+    let windows = !rest.contains('\\') || rest.starts_with("windows") || WINDOWS_DIRECTORIES.iter().any(|directory| rest.starts_with(directory));
+    let host = path.rsplit('\\').next().is_some_and(crate::programs::is_host);
+    // What it is told to run: no other program, and nothing of Windows.
+    let Some(arguments) = command.find(&path).and_then(|at| command.get(at + path.len()..)) else { return false };
+    let other = arguments.split(|letter: char| letter.is_whitespace() || matches!(letter, '"' | '=' | ',' | ';')).any(|word| PROGRAM_ENDINGS.iter().chain([&".dll", &".cpl"]).any(|ending| word.ends_with(ending)));
+    let into_windows = arguments.split('\\').any(|part| {
+        let part = part.trim();
+        part == "windows" || ["windows ", "microsoft security"].iter().any(|mark| part.starts_with(mark))
+    });
+    !windows && !host && !other && !into_windows && !has_short_name(&path) && path.ends_with(".exe")
 }
 
 /// Why an entry may not be switched, if it may not. What cannot be judged
-/// is locked: an entry of all users that is not a known one, one whose
-/// program cannot be told, and everything when the Windows directory is not
-/// known.
+/// is locked: an entry of all users that does not start an installed
+/// program, one whose program cannot be told, and everything when the
+/// Windows directory is not known.
 pub fn lock_of(entry: &Entry, system_root: Option<&Path>, variable: &dyn Fn(&str) -> Option<String>) -> Option<Lock> {
-    if is_known(entry) {
-        return None;
-    }
-    if is_security(&entry.key.name, entry.target.as_deref()) {
+    let is_windows_security = |target: Option<&Path>| marked(&WINDOWS_SECURITY_MARKS, &entry.key.name, target);
+    if is_windows_security(entry.target.as_deref()) {
         return Some(Lock::Security);
     }
     let Some(root) = system_root else { return Some(Lock::Unclear) };
@@ -524,13 +558,10 @@ pub fn lock_of(entry: &Entry, system_root: Option<&Path>, variable: &dyn Fn(&str
     if target.starts_with(&below) || target[2..].starts_with(r"\windows\") {
         return Some(Lock::System);
     }
-    // Short names can stand for anything; that of an account does not matter.
-    let parts: Vec<&str> = target.split('\\').collect();
-    let short = parts.iter().enumerate().any(|(at, part)| !(at == 2 && parts[1] == "users") && part.rsplit_once('~').is_some_and(|(_, number)| number.starts_with(|letter: char| letter.is_ascii_digit())));
-    if short || target.contains('%') || is_security("", Some(Path::new(&target))) {
+    if has_short_name(&target) || target.contains('%') || is_windows_security(Some(Path::new(&target))) {
         return Some(Lock::Unclear);
     }
-    (entry.key.scope == Scope::Machine).then_some(Lock::Unclear)
+    (entry.key.scope == Scope::Machine && !is_installed_program(entry)).then_some(Lock::Unclear)
 }
 
 /// The record of an entry's state. An error means that it could not be

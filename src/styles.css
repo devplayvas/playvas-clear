@@ -776,3 +776,6 @@ body { font-size: 12.5px; line-height: 1.4; }
 .tuneset .seg span { padding: 1px 9px; font-size: 11.5px; }
 .tunegroup { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; color: var(--p); }
 .head[hidden] { display: none; }
+
+.pickbar.inline { flex: 1 1 0; min-width: 0; padding: 0; background: none; border: 0; }
+.pickbar.inline .btn.review { height: 26px; }
