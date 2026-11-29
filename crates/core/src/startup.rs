@@ -10,6 +10,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::undo::{self, Now};
+
 /// Whose setting an entry is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Scope {
@@ -97,6 +99,31 @@ pub struct Change {
     /// The record before the change; `None` if there was none.
     pub before: Option<Vec<u8>>,
     pub after: Vec<u8>,
+}
+
+impl undo::Change for Change {
+    fn same(&self, other: &Change) -> bool {
+        self.key == other.key
+    }
+    fn leads_to(&self, later: &Change) -> bool {
+        later.before.as_deref() == Some(&self.after[..])
+    }
+    fn then(&mut self, later: Change) {
+        self.after = later.after;
+    }
+    fn is_nothing(&self) -> bool {
+        self.before.as_deref() == Some(&self.after[..])
+    }
+}
+
+/// What a record is now, compared with a change of it.
+pub fn now(registry: &dyn Registry, places: &Places, change: &Change) -> Now {
+    match record_of(registry, places, &change.key) {
+        Ok(now) if now == change.before => Now::Before,
+        Ok(now) if now.as_deref() == Some(&change.after[..]) => Now::After,
+        Ok(_) => Now::Other,
+        Err(_) => Now::Unknown,
+    }
 }
 
 /// The registry hive a key lies in.
@@ -320,7 +347,27 @@ pub fn target_of(command: &str, variable: &dyn Fn(&str) -> Option<String>) -> Op
 /// something to do from a list by accident. A mark of one word has to begin
 /// a word of the registered name or of a folder or file name of the
 /// program; a mark of several words has to occur in one of them.
-const SECURITY_MARKS: [&str; 39] = [
+const PROTECTION_MARKS: [&str; 51] = [
+    "virobot",
+    "hauri",
+    "tachyon",
+    "f-secure",
+    "webroot",
+    "wrsvc",
+    "symantec",
+    "faceit",
+    "360safe",
+    "360 total",
+    "panda security",
+    "comodo",
+    "trellix",
+    "sentinelone",
+    "cybereason",
+    "bullguard",
+    "g data",
+    "punkbuster",
+    "wellbia",
+    "hackshield",
     "알약",
     "estsecurity",
     "avg",
@@ -346,6 +393,17 @@ const SECURITY_MARKS: [&str; 39] = [
     "malwarebytes",
     "eset",
     "riot vanguard",
+    "gameguard",
+    "game guard",
+    "antivirus",
+    "anti-virus",
+    "vaccine",
+    "백신",
+];
+
+/// Marks of certificate, keyboard and banking helpers. They are of use while
+/// a site asks for them; that site installs them again.
+const BANKING_MARKS: [&str; 14] = [
     "anysign",
     "nprotect",
     "touchen",
@@ -366,10 +424,10 @@ pub(crate) fn folded(text: &str) -> String {
     text.replace('/', "\\").to_lowercase()
 }
 
-/// Whether the registered name or the path of the program names a security
+/// Whether one of the marks is in the registered name or the path of the
 /// program. Arguments of the command line and the name of the user's own
 /// folder say nothing about that and are not looked at.
-pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
+fn marked(marks: &[&str], name: &str, target: Option<&Path>) -> bool {
     let mut parts = vec![name.to_lowercase()];
     if let Some(target) = target {
         let path = folded(&target.to_string_lossy());
@@ -383,8 +441,8 @@ pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
         }
     }
     parts.iter().any(|part| {
-        SECURITY_MARKS.iter().any(|mark| {
-            if mark.contains(' ') {
+        marks.iter().any(|mark| {
+            if mark.contains([' ', '-']) {
                 part.contains(mark)
             } else {
                 part.split(|letter: char| !letter.is_alphanumeric()).any(|word| word.starts_with(mark))
@@ -393,12 +451,55 @@ pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
     })
 }
 
+/// An antivirus or anti-cheat program.
+pub(crate) fn is_protection(name: &str, target: Option<&Path>) -> bool {
+    marked(&PROTECTION_MARKS, name, target)
+}
+
+/// Any security program, banking helpers included.
+pub(crate) fn is_security(name: &str, target: Option<&Path>) -> bool {
+    is_protection(name, target) || marked(&BANKING_MARKS, name, target)
+}
+
+/// Entries of all users that may be switched, each by its location, its exact
+/// name and what follows the program directory in its path. They were looked
+/// at one by one. Everything else registered for all users stays locked: a
+/// list of what to keep out would always miss something.
+const KNOWN: [(Source, &str, &str); 3] = [
+    (Source::Run32, "AnySign4PC", r"softforum\xecureweb\anysign\dll\anysign4pc.exe"),
+    (Source::Run32, "SmartCert", r"dreamsecurity\smartcert\smartcert.exe"),
+    (Source::Run32, "Intel® Graphics Software", r"intel\intel graphics software\intelgraphicssoftware.exe"),
+];
+
+/// Whether a path is exactly `<drive>:\Program Files\<rest>`, or the same
+/// below the directory of 32-bit programs. No variable takes part in this.
+pub(crate) fn is_program(path: &str, rest: &str) -> bool {
+    let path = folded(path);
+    let bytes = path.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b':' {
+        return false;
+    }
+    [r"\program files\", r"\program files (x86)\"].iter().any(|base| path[2..].strip_prefix(base).is_some_and(|found| found == rest))
+}
+
+/// What a command line starts, taken as it is written: no variable is expanded.
+pub(crate) fn literal_target(command: &str) -> Option<PathBuf> {
+    target_of(command, &|_| None)
+}
+
+fn is_known(entry: &Entry) -> bool {
+    KNOWN.iter().any(|(source, name, rest)| {
+        entry.key.scope == Scope::Machine && entry.key.source == *source && entry.key.name == *name && literal_target(&entry.command).is_some_and(|target| is_program(&target.to_string_lossy(), rest))
+    })
+}
+
 /// Why an entry may not be switched, if it may not. What cannot be judged
-/// is locked: an entry for all users, one whose program cannot be told, and
-/// everything when the Windows directory is not known.
+/// is locked: an entry of all users that is not a known one, one whose
+/// program cannot be told, and everything when the Windows directory is not
+/// known.
 pub fn lock_of(entry: &Entry, system_root: Option<&Path>, variable: &dyn Fn(&str) -> Option<String>) -> Option<Lock> {
-    if entry.key.scope == Scope::Machine {
-        return Some(Lock::Admin);
+    if is_known(entry) {
+        return None;
     }
     if is_security(&entry.key.name, entry.target.as_deref()) {
         return Some(Lock::Security);
@@ -412,12 +513,24 @@ pub fn lock_of(entry: &Entry, system_root: Option<&Path>, variable: &dyn Fn(&str
     }
     let root = folded(&root.to_string_lossy());
     let below = format!(r"{}\", root.trim_end_matches('\\'));
+    let command = folded(&expand(&entry.command, variable));
     // The program itself, or something of Windows that it is told to run
     // (`rundll32 C:\Windows\...`, `cmd /c ...`).
-    if target.starts_with(&below) || folded(&expand(&entry.command, variable)).contains(&below) {
+    if target.starts_with(&below) || command.contains(&below) || command.contains(r":\windows\") {
         return Some(Lock::System);
     }
-    None
+    // Only a full path on a drive is judged, as it is without detours.
+    let Some(target) = crate::programs::plain(&target) else { return Some(Lock::Unclear) };
+    if target.starts_with(&below) || target[2..].starts_with(r"\windows\") {
+        return Some(Lock::System);
+    }
+    // Short names can stand for anything; that of an account does not matter.
+    let parts: Vec<&str> = target.split('\\').collect();
+    let short = parts.iter().enumerate().any(|(at, part)| !(at == 2 && parts[1] == "users") && part.rsplit_once('~').is_some_and(|(_, number)| number.starts_with(|letter: char| letter.is_ascii_digit())));
+    if short || target.contains('%') || is_security("", Some(Path::new(&target))) {
+        return Some(Lock::Unclear);
+    }
+    (entry.key.scope == Scope::Machine).then_some(Lock::Unclear)
 }
 
 /// The record of an entry's state. An error means that it could not be
@@ -515,9 +628,17 @@ pub fn set_enabled(registry: &dyn Registry, places: &Places, key: &Key, lock: Op
     if let Some(lock) = lock {
         return Err(Refusal::Locked(lock));
     }
+    let change = plan(registry, places, key, enabled, now)?;
+    let Some(change) = change else { return Ok(None) };
     if key.scope == Scope::Machine {
         return Err(Refusal::Locked(Lock::Admin));
     }
+    write(registry, places, &change)?;
+    Ok(Some(change))
+}
+
+/// What turning a program on or off would write; nothing is written.
+pub fn plan(registry: &dyn Registry, places: &Places, key: &Key, enabled: bool, now: SystemTime) -> Result<Option<Change>, Refusal> {
     if !usable_name(&key.name) || !registered(registry, places, key) {
         return Err(Refusal::Missing);
     }
@@ -530,22 +651,51 @@ pub fn set_enabled(registry: &dyn Registry, places: &Places, key: &Key, lock: Op
         _ => {}
     }
     let after = if enabled { enabled_record() } else { disabled_record(now) };
-    let (hive, path) = places.record(key);
-    registry.set_binary(hive, &path, &key.name, &after).map_err(Refusal::Failed)?;
-    let change = Change { key: key.clone(), before, after };
-    match record_of(registry, places, key) {
-        // Something else is there now; put back what was there before.
-        Ok(found) if found.as_deref() != Some(&change.after[..]) => {
-            let _ = match &change.before {
-                Some(bytes) => registry.set_binary(hive, &path, &key.name, bytes),
-                None => registry.delete(hive, &path, &key.name),
-            };
-            Err(Refusal::Failed("the record was not written".to_string()))
-        }
-        // Written, or written and not readable right now: either way the
-        // change is handed back, so that it can be reverted.
-        _ => Ok(Some(change)),
+    Ok(Some(Change { key: key.clone(), before, after }))
+}
+
+/// Writes a change, if the record still is what it was when it was planned.
+pub fn write(registry: &dyn Registry, places: &Places, change: &Change) -> Result<Written, Refusal> {
+    replace(registry, places, &change.key, change.before.as_deref(), Some(&change.after))
+}
+
+/// Replaces a record, if it is what `from` says, by one that says on or off,
+/// or by none. Nothing but a record of that form is ever written.
+pub fn replace(registry: &dyn Registry, places: &Places, key: &Key, from: Option<&[u8]>, to: Option<&[u8]>) -> Result<Written, Refusal> {
+    if !usable_name(&key.name) {
+        return Err(Refusal::Missing);
     }
+    // Neither is written what is not understood, nor over it.
+    if matches!(state_of(to), State::Unknown { .. }) || matches!(state_of(from), State::Unknown { .. }) {
+        return Err(Refusal::UnknownRecord);
+    }
+    if record_of(registry, places, key).map_err(Refusal::Failed)?.as_deref() != from {
+        return Err(Refusal::Changed);
+    }
+    let (hive, path) = places.record(key);
+    let put = |bytes: Option<&[u8]>| match bytes {
+        Some(bytes) => registry.set_binary(hive, &path, &key.name, bytes),
+        None => registry.delete(hive, &path, &key.name),
+    };
+    put(to).map_err(Refusal::Failed)?;
+    match record_of(registry, places, key) {
+        // Something else has written since. It is left alone.
+        Ok(found) if found.as_deref() != to => Err(Refusal::Changed),
+        Ok(_) => Ok(Written::Seen),
+        Err(_) => Ok(Written::Unseen),
+    }
+}
+
+/// Whether what was written could be read again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Written {
+    Seen,
+    Unseen,
+}
+
+/// The record of an entry as it is now.
+pub fn record(registry: &dyn Registry, places: &Places, key: &Key) -> Result<Option<Vec<u8>>, String> {
+    record_of(registry, places, key)
 }
 
 /// Takes a change back: the record becomes exactly what it was before. A
@@ -554,22 +704,10 @@ pub fn restore(registry: &dyn Registry, places: &Places, change: &Change) -> Res
     if change.key.scope == Scope::Machine {
         return Err(Refusal::Locked(Lock::Admin));
     }
-    if !usable_name(&change.key.name) {
-        return Err(Refusal::Missing);
+    match replace(registry, places, &change.key, Some(&change.after), change.before.as_deref())? {
+        Written::Seen => Ok(()),
+        Written::Unseen => Err(Refusal::Failed("the record cannot be read".to_string())),
     }
-    if record_of(registry, places, &change.key).map_err(Refusal::Failed)?.as_deref() != Some(&change.after[..]) {
-        return Err(Refusal::Changed);
-    }
-    let (hive, path) = places.record(&change.key);
-    match &change.before {
-        Some(bytes) => registry.set_binary(hive, &path, &change.key.name, bytes),
-        None => registry.delete(hive, &path, &change.key.name),
-    }
-    .map_err(Refusal::Failed)?;
-    if record_of(registry, places, &change.key).map_err(Refusal::Failed)? != change.before {
-        return Err(Refusal::Failed("the record was not restored".to_string()));
-    }
-    Ok(())
 }
 
 /// Name and publisher a program states about itself.

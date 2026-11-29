@@ -2,6 +2,11 @@
 
 use std::path::PathBuf;
 
+/// Tells a laboratory build from a release by looking at the file. Other
+/// texts of this module may be compiled away or compressed.
+#[used]
+static MARK: [u8; 28] = *b"PLAYVAS-CLEAR-LAB-BUILD-MARK";
+
 /// Creates a small sample file in the temporary directory and starts
 /// dragging it out of the window, so that dropping onto File Explorer or the
 /// desktop can be tried without touching any real file.
@@ -140,7 +145,14 @@ pub fn lab_startup_seed() -> Result<(), String> {
         registry.set_text(places.user_run.0, &places.user_run.1, "Sample Updater ", r"C:\Tools\Sample Updater\update.exe /background")?;
         registry.set_binary(places.user_approved.0, &format!(r"{}\Run", places.user_approved.1), "Sample Updater ", &[3, 0, 0, 0, 0x7D, 0x19, 0xE5, 0x65, 0x46, 0xE1, 0xDC, 0x01])?;
         registry.set_text(places.user_run.0, &places.user_run.1, "Sample Guard", r#""C:\Program Files\AhnLab\Sample\guard.exe""#)?;
-        registry.set_text(places.machine_run.0, &places.machine_run.1, "Sample Driver", r"C:\Windows\System32\sample.exe")?;
+        registry.set_text(places.machine_run.0, &places.machine_run.1, "Sample Driver", r"%SystemRoot%\System32\sample.exe")?;
+        registry.set_text(places.machine_run32.0, &places.machine_run32.1, "SmartCert", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe")?;
+        for (name, kind) in [("nossvc", 0x10), ("WinDefend", 0x10)] {
+            let key = format!(r"{}\Services\{name}", crate::startup_cmd::SELFTEST_KEY);
+            registry.set_text(playvas_clear_core::startup::Hive::User, &key, "ImagePath", r#""C:\Program Files (x86)\INCAInternet\nProtect Online Security\nossvc.exe" /SVC"#)?;
+            registry.set_number(playvas_clear_core::startup::Hive::User, &key, "Type", kind)?;
+            registry.set_number(playvas_clear_core::startup::Hive::User, &key, "Start", 2)?;
+        }
     }
     Ok(())
 }
@@ -161,7 +173,7 @@ pub fn acted_as_uninstaller() -> bool {
         return false;
     };
     #[cfg(windows)]
-    if sandbox_environment().is_some() && matches!(_key.as_str(), "Sample One" | "Sample Cloud" | "Sample Messenger" | "Sample Cloud Messenger") {
+    if sandbox_environment().is_some() && matches!(_key.as_str(), "Sample One" | "Sample Cloud" | "Sample Messenger" | "Sample Cloud Messenger" | "AnySign4PC Sample") {
         // Later than its start, as uninstallers are.
         std::thread::sleep(std::time::Duration::from_millis(700));
         let _ = playvas_clear_core::startup::WindowsRegistry.remove_own_tree(&format!(r"{}\User\{_key}", crate::programs_cmd::SELFTEST_KEY));
@@ -197,6 +209,7 @@ pub fn lab_programs_seed() -> Result<(), String> {
             ("Sample Cloud", command(&cloud, "Sample Cloud")),
             ("Sample Messenger", command(&app, "Sample Messenger")),
             ("Sample Cloud Messenger", command(&cloud, "Sample Cloud Messenger")),
+            ("AnySign4PC Sample", command(&app, "AnySign4PC Sample")),
             // Its uninstaller ends without removing anything.
             ("Sample Stays", command(&app, "Nothing")),
             ("Sample Missing", format!(r#""{}""#, app.join("none.exe").display())),

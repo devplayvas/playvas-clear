@@ -9,7 +9,9 @@ use std::sync::{Mutex, MutexGuard};
 
 use playvas_clear_core::env::Env;
 use playvas_clear_core::programs::{self, Launch, Lock, NotStarted, Origin, Places, Program, Started, Uninstall};
+use playvas_clear_core::process;
 use playvas_clear_core::protect::Guard;
+use playvas_clear_core::recommend::{self, Purpose};
 use playvas_clear_core::scan::display_path;
 use serde::Serialize;
 use tauri::State;
@@ -96,6 +98,11 @@ pub struct ProgramDto {
     scope: &'static str,
     /// Lies in a folder synchronized with cloud storage.
     synced: bool,
+    /// What it is for, if it is one of the programs recommended for removal:
+    /// `certificate`, `keyboard`, `device` or `installer`.
+    recommended: Option<&'static str>,
+    /// One of its processes runs.
+    running: bool,
     /// Of a kind that keeps personal data.
     personal: bool,
     /// Why it is not offered for removal: `system`, `security`, `none` or `unclear`.
@@ -122,12 +129,20 @@ pub fn programs_list(state: State<'_, ProgramsState>) -> Result<ListDto, String>
     if listed.is_empty() {
         return Err("unread".to_string());
     }
+    let processes = process::running_names().unwrap_or_default();
     let dtos: Vec<ProgramDto> = listed
         .iter()
         .map(|program| {
             let launch = programs::launch(program, &variable(&env));
             ProgramDto {
                 id: id_of(program),
+                recommended: recommend::item_of(program).map(|item| match item.purpose {
+                    Purpose::Certificate => "certificate",
+                    Purpose::Keyboard => "keyboard",
+                    Purpose::Device => "device",
+                    Purpose::Installer => "installer",
+                }),
+                running: recommend::item_of(program).is_some_and(|item| processes.iter().any(|name| item.processes.iter().any(|known| known.eq_ignore_ascii_case(name)))),
                 personal: programs::keeps_personal_data(program, &variable(&env)),
                 synced: launch.as_ref().is_ok_and(|launch| is_synced(&guard, program, launch, &variable(&env))),
                 command: launch.as_ref().ok().map(Launch::shown),
@@ -194,7 +209,7 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
         return Err("unconfirmed".to_string());
     }
     let installer = matches!(now.uninstall, Some(Uninstall::Installer(_)));
-    let process = programs::start(&launch, installer, &variable(&env)).map_err(|why| match why {
+    let process = programs::start(&launch, installer, recommend::item_of(&now).is_some(), &variable(&env)).map_err(|why| match why {
         NotStarted::File => "file".to_string(),
         NotStarted::Declined => "declined".to_string(),
         NotStarted::Failed(why) => format!("failed: {why}"),

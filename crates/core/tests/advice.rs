@@ -7,6 +7,13 @@ use playvas_clear_core::env::Env;
 use playvas_clear_core::protect::{Guard, Reason};
 use playvas_clear_core::scan::{Progress, scan};
 
+/// The built-in rules and one of the reviewable kind.
+fn rules() -> Vec<cleanup::Rule> {
+    let mut rules = cleanup::builtin_rules();
+    rules.extend(cleanup::parse_rules(include_str!("../rules_sample.toml")).unwrap());
+    rules
+}
+
 fn write(path: &Path, len: usize) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, vec![1u8; len]).unwrap();
@@ -45,7 +52,7 @@ fn entries_are_judged_by_what_they_are() {
     write(&cache.join("Cache_Data").join("f_1"), 10);
     write(&local.join("Temp").join("old.tmp"), 10);
     write(&profile.join("Downloads").join("setup.exe"), 10);
-    let rules = cleanup::builtin_rules();
+    let rules = rules();
     let roots: Vec<(PathBuf, usize, bool)> = cleanup::roots(&rules, &world.env, &world.guard)
         .into_iter()
         .map(|(root, rule)| (root, rule, rules[rule].min_age_days == 0))

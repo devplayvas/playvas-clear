@@ -4,11 +4,16 @@ mod find_cmd;
 mod organize_cmd;
 mod programs_cmd;
 mod startup_cmd;
+mod tune_cmd;
 #[cfg(feature = "lab")]
 mod lab;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Started to make changes with administrator rights: no window.
+    if let Some(code) = startup_cmd::acted_as_helper() {
+        std::process::exit(code);
+    }
     #[cfg(feature = "lab")]
     if lab::acted_as_uninstaller() {
         return;
@@ -20,7 +25,8 @@ pub fn run() {
         .manage(find_cmd::FindState::default())
         .manage(organize_cmd::OrganizeState::default())
         .manage(startup_cmd::StartupState::default())
-        .manage(programs_cmd::ProgramsState::default());
+        .manage(programs_cmd::ProgramsState::default())
+        .manage(tune_cmd::TuneState::default());
     #[cfg(not(feature = "lab"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         commands::drives,
@@ -57,6 +63,10 @@ pub fn run() {
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,
+        tune_cmd::tune_list,
+        tune_cmd::tune_set,
+        tune_cmd::tune_undo,
+        tune_cmd::tune_open,
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -94,6 +104,10 @@ pub fn run() {
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,
+        tune_cmd::tune_list,
+        tune_cmd::tune_set,
+        tune_cmd::tune_undo,
+        tune_cmd::tune_open,
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,

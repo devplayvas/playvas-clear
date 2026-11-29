@@ -9,6 +9,7 @@ import { Clean } from "./views/Clean";
 import { History } from "./views/History";
 import { Organize } from "./views/Organize";
 import { Settings } from "./views/Settings";
+import { Optimize } from "./views/Optimize";
 import { Programs } from "./views/Programs";
 import { Startup } from "./views/Startup";
 import "./styles.css";
@@ -16,7 +17,7 @@ import "./styles.css";
 const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
-type View = "analyze" | "clean" | "organize" | "programs" | "startup" | "history" | "settings" | "lab";
+type View = "analyze" | "clean" | "organize" | "recommended" | "programs" | "startup" | "optimize" | "history" | "settings" | "lab";
 
 interface Item {
   key: TextKey;
@@ -33,6 +34,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
     items: [
       { key: "analyze", short: "navUsage", icon: "map", color: "#3b82f6", view: "analyze" },
       { key: "diskClean", short: "navClean", icon: "clean", color: "#10b981", view: "clean" },
+      { key: "recommended", short: "navRecommended", icon: "star", color: "#ef4444", view: "recommended" },
       { key: "organize", short: "navOrganize", icon: "folder", color: "#f59f00", view: "organize" },
     ],
   },
@@ -41,6 +43,7 @@ const MENU: { group?: TextKey; items: Item[] }[] = [
     items: [
       { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6", view: "programs" },
       { key: "startup", short: "navStartup", icon: "boot", color: "#f97316", view: "startup" },
+      { key: "optimize", short: "navOptimize", icon: "gauge", color: "#06b6d4", view: "optimize" },
     ],
   },
 ];
@@ -66,7 +69,7 @@ function App() {
   const analyzeBack = useRef<(() => boolean) | null>(null);
   const organizeBack = useRef<(() => boolean) | null>(null);
   const go = (next: View) => {
-    if (next === "programs") setOpened(true);
+    if (next === "programs" || next === "recommended") setOpened(true);
     if (next !== view) setView(next);
   };
   const stepBack = useRef(() => {});
@@ -152,8 +155,13 @@ function App() {
         </div>
         {/* Read when first opened; kept mounted so that a removal under way is still followed. */}
         {opened && (
-          <div className="screen" hidden={view !== "programs"}>
-            <Programs visible={view === "programs"} />
+          <div className="screen" hidden={view !== "programs" && view !== "recommended"}>
+            <Programs visible={view === "programs" || view === "recommended"} mode={view === "recommended" ? "recommended" : "all"} />
+          </div>
+        )}
+        {view === "optimize" && (
+          <div className="screen">
+            <Optimize onStartup={() => go("startup")} />
           </div>
         )}
         {view === "startup" && (

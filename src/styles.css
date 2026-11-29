@@ -765,3 +765,14 @@ body { font-size: 12.5px; line-height: 1.4; }
 .donetag svg { width: 14px; height: 14px; flex: none; }
 .donetag b { overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
 .crumb span.crumbmore.picked { color: var(--p); }
+
+/* Recommended removals and PC optimization */
+.lhead.prog.rec, .lrow.prog.rec { grid-template-columns: 16px minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 66px minmax(64px, auto) 50px; }
+.lhead.tune, .lrow.tune { grid-template-columns: minmax(0, 1fr) 130px 110px 200px; }
+.lrow.tune { height: 30px; }
+.lrow.tune .marks { display: flex; gap: 5px; min-width: 0; }
+.lrow.tune .marks .tag { font-size: 10px; padding: 0 5px; white-space: nowrap; }
+.tuneset { display: flex; justify-content: flex-end; min-width: 0; }
+.tuneset .seg span { padding: 1px 9px; font-size: 11.5px; }
+.tunegroup { padding: 8px 10px 4px; font-size: 11px; font-weight: 700; color: var(--p); }
+.head[hidden] { display: none; }

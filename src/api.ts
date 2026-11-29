@@ -272,10 +272,12 @@ export interface StartupEntry {
   /** The program file, if the command names one. */
   path: string | null;
   scope: "user" | "machine";
-  source: "run" | "run32" | "folder";
+  source: "run" | "run32" | "folder" | "service";
+  /** Switching it needs administrator rights, which Windows asks for. */
+  admin: boolean;
   enabled: boolean;
   /** Why the entry cannot be switched, if it cannot. */
-  lock: "admin" | "system" | "security" | "unknown" | null;
+  lock: "system" | "security" | "unknown" | null;
   /** Differs from what it was when the application started. */
   changed: boolean;
 }
@@ -297,10 +299,27 @@ export interface Program {
   scope: "user" | "machine";
   /** Lies in a folder synchronized with cloud storage. */
   synced: boolean;
+  /** What it is for, if it is recommended for removal. */
+  recommended: "certificate" | "keyboard" | "device" | "installer" | null;
+  running: boolean;
   /** Of a kind that keeps personal data, which may be removed with it. */
   personal: boolean;
   /** Why it is not offered for removal, if it is not. */
   lock: "system" | "security" | "none" | "unclear" | null;
+}
+
+/** A setting of Windows that makes it respond faster. */
+export interface TuneSetting {
+  key: string;
+  /** `null` if it cannot be read. */
+  value: "on" | "off" | "balanced" | "high" | "other" | null;
+  choices: string[];
+  changed: boolean;
+}
+
+export interface TuneList {
+  settings: TuneSetting[];
+  undoable: boolean;
 }
 
 export interface ProgramList {
@@ -419,6 +438,12 @@ export interface Backend {
   programsUninstall(revision: number, id: string, confirmed: string[]): Promise<void>;
   /** Whether a program whose uninstaller was started is no longer registered. */
   programsGone(id: string): Promise<boolean>;
+  tuneList(): Promise<TuneList>;
+  tuneSet(key: string, value: string): Promise<TuneList>;
+  /** Takes back every change; `left` says how many could not be. */
+  tuneUndo(): Promise<{ list: TuneList; left: number }>;
+  /** Opens a page of the settings of Windows. */
+  tuneOpen(page: string): Promise<void>;
   /** The programs that start with Windows. Read-only. */
   startupList(): Promise<StartupList>;
   /** Turns a startup program on or off; rejects with a short code such as `locked`. */
@@ -480,6 +505,10 @@ async function tauriBackend(): Promise<Backend> {
     programsGone: (id) => invoke("programs_gone", { id }),
     startupList: () => invoke("startup_list"),
     startupSet: (id, enabled) => invoke("startup_set", { id, enabled }),
+    tuneList: () => invoke("tune_list"),
+    tuneSet: (key, value) => invoke("tune_set", { key, value }),
+    tuneUndo: () => invoke("tune_undo"),
+    tuneOpen: (page) => invoke("tune_open", { page }),
     startupUndo: () => invoke("startup_undo"),
     orgPlaces: () => invoke("org_places"),
     orgList: (path) => invoke("org_list", { path }),

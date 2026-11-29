@@ -61,7 +61,6 @@ const RULES: CleanItem[] = [
   plain("temp", "safe", "임시 파일", "Temporary files", `${LOCAL}\\Temp`, 7.1, 12_566, ["프로그램이 작업 중 만든 파일", "변화 없음", "최근 7일 파일 · 사용 중인 파일"]),
   plain("shader.cache", "safe", "그래픽 셰이더 캐시", "Graphics shader cache", `${LOCAL}\\D3DSCache`, 1.4, 3_120, ["게임 · 프로그램의 화면 처리 캐시", "게임 첫 실행 느려짐 · 자동 재생성", "게임 저장 파일 · 설정"]),
   plain("crash.dumps", "safe", "오류 덤프", "Crash dumps", `${LOCAL}\\CrashDumps`, 0.4, 12, ["프로그램 오류 시 저장된 메모리 기록", "변화 없음", "프로그램 · 설정"]),
-  plain("downloads.old", "review", "다운로드 · 90일 지난 파일", "Downloads older than 90 days", "C:\\Users\\user\\Downloads", 19.6, 213, ["내려받은 지 90일 지난 파일", "휴지통 이동 · 복원 가능", "폴더 · 최근 90일 파일"]),
 ];
 
 export interface MockCleaner {

@@ -278,8 +278,8 @@ fn machine_entries_windows_parts_and_security_programs_are_locked() {
     let root = PathBuf::from(r"C:\Windows");
     let lock = |name: &str| startup::lock_of(find(&entries, name), Some(&root), &variable);
 
-    assert_eq!(lock("SecurityHealth"), Some(Lock::Admin));
-    assert_eq!(lock("AnySign4PC"), Some(Lock::Admin));
+    assert!(lock("SecurityHealth").is_some());
+    assert_eq!(lock("AnySign4PC"), None);
     assert_eq!(lock("KakaoTalk"), None);
     assert_eq!(lock("OP.GG"), None);
 
@@ -299,7 +299,41 @@ fn machine_entries_windows_parts_and_security_programs_are_locked() {
     // Security programs, by the folders and the name of the program.
     assert_eq!(judged("V3 Lite", r#""C:\Program Files\AhnLab\V3Lite40\V3LTray.exe""#), Some(Lock::Security));
     assert_eq!(judged("Riot Vanguard", r#""C:\Program Files\Riot Vanguard\vgtray.exe""#), Some(Lock::Security));
+    assert_eq!(judged("GameGuard", r"C:\Program Files\INCAInternet\GameGuard\gg.exe"), Some(Lock::Security));
     assert_eq!(judged("SmartCert", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe"), Some(Lock::Security));
+    assert_eq!(judged("nProtect Netizen", r"C:\Program Files\INCAInternet\Netizen\n.exe"), Some(Lock::Security));
+    // Paths that lead elsewhere than they look.
+    for command in [r"C:\\Windows\\System32\\x.exe", r"C:\Temp\..\Windows\System32\x.exe", r"%NoSuch%\System32\x.exe", r"C:\PROGRA~1\RIOTVA~1\x.exe", r"D:\Windows\System32\x.exe"] {
+        assert!(judged("Odd", command).is_some(), "{command}");
+    }
+    for command in [r"한글\app.exe", r"\Windows\System32\x.exe", r"C:\Windows.\System32\x.exe", r"C:\Windows \System32\x.exe", r"\\localhost\C$\Windows\System32\x.exe", r"C:\Program Files\HAURI\ViRobot\v.exe", r"é\x.exe", "\"\"", "%", r"C:", r"\"] {
+        assert!(judged("Odd", command).is_some(), "{command}");
+    }
+    for command in [r"C:\Program Files\App\\app.exe", r"C:\Users\HONGGI~1\AppData\Local\App\app.exe", r"C:\프로그램\앱.exe", r"C:\Users\me\AppData\Local\Discord\Update.exe --processStart Discord.exe"] {
+        assert_eq!(judged("App", command), None, "{command}");
+    }
+    // Of all users, only what is known, by name, location and exact path.
+    let machine = |source: Source, name: &str, command: &str| startup::lock_of(&Entry { key: Key { scope: Scope::Machine, source, name: name.to_string() }, ..entry(name, command) }, Some(&root), &variable);
+    let cert = r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe";
+    assert_eq!(machine(Source::Run32, "SmartCert", cert), None);
+    assert_eq!(machine(Source::Run32, "AnySign4PC", r#""C:\Program Files (x86)\SoftForum\XecureWeb\AnySign\dll\AnySign4PC.exe" "port=10530""#), None);
+    assert_eq!(machine(Source::Run32, "Intel® Graphics Software", r#""C:\Program Files\Intel\Intel Graphics Software\IntelGraphicsSoftware.exe" -s"#), None);
+    for (source, name, command) in [
+        (Source::Run, "SmartCert", cert),
+        (Source::Folder, "SmartCert", cert),
+        (Source::Run32, "SmartCert2", cert),
+        (Source::Run32, "SmartCert", r"C:\Temp\DreamSecurity\SmartCert\SmartCert.exe"),
+        (Source::Run32, "SmartCert", r"C:\Program Files (x86)\x\..\DreamSecurity\SmartCert\SmartCert.exe"),
+        (Source::Run32, "SmartCert", r"%ProgramFiles(x86)%\DreamSecurity\SmartCert\SmartCert.exe"),
+        (Source::Run32, "SmartCert", r#"C:\Windows\System32\cmd.exe /c "C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert.exe""#),
+        (Source::Run32, "ViRobot", r"C:\Program Files\HAURI\ViRobot\v.exe"),
+        (Source::Run, "WRSVC", r"C:\Program Files\Webroot\WRSA.exe"),
+        (Source::Run, "FACEIT AC", r"C:\Program Files\FACEIT AC\faceitclient.exe"),
+        (Source::Run, "Any Other", r"C:\Program Files\Any\other.exe"),
+        (Source::Folder, "Tray.lnk", r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\StartUp\Tray.lnk"),
+    ] {
+        assert!(machine(source, name, command).is_some(), "{name} {command}");
+    }
     assert_eq!(judged("egui", r#""C:\Program Files\ESET\ESET Security\ecmds.exe""#), Some(Lock::Security));
     // Ordinary programs are not locked by an argument, an account name or a word that merely contains a mark.
     assert_eq!(judged("Steam", r#""C:\Program Files (x86)\Steam\steam.exe" -silent"#), None);
@@ -320,9 +354,14 @@ fn a_record_that_cannot_be_read_is_never_written_over() {
     assert!(matches!(startup::set_enabled(&memory, &places, &user("KakaoTalk"), None, false, UNIX_EPOCH), Err(Refusal::Failed(_))));
     assert_eq!(*memory.values.borrow(), before);
 
+    // Readable when planned but not right before the write: nothing is written.
+    memory.readable.set(Some(1));
+    assert!(matches!(startup::set_enabled(&memory, &places, &user("KakaoTalk"), None, false, UNIX_EPOCH), Err(Refusal::Failed(_))));
+    assert_eq!(*memory.values.borrow(), before);
+
     // Readable before the write but not after it: the change is handed
     // back all the same, so that it can be reverted.
-    memory.readable.set(Some(1));
+    memory.readable.set(Some(2));
     let change = startup::set_enabled(&memory, &places, &user("KakaoTalk"), None, false, UNIX_EPOCH).unwrap().unwrap();
     assert_eq!(change.before.as_deref(), Some(&ON[..]));
     memory.readable.set(None);
@@ -445,4 +484,106 @@ fn the_real_settings_can_be_read() {
         assert!(!entry.key.name.is_empty());
         assert!(!entry.command.is_empty());
     }
+}
+
+#[test]
+fn a_record_is_only_replaced_by_one_that_says_on_or_off() {
+    let (memory, places) = sample();
+    let key = user("KakaoTalk");
+    let now = startup::record(&memory, &places, &key).unwrap();
+    let on = [2u8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    for odd in [&b""[..], b"x", &[9; 12], &[2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0], &[2; 4096]] {
+        assert_eq!(startup::replace(&memory, &places, &key, now.as_deref(), Some(odd)), Err(Refusal::UnknownRecord));
+    }
+    // Nor over one that is not understood.
+    assert_eq!(startup::replace(&memory, &places, &key, Some(&[1, 2, 3]), Some(&on)), Err(Refusal::UnknownRecord));
+    assert_eq!(startup::replace(&memory, &places, &key, Some(&[]), Some(&on)), Err(Refusal::UnknownRecord));
+    assert_eq!(startup::replace(&memory, &places, &key, Some(&OFF), Some(&on)), Err(Refusal::Changed));
+    assert_eq!(startup::record(&memory, &places, &key).unwrap(), now);
+    startup::replace(&memory, &places, &key, now.as_deref(), Some(&on)).unwrap();
+    startup::replace(&memory, &places, &key, Some(&on), None).unwrap();
+    assert_eq!(startup::record(&memory, &places, &key).unwrap(), None);
+}
+
+#[test]
+fn the_elevated_helper_only_makes_what_may_be_made() {
+    use playvas_clear_core::elevated::{self, Job, Target};
+    use playvas_clear_core::env::Env;
+    use playvas_clear_core::services::Control;
+
+    struct Nothing;
+    impl Control for Nothing {
+        fn set_start(&self, _: &str, _: u32) -> Result<(), String> {
+            panic!("no service may be touched here")
+        }
+    }
+    let (memory, places) = sample();
+    let env = Env::from_pairs([("SystemRoot", r"C:\Windows"), ("windir", r"C:\Windows")]);
+    let services = (Hive::Machine, "Services".to_string());
+    let target = Target { registry: &memory, places: &places, services: &services, control: &Nothing, env: &env };
+    let record = |source: &str, name: &str, from: Option<Vec<u8>>, to: Option<Vec<u8>>| elevated::apply(&Job::Record { source: source.into(), name: name.into(), from, to }, &target);
+
+    let entries = startup::list(&memory, &places, &variable);
+    let entry = find(&entries, "AnySign4PC");
+    let source = if entry.key.source == Source::Run32 { "run32" } else { "run" };
+    let now = entry.record.clone();
+    let before = memory.values.borrow().clone();
+    for refused in [
+        record("run", "SecurityHealth", find(&entries, "SecurityHealth").record.clone(), Some(OFF.to_vec())),
+        record(source, "No Such", None, Some(OFF.to_vec())),
+        // An entry of the user is not one of all users.
+        record("run", "KakaoTalk", Some(ON.to_vec()), Some(OFF.to_vec())),
+        record("service", "AnySign4PC", now.clone(), Some(OFF.to_vec())),
+        record(source, "AnySign4PC", Some(vec![1]), Some(OFF.to_vec())),
+        record(source, "AnySign4PC", now.clone(), Some(b"calc.exe".to_vec())),
+        elevated::apply(&Job::Service { name: "WinDefend".into(), from: 2, to: 3 }, &target),
+    ] {
+        assert!(refused.is_err());
+    }
+    assert_eq!(*memory.values.borrow(), before);
+    record(source, "AnySign4PC", now.clone(), Some(OFF.to_vec())).unwrap();
+    record(source, "AnySign4PC", Some(OFF.to_vec()), now).unwrap();
+    assert_eq!(*memory.values.borrow(), before);
+
+    let jobs = vec![Job::Service { name: "한글 \" --x".into(), from: 2, to: 3 }, Job::Record { source: "run".into(), name: "a".into(), from: None, to: Some(ON.to_vec()) }];
+    let text = elevated::encode(&jobs);
+    assert!(text.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(elevated::decode(&text), Some(jobs.clone()));
+    for odd in ["", "a", "zz", "é", "5b5d", "7b7d", "+1", &elevated::encode(&vec![jobs[0].clone(); 65])] {
+        assert_eq!(elevated::decode(odd), None, "{odd}");
+    }
+}
+
+#[test]
+fn one_change_of_each_entry_is_remembered() {
+    use playvas_clear_core::undo::{self, Now};
+
+    let (memory, places) = sample();
+    let key = user("KakaoTalk");
+    let before = startup::record(&memory, &places, &key).unwrap();
+    let mut changes = Vec::new();
+    for enabled in [false, true, false] {
+        undo::remember(&mut changes, startup::set_enabled(&memory, &places, &key, None, enabled, UNIX_EPOCH).unwrap().unwrap());
+    }
+    assert_eq!((changes.len(), changes[0].before.clone()), (1, before.clone()));
+    let take_back = |changes: Vec<startup::Change>| {
+        undo::restore_all(changes, &|change| startup::now(&memory, &places, change), |open| {
+            for change in open {
+                let _ = startup::restore(&memory, &places, change);
+            }
+        })
+    };
+    // Switched on by something else since: left alone.
+    memory.record(&places.user_approved, "Run", "KakaoTalk", &ON_OTHER);
+    let outcome = take_back(changes.clone());
+    assert_eq!((outcome.restored, outcome.given_up, outcome.left.len()), (0, 1, 0));
+    assert_eq!(startup::record(&memory, &places, &key).unwrap().as_deref(), Some(&ON_OTHER[..]));
+    // Not readable: kept.
+    memory.readable.set(Some(0));
+    assert_eq!(startup::now(&memory, &places, &changes[0]), Now::Unknown);
+    assert_eq!(take_back(changes.clone()).left.len(), 1);
+    memory.readable.set(None);
+    memory.record(&places.user_approved, "Run", "KakaoTalk", &changes[0].after.clone());
+    assert_eq!(take_back(changes).restored, 1);
+    assert_eq!(startup::record(&memory, &places, &key).unwrap(), before);
 }

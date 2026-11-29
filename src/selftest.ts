@@ -286,7 +286,26 @@ export async function runCommandSelftest(): Promise<boolean> {
         const lockedSecurity = await rejected(api.startupSet(idOf("Sample Guard"), false));
         const lockedMachine = await rejected(api.startupSet(idOf("Sample Driver"), false));
         const missing = await rejected(api.startupSet("user/run/No Such Program", false));
+        // Entries of all users and services: made by the helper, which a
+        // self-test starts without rights, on the made-up key.
+        const before = seeded.entries.map((entry) => `${entry.id}:${entry.enabled}`).sort().join("|");
+        const certId = "machine/run32/SmartCert";
+        const serviceId = "machine/service/nossvc";
+        const state = (list: { entries: { id: string; enabled: boolean }[] }, id: string) => list.entries.find((entry) => entry.id === id)?.enabled;
+        const certOff = state(await api.startupSet(certId, false), certId);
+        const serviceOff = state(await api.startupSet(serviceId, false), serviceId);
+        const serviceOn = state(await api.startupSet(serviceId, true), serviceId);
+        const serviceOffAgain = state(await api.startupSet(serviceId, false), serviceId);
+        report.startupAdmin = {
+          admin: seeded.entries.filter((entry) => entry.admin).map((entry) => `${entry.id}/${entry.lock ?? "-"}`).sort(),
+          certOff,
+          serviceOff,
+          serviceOn,
+          serviceOffAgain,
+          unknownService: await rejected(api.startupSet("machine/service/WinDefend", false)),
+        };
         const reverted = await api.startupUndo();
+        report.startupAdminReverted = reverted.list.entries.map((entry) => `${entry.id}:${entry.enabled}`).sort().join("|") === before && reverted.failed === 0 && reverted.kept === 0;
         report.startup = {
           seeded: shownAs(seeded),
           ids: seeded.entries.map((entry) => entry.id).sort(),
@@ -307,6 +326,22 @@ export async function runCommandSelftest(): Promise<boolean> {
       }
       report.startupAfterClear = (await api.startupList()).entries.length;
 
+      // Settings: made-up ones, kept in memory.
+      {
+        const value = (list: { settings: { key: string; value: string | null; changed: boolean }[] }, key: string) => {
+          const found = list.settings.find((setting) => setting.key === key);
+          return `${found?.value}${found?.changed ? "*" : ""}`;
+        };
+        report.tune = {
+          off: value(await api.tuneSet("windowAnimation", "off"), "windowAnimation"),
+          high: value(await api.tuneSet("powerPlan", "high"), "powerPlan"),
+          unsuitable: await rejected(api.tuneSet("powerPlan", "on")),
+          unknown: await rejected(api.tuneSet("registry", "on")),
+          openRefused: await rejected(api.tuneOpen("storageSense")),
+          reverted: await api.tuneUndo().then((result) => `${value(result.list, "windowAnimation")} ${value(result.list, "powerPlan")} ${result.left}`),
+        };
+      }
+
       // Programs: made-up registrations whose uninstaller is a copy of this
       // application. No real program is listed, let alone removed.
       await invoke("lab_programs_seed");
@@ -314,7 +349,7 @@ export async function runCommandSelftest(): Promise<boolean> {
         const first = await api.programsList();
         const seeded = first.programs;
         const uninstall = (name: string, confirmed: string[] = [], revision = first.revision) => api.programsUninstall(revision, id(name), confirmed);
-        if (seeded.length === 0 || seeded.some((program) => !program.name.startsWith("Sample "))) throw new Error("not the made-up programs");
+        if (seeded.length === 0 || seeded.some((program) => !program.name.startsWith("Sample ") && program.name !== "AnySign4PC Sample")) throw new Error("not the made-up programs");
         const id = (name: string) => `user/${name}`;
         const gone = async (name: string) => {
           for (let turn = 0; turn < 20; turn++) {
@@ -340,6 +375,8 @@ export async function runCommandSelftest(): Promise<boolean> {
         const personalUnconfirmed = await rejected(uninstall("Sample Messenger", ["synced"]));
         await uninstall("Sample Messenger", ["personal"]);
         const personalGone = await gone("Sample Messenger");
+        await uninstall("AnySign4PC Sample");
+        const recommendedGone = await gone("AnySign4PC Sample");
         const both = "Sample Cloud Messenger";
         const bothRefused = [await rejected(uninstall(both)), await rejected(uninstall(both, ["personal"])), await rejected(uninstall(both, ["synced"]))];
         await uninstall(both, ["personal", "synced"]);
@@ -358,6 +395,8 @@ export async function runCommandSelftest(): Promise<boolean> {
           personalUnconfirmed,
           personalGone,
           personal: seeded.filter((program) => program.personal).map((program) => program.name),
+          recommended: seeded.filter((program) => program.recommended).map((program) => `${program.name}/${program.recommended}/${program.lock ?? "-"}`),
+          recommendedGone,
           bothRefused,
           bothGone,
           changed,
@@ -737,7 +776,7 @@ export async function runUiSelftest(): Promise<void> {
         locked: startRows.filter((row) => (row.querySelector(".sw") as HTMLButtonElement | null)?.disabled).length,
         locks: [...new Set(startRows.map((row) => flat(row.querySelector(".tag.lock"))).filter(Boolean))],
         withPublisher: startRows.filter((row) => flat(row.querySelectorAll(".pt")[0])).length,
-        changed: startRows.filter((row) => row.querySelector(".tag.p")).length,
+        changed: startRows.filter((row) => row.querySelector(".tag.p:not(.rights)")).length,
         revertDisabled: (shown()?.querySelector(".head .btn") as HTMLButtonElement | null)?.disabled ?? null,
         head: flat(shown()?.querySelector(".head")),
         overflowing: startRows.some((row) => row.scrollWidth > row.clientWidth + 1),
@@ -772,6 +811,24 @@ export async function runUiSelftest(): Promise<void> {
         focus,
         askClosed: document.querySelector(".veil") === null,
         overflowing: programRows.some((row) => row.scrollWidth > row.clientWidth + 1),
+      };
+
+      // Recommended removals and PC optimization: read, nothing pressed. A
+      // change asked for past the screen is refused by the core.
+      press(menu("추천 정리", "Recommended"));
+      await pause(800);
+      const tuneBefore = JSON.stringify((await (await backend).tuneList()).settings);
+      const helpers = rowsOf();
+      report.recommendedScreen = { rows: helpers.map(flat), enabled: helpers.filter((row) => !(row.querySelector(".unbtn") as HTMLButtonElement).disabled).length, overflowing: helpers.some((row) => row.scrollWidth > row.clientWidth + 1) };
+      press(menu("PC 최적화", "PC optimization"));
+      await waitFor(".screen:not([hidden]) .lrow.tune", 5_000);
+      const tuneRows = [...(shown()?.querySelectorAll(".lrow.tune") ?? [])];
+      report.tuneScreen = {
+        rows: tuneRows.map(flat),
+        switches: tuneRows.map((row) => row.querySelector(".sw")?.getAttribute("aria-checked")).filter(Boolean),
+        changeRefused: await rejected((await backend).tuneSet("windowAnimation", "off")),
+        rightsRefused: await rejected((await backend).startupSet("machine/service/nossvc", false)),
+        unchanged: JSON.stringify((await (await backend).tuneList()).settings) === tuneBefore,
       };
 
       // History and the folder organizer are only opened and read.

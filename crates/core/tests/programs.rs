@@ -208,7 +208,7 @@ fn runtimes_drivers_security_programs_and_unclear_commands_are_locked() {
     ] {
         assert_eq!(lock(name, "Vendor", fine.clone()), Some(Lock::System), "{name}");
     }
-    for (name, publisher) in [("V3 Lite", "AhnLab, Inc."), ("AnySign4PC", "Hancom Secure"), ("ESET Security", "ESET, spol. s r.o."), ("Riot Vanguard", "Riot Games, Inc."), ("알약", ""), ("AVG Antivirus", ""), ("Sophos Home", ""), ("Microsoft Defender", ""), ("Easy Anti-Cheat", ""), ("V3 Lite", "")] {
+    for (name, publisher) in [("V3 Lite", "AhnLab, Inc."), ("AnySign Helper", "Hancom Secure"), ("nProtect GameGuard", "INCA Internet"), ("AnySign4PC", "AhnLab, Inc."), ("AnySign4PCx", ""), ("ESET Security", "ESET, spol. s r.o."), ("Riot Vanguard", "Riot Games, Inc."), ("알약", ""), ("AVG Antivirus", ""), ("Sophos Home", ""), ("Microsoft Defender", ""), ("Easy Anti-Cheat", ""), ("V3 Lite", "")] {
         assert_eq!(lock(name, publisher, fine.clone()), Some(Lock::Security), "{name}");
     }
     for name in ["카카오톡", "Steam", "Google Chrome", "Bandicam", "Typesetter", "Netflix", "Battle.net", "Paint.NET", "Tool (KBD edition)", "Driverless Racing"] {
@@ -394,6 +394,27 @@ fn programs_that_keep_personal_data_are_told_by_name_or_folder() {
     assert!(!keeps("Tool", "", Some("")));
 }
 
+#[test]
+fn listed_banking_helpers_can_be_removed_and_nothing_else_of_their_kind() {
+    use playvas_clear_core::recommend;
+
+    let program = |name: &str, file: &str| Program { origin: Origin::Machine32, key: "k".into(), name: name.into(), publisher: String::new(), version: String::new(), installed: None, size: None, location: None, uninstall: Some(Uninstall::Command(format!("\"{file}\""))) };
+    for (name, file) in [
+        ("AnySign4PC 1.1.5.0", r"C:\Program Files (x86)\SoftForum\XecureWeb\AnySign\uninst.exe"),
+        ("nProtect Online Security V1.0(PFS)", r"C:\Program Files (x86)\INCAInternet UnInstall\nProtect Online Security\nProtectUninstaller.exe"),
+        ("스마트공동인증", r"C:\Program Files (x86)\DreamSecurity\SmartCert\SmartCert_Uninstall.exe"),
+    ] {
+        let program = program(name, file);
+        assert!(recommend::item_of(&program).is_some(), "{name}");
+        assert_eq!(programs::lock_of(&program, &variable), None, "{name}");
+    }
+    for name in ["nProtect GameGuard", "nProtect Anti-Virus", "AnySign4PCx", "My AnySign4PC", "V3 Lite", "Veraportal", ""] {
+        assert!(recommend::item_of(&program(name, r"C:\App\u.exe")).is_none(), "{name}");
+    }
+    // Listed by name, but what would run belongs to what protects the computer.
+    assert_eq!(programs::lock_of(&program("AnySign4PC", r"C:\Program Files\AhnLab\V3\Uninst.exe"), &variable), Some(Lock::Security));
+}
+
 /// The same reading through the real registry functions, below a key of
 /// this application.
 #[cfg(windows)]
@@ -456,7 +477,7 @@ fn a_file_that_is_missing_or_really_is_another_one_is_not_started() {
     };
     let root = base.join("Root").to_string_lossy().into_owned();
     let variable = |name: &str| (name == "SystemRoot").then(|| root.clone());
-    let outcome = |launch: &Launch, installer: bool| start(launch, installer, &variable).map(|_| ()).unwrap_err();
+    let outcome = |launch: &Launch, installer: bool| start(launch, installer, false, &variable).map(|_| ()).unwrap_err();
 
     let tool = file(r"Root\System32\tool.exe");
     assert_eq!(outcome(&tool, false), NotStarted::File);

@@ -128,16 +128,3 @@ name = { ko = "npm 캐시", en = "npm cache" }
 contents = { ko = "내려받은 패키지 사본", en = "Copies of downloaded packages" }
 after = { ko = "다음 설치 시 다시 내려받음", en = "Packages are downloaded again on the next install" }
 keeps = { ko = "프로젝트 · 설치된 패키지", en = "Projects and installed packages" }
-
-[[rule]]
-id = "downloads.old"
-level = "review"
-method = "recycle"
-paths = ["%USERPROFILE%/Downloads"]
-min_age_days = 90
-recursive = false
-skip_documents = true
-name = { ko = "다운로드 · 90일 지난 파일", en = "Downloads older than 90 days" }
-contents = { ko = "내려받은 지 90일 지난 파일", en = "Files downloaded more than 90 days ago" }
-after = { ko = "휴지통 이동 · 복원 가능", en = "Moved to the Recycle Bin; can be restored" }
-keeps = { ko = "폴더 · 문서 · 최근 90일 파일", en = "Folders, documents and files from the last 90 days" }

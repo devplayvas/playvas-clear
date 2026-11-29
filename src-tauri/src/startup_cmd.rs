@@ -9,22 +9,111 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::SystemTime;
 
+use playvas_clear_core::elevated::{self, Job};
 use playvas_clear_core::env::Env;
 use playvas_clear_core::scan::display_path;
+use playvas_clear_core::services;
 use playvas_clear_core::startup::{self, Change, Entry, Key, Lock, Places, Refusal, Registry, Scope, Source, State as EntryState};
+use playvas_clear_core::undo::{self, Now};
 use serde::Serialize;
 use tauri::State;
+
+/// A change that was made.
+#[derive(Clone)]
+enum Done {
+    Record(Change),
+    Service { name: &'static str, before: u32, after: u32 },
+}
+
+impl Done {
+    /// The change as the helper with administrator rights makes it, or, if
+    /// `back`, takes it back. `None` if it needs no such rights.
+    fn job(&self, back: bool) -> Option<Job> {
+        match self {
+            Done::Record(change) if change.key.scope == Scope::User => None,
+            Done::Record(change) => {
+                let (from, to) = (change.before.clone(), Some(change.after.clone()));
+                let (from, to) = if back { (to, from) } else { (from, to) };
+                Some(Job::Record { source: source_name(change.key.source).to_string(), name: change.key.name.clone(), from, to })
+            }
+            Done::Service { name, before, after } => {
+                let (from, to) = if back { (*after, *before) } else { (*before, *after) };
+                Some(Job::Service { name: name.to_string(), from, to })
+            }
+        }
+    }
+
+    fn now(&self, registry: &dyn Registry, context: &Context) -> Now {
+        match self {
+            Done::Record(change) => {
+                let now = startup::now(registry, &context.places, change);
+                // An entry of all users that is gone or locked by now would be
+                // refused each time, after a request for rights.
+                let possible = change.key.scope == Scope::User || context.entries(registry).iter().any(|entry| entry.key == change.key && context.lock_of(entry).1.is_none());
+                if now == Now::After && !possible { Now::Other } else { now }
+            }
+            Done::Service { name, before, after } => match services::find(registry, &context.services, name) {
+                Some(service) if service.start == *before => Now::Before,
+                Some(service) if service.start == *after => Now::After,
+                Some(_) => Now::Other,
+                // Not readable, or else gone or changed beyond what is known.
+                None if registry.get(context.services.0, &format!(r"{}\{name}", context.services.1), "Start").is_err() => Now::Unknown,
+                None => Now::Other,
+            },
+        }
+    }
+}
+
+impl undo::Change for Done {
+    fn same(&self, other: &Done) -> bool {
+        match (self, other) {
+            (Done::Record(one), Done::Record(two)) => one.same(two),
+            (Done::Service { name: one, .. }, Done::Service { name: two, .. }) => one == two,
+            _ => false,
+        }
+    }
+    fn leads_to(&self, later: &Done) -> bool {
+        match (self, later) {
+            (Done::Record(one), Done::Record(two)) => one.leads_to(two),
+            (Done::Service { after, .. }, Done::Service { before, .. }) => after == before,
+            _ => false,
+        }
+    }
+    fn then(&mut self, later: Done) {
+        match (self, later) {
+            (Done::Record(one), Done::Record(two)) => one.then(two),
+            (Done::Service { after, .. }, Done::Service { after: last, .. }) => *after = last,
+            _ => {}
+        }
+    }
+    fn is_nothing(&self) -> bool {
+        match self {
+            Done::Record(change) => change.is_nothing(),
+            Done::Service { before, after, .. } => before == after,
+        }
+    }
+}
+
+fn source_name(source: Source) -> &'static str {
+    match source {
+        Source::Run => "run",
+        Source::Run32 => "run32",
+        Source::Folder => "folder",
+    }
+}
 
 #[derive(Default)]
 pub struct StartupState {
     /// What was changed since the application started, oldest first.
-    changes: Mutex<Vec<Change>>,
+    changes: Mutex<Vec<Done>>,
+    /// Held while something is being changed.
+    working: Mutex<()>,
 }
 
 impl StartupState {
     /// The changes, also after a panic elsewhere: the list itself is only
     /// ever pushed to and popped from, so it is never left half-written.
-    fn changes(&self) -> MutexGuard<'_, Vec<Change>> {
+    fn changes(&self) -> MutexGuard<'_, Vec<Done>> {
         self.changes.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
@@ -41,6 +130,81 @@ fn places() -> Places {
     }
     let (user, common) = startup::folders();
     Places::windows(user, common)
+}
+
+fn services_base() -> (startup::Hive, String) {
+    #[cfg(feature = "lab")]
+    if crate::lab::sandbox_environment().is_some() {
+        return (startup::Hive::User, format!(r"{SELFTEST_KEY}\Services"));
+    }
+    services::windows_base()
+}
+
+/// Changes services; with a made-up profile, the made-up ones.
+#[cfg(windows)]
+struct Services;
+
+#[cfg(windows)]
+impl services::Control for Services {
+    fn set_start(&self, name: &str, start: u32) -> Result<(), String> {
+        #[cfg(feature = "lab")]
+        if crate::lab::sandbox_environment().is_some() {
+            return startup::WindowsRegistry.set_number(startup::Hive::User, &format!(r"{SELFTEST_KEY}\Services\{name}"), "Start", start);
+        }
+        services::WindowsServices.set_start(name, start)
+    }
+}
+
+/// Makes the changes handed over on the command line, if that is what the
+/// application was started for. Returns the exit code then.
+pub(crate) fn acted_as_helper() -> Option<i32> {
+    let mut arguments = std::env::args().skip(1);
+    let flag = arguments.next()?;
+    if flag != elevated::FLAG && flag != elevated::SELFTEST_FLAG {
+        return None;
+    }
+    // A self-test works on a made-up profile and nothing else, and whoever
+    // works on one has no business with the real settings.
+    #[cfg(feature = "lab")]
+    let sandbox = crate::lab::sandbox_environment().is_some();
+    #[cfg(not(feature = "lab"))]
+    let sandbox = false;
+    if (flag == elevated::SELFTEST_FLAG) != sandbox {
+        return Some(3);
+    }
+    let (list, rest) = (arguments.next(), arguments.next());
+    let Some(jobs) = list.filter(|_| rest.is_none()).as_deref().and_then(elevated::decode) else {
+        return Some(2);
+    };
+    #[cfg(windows)]
+    {
+        let (registry, context) = (registry(), Context::new());
+        let target = elevated::Target { registry: &registry, places: &context.places, services: &context.services, control: &Services, env: &context.env };
+        let failed = jobs.iter().filter(|job| elevated::apply(job, &target).is_err()).count();
+        Some(if failed == 0 { 0 } else { 1 })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = jobs;
+        Some(2)
+    }
+}
+
+/// A self-test that shows the real settings changes none of them.
+fn selftest_on_real_settings() -> bool {
+    #[cfg(feature = "lab")]
+    return crate::lab::selftest_config().is_some() && crate::lab::sandbox_environment().is_none();
+    #[cfg(not(feature = "lab"))]
+    false
+}
+
+/// Has the helper make changes. Whether they were made is read afterwards.
+fn with_rights(jobs: &[Job]) -> Result<(), String> {
+    #[cfg(feature = "lab")]
+    let elevate = crate::lab::sandbox_environment().is_none();
+    #[cfg(not(feature = "lab"))]
+    let elevate = true;
+    elevated::run(jobs, elevate).map_err(|declined| if declined { "declined" } else { "failed" }.to_string())
 }
 
 #[cfg(windows)]
@@ -96,10 +260,12 @@ pub struct EntryDto {
     path: Option<String>,
     /// `user` or `machine`.
     scope: &'static str,
-    /// `run`, `run32` or `folder`.
+    /// `run`, `run32`, `folder` or `service`.
     source: &'static str,
     enabled: bool,
-    /// Why the entry cannot be switched: `admin`, `system`, `security` or `unknown`.
+    /// Switching it needs administrator rights.
+    admin: bool,
+    /// Why the entry cannot be switched: `system`, `security` or `unknown`.
     lock: Option<&'static str>,
     /// Differs from what it was when the application started.
     changed: bool,
@@ -118,6 +284,7 @@ pub struct ListDto {
 struct Context {
     env: Env,
     places: Places,
+    services: (startup::Hive, String),
 }
 
 impl Context {
@@ -125,6 +292,7 @@ impl Context {
         Context {
             env: crate::cleanup_cmd::environment(),
             places: places(),
+            services: services_base(),
         }
     }
 
@@ -141,10 +309,9 @@ impl Context {
     fn lock_of(&self, entry: &Entry) -> (Option<Lock>, Option<&'static str>) {
         let lock = startup::lock_of(entry, self.env.path("SystemRoot").as_deref(), &|name| self.variable(name));
         let shown = match lock {
-            Some(Lock::Admin) => Some("admin"),
             Some(Lock::System) => Some("system"),
             Some(Lock::Security) => Some("security"),
-            Some(Lock::Unclear) => Some("unknown"),
+            Some(Lock::Unclear | Lock::Admin) => Some("unknown"),
             None if matches!(entry.state, EntryState::Unknown { .. }) => Some("unknown"),
             None => None,
         };
@@ -161,8 +328,8 @@ pub(crate) fn local_file(path: &Path) -> bool {
     bytes.len() > 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'\\' || bytes[2] == b'/')
 }
 
-fn listing(registry: &dyn Registry, context: &Context, changes: &[Change]) -> ListDto {
-    let entries: Vec<EntryDto> = context
+fn listing(registry: &dyn Registry, context: &Context, changes: &[Done]) -> ListDto {
+    let mut entries: Vec<EntryDto> = context
         .entries(registry)
         .into_iter()
         .map(|entry| {
@@ -172,18 +339,18 @@ fn listing(registry: &dyn Registry, context: &Context, changes: &[Change]) -> Li
             // Compared with what it was before the first change of this
             // entry: turned off and on again, it starts as it did. (The
             // bytes of the record may differ; a revert restores those too.)
-            let changed = changes.iter().find(|change| change.key == entry.key).is_some_and(|first| startup::state_of(first.before.as_deref()).is_enabled() != entry.state.is_enabled());
+            let changed = changes.iter().find_map(|change| match change {
+                Done::Record(change) if change.key == entry.key => Some(change),
+                _ => None,
+            }).is_some_and(|first| startup::state_of(first.before.as_deref()).is_enabled() != entry.state.is_enabled());
             EntryDto {
                 id: id_of(&entry.key),
                 name: if described.name.is_empty() { entry.key.name.trim().to_string() } else { described.name },
                 publisher: described.publisher,
                 path: file.map(display_path),
                 scope: if entry.key.scope == Scope::User { "user" } else { "machine" },
-                source: match entry.key.source {
-                    Source::Run => "run",
-                    Source::Run32 => "run32",
-                    Source::Folder => "folder",
-                },
+                source: source_name(entry.key.source),
+                admin: entry.key.scope == Scope::Machine,
                 enabled: entry.state.is_enabled(),
                 lock,
                 changed,
@@ -191,6 +358,25 @@ fn listing(registry: &dyn Registry, context: &Context, changes: &[Change]) -> Li
             }
         })
         .collect();
+    for service in services::list(registry, &context.services) {
+        let first = changes.iter().find_map(|change| match change {
+            Done::Service { name, before, .. } if *name == service.name => Some(*before),
+            _ => None,
+        });
+        entries.push(EntryDto {
+            id: format!("machine/service/{}", service.name),
+            name: service.shown.to_string(),
+            publisher: service.publisher.to_string(),
+            path: Some(service.file.clone()),
+            scope: "machine",
+            source: "service",
+            admin: true,
+            enabled: service.is_enabled(),
+            lock: None,
+            changed: first.is_some_and(|first| first != service.start),
+            command: service.file,
+        });
+    }
     ListDto {
         changes: entries.iter().filter(|entry| entry.changed).count(),
         undoable: !changes.is_empty(),
@@ -221,21 +407,40 @@ fn code(refusal: Refusal) -> String {
 /// cannot be written.
 #[tauri::command(async)]
 pub fn startup_set(state: State<'_, StartupState>, id: String, enabled: bool) -> Result<ListDto, String> {
-    let (registry, context) = (registry(), Context::new());
-    // The entry as it is registered right now, not as the list showed it.
-    let entry = context.entries(&registry).into_iter().find(|entry| id_of(&entry.key) == id).ok_or("missing")?;
-    let (lock, shown) = context.lock_of(&entry);
-    if lock.is_none() && shown.is_some() {
-        return Err("unknownRecord".to_string());
+    if selftest_on_real_settings() {
+        return Err("locked".to_string());
     }
-    let changes = {
-        // Held across the write, so that two requests cannot interleave.
-        let mut changes = state.changes();
-        if let Some(change) = startup::set_enabled(&registry, &context.places, &entry.key, lock, enabled, SystemTime::now()).map_err(code)? {
-            changes.push(change);
+    let _working = state.working.try_lock().map_err(|_| "busy")?;
+    let (registry, context) = (registry(), Context::new());
+    let done = if let Some(name) = id.strip_prefix("machine/service/") {
+        let service = services::find(&registry, &context.services, name).ok_or("missing")?;
+        let after = if enabled { services::AUTOMATIC } else { services::ON_DEMAND };
+        (service.start != after).then_some(Done::Service { name: service.name, before: service.start, after })
+    } else {
+        // The entry as it is registered right now, not as the list showed it.
+        let entry = context.entries(&registry).into_iter().find(|entry| id_of(&entry.key) == id).ok_or("missing")?;
+        let (lock, shown) = context.lock_of(&entry);
+        if lock.is_none() && shown.is_some() {
+            return Err("unknownRecord".to_string());
         }
-        changes.clone()
+        if entry.key.scope == Scope::User || lock.is_some() {
+            startup::set_enabled(&registry, &context.places, &entry.key, lock, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
+        } else {
+            startup::plan(&registry, &context.places, &entry.key, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
+        }
     };
+    if let Some(done) = done {
+        if let Some(job) = done.job(false) {
+            with_rights(&[job])?;
+            // What cannot be read right now may have been made: it is kept,
+            // to be taken back.
+            if !matches!(done.now(&registry, &context), Now::After | Now::Unknown) {
+                return Err("failed".to_string());
+            }
+        }
+        undo::remember(&mut *state.changes(), done);
+    }
+    let changes = state.changes().clone();
     Ok(listing(&registry, &context, &changes))
 }
 
@@ -251,30 +456,37 @@ pub struct UndoDto {
     failed: usize,
 }
 
-/// Takes back every change made since the application started, latest first.
+/// Takes back every change made since the application started.
 #[tauri::command(async)]
-pub fn startup_undo(state: State<'_, StartupState>) -> UndoDto {
+pub fn startup_undo(state: State<'_, StartupState>) -> Result<UndoDto, String> {
+    if selftest_on_real_settings() {
+        return Err("locked".to_string());
+    }
+    let _working = state.working.try_lock().map_err(|_| "busy")?;
     let (registry, context) = (registry(), Context::new());
-    let (mut restored, mut kept) = (0, 0);
-    let remaining = {
-        let mut changes = state.changes();
-        let mut retry = Vec::new();
-        while let Some(change) = changes.pop() {
-            match startup::restore(&registry, &context.places, &change) {
-                Ok(()) => restored += 1,
-                Err(Refusal::Failed(_)) => retry.push(change),
-                Err(_) => kept += 1,
+    // A copy: what is shown meanwhile stays as it is.
+    let changes = state.changes().clone();
+    let outcome = undo::restore_all(changes, &|change: &Done| change.now(&registry, &context), |open| {
+        for change in open {
+            if let Done::Record(record) = change
+                && record.key.scope == Scope::User
+            {
+                let _ = startup::restore(&registry, &context.places, record);
             }
         }
-        // In their original order, oldest first.
-        retry.reverse();
-        *changes = retry;
-        changes.clone()
-    };
-    UndoDto {
+        // The others together, with one request for rights.
+        let jobs: Vec<Job> = open.iter().filter_map(|change| change.job(true)).collect();
+        if !jobs.is_empty() {
+            let _ = with_rights(&jobs);
+        }
+    });
+    let (restored, kept, failed) = (outcome.restored, outcome.given_up, outcome.left.len());
+    *state.changes() = outcome.left;
+    let remaining = state.changes().clone();
+    Ok(UndoDto {
         list: listing(&registry, &context, &remaining),
         restored,
         kept,
-        failed: remaining.len(),
-    }
+        failed,
+    })
 }

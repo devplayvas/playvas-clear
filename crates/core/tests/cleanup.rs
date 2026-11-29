@@ -9,6 +9,13 @@ use playvas_clear_core::cleanup::{self, FileRef, Level, Location, Method, Remove
 use playvas_clear_core::env::Env;
 use playvas_clear_core::protect::Guard;
 
+/// The built-in rules and one of the reviewable kind.
+fn rules() -> Vec<cleanup::Rule> {
+    let mut rules = cleanup::builtin_rules();
+    rules.extend(cleanup::parse_rules(include_str!("../rules_sample.toml")).unwrap());
+    rules
+}
+
 /// The tests cannot create files in the past, so they move "now" into the
 /// future instead: every file a test writes was created `FUTURE_DAYS` days
 /// before the pretended present.
@@ -58,7 +65,7 @@ impl Sandbox {
     }
 
     fn find(&self) -> (Vec<Rule>, Vec<cleanup::Finding>) {
-        let rules = cleanup::builtin_rules();
+        let rules = rules();
         let findings = cleanup::find(&rules, &self.env, &self.guard, self.now);
         (rules, findings)
     }
@@ -90,7 +97,7 @@ fn location(root: &Path, files: &[&Path]) -> Location {
 #[test]
 fn built_in_rules_are_well_formed_and_stay_inside_the_cleanup_area() {
     let sandbox = Sandbox::new();
-    let rules = cleanup::builtin_rules();
+    let rules = rules();
     let mut ids: Vec<&str> = rules.iter().map(|rule| rule.id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -419,7 +426,7 @@ fn a_freshly_created_file_with_an_old_timestamp_is_not_old() {
     fs::write(&received, b"arrived today").unwrap();
     fs::File::options().write(true).open(&received).unwrap().set_modified(long_ago).unwrap();
 
-    let rules = cleanup::builtin_rules();
+    let rules = rules();
     let findings = cleanup::find(&rules, &sandbox.env, &sandbox.guard, SystemTime::now());
 
     assert!(finding(&rules, &findings, "temp").is_none(), "{findings:?}");
@@ -462,7 +469,7 @@ fn old_downloads_never_include_the_folder_settings_file() {
 
 #[test]
 fn built_in_rule_directories_do_not_contain_each_other() {
-    let rules = cleanup::builtin_rules();
+    let rules = rules();
     let patterns: Vec<&String> = rules.iter().flat_map(|rule| rule.paths.iter()).collect();
     for (i, a) in patterns.iter().enumerate() {
         for (j, b) in patterns.iter().enumerate() {
@@ -544,4 +551,12 @@ fn a_rule_never_removes_from_a_synchronized_folder() {
 
     assert_eq!((outcome.removed_files, outcome.refused), (0, 1), "{outcome:?}");
     assert!(file.exists());
+}
+
+#[test]
+fn the_built_in_rules_only_cover_what_is_rebuilt() {
+    for rule in cleanup::builtin_rules() {
+        assert_eq!(rule.level, Level::Safe, "{}", rule.id);
+        assert!(!rule.paths.iter().any(|path| path.to_lowercase().contains("downloads")), "{}", rule.id);
+    }
 }

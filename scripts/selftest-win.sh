@@ -9,6 +9,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 exe=target/x86_64-pc-windows-msvc/release/playvas-clear.exe
 [ -f "$exe" ] || { echo "missing $exe" >&2; exit 1; }
+# Anything but a laboratory build would open a real window and work on the
+# real profile; an older one would test what is no longer there.
+if ! grep -a -q PLAYVAS-CLEAR-LAB-BUILD-MARK "$exe"; then
+  echo "not a laboratory build: run PC_LAB=1 pnpm build:win --no-bundle and look at its outcome" >&2
+  exit 2
+fi
+if [ -n "$(find src src-tauri/src src-tauri/Cargo.toml src-tauri/tauri.conf.json crates Cargo.toml Cargo.lock index.html vite.config.ts package.json -name target -prune -o -type f -newer "$exe" -print -quit)" ]; then
+  echo "the build is older than the sources: build again" >&2
+  exit 2
+fi
 win_temp="$(cmd.exe /c 'echo %TEMP%' 2>/dev/null | tr -d '\r')"
 run_dir="$(wslpath "$win_temp")/playvas-clear-selftest"
 rm -rf "$run_dir"
@@ -115,12 +125,29 @@ if [ "$sandboxed" = 1 ]; then
     else
       echo "WRONG outcome of the programs test"; status=1
     fi
+    if jq -e '.startupAdmin.admin == ["machine/run/Sample Driver/system", "machine/run32/SmartCert/-", "machine/service/nossvc/-"]
+      and .startupAdmin.certOff == false and .startupAdmin.serviceOff == false and .startupAdmin.serviceOn == true and .startupAdmin.serviceOffAgain == false
+      and .startupAdmin.unknownService == "missing" and .startupAdminReverted
+      and .tune == {off: "off*", high: "high*", unsuitable: "unsuitable", unknown: "missing", openRefused: "locked", reverted: "on balanced 0"}
+      and .programs.recommended == ["AnySign4PC Sample/certificate/-"] and .programs.recommendedGone' "$run_dir/report.json" > /dev/null; then
+      echo "ok    entries of all users, services, settings and recommended programs"
+    else
+      echo "WRONG outcome for entries of all users, services, settings or recommended programs"; status=1
+    fi
   fi
   # The startup and programs tests work below a registry key of their own and remove it.
   left="$(powershell.exe -NoProfile -Command "Test-Path 'HKCU:\\Software\\PlayvasClear'" </dev/null 2>/dev/null | tr -d '\r')"
   if [ "$left" = "False" ]; then echo "ok    gone  registry keys of the startup and programs tests"; else echo "WRONG kept (expected gone)  registry keys of the startup and programs tests"; status=1; fi
   echo "--- history written by the run"
   cat "$profile/history.jsonl" 2>/dev/null | cut -c1-400 || true
+fi
+if [ "${mode[0]:-}" = --selftest-ui ]; then
+  # Nothing real may have been changed, and what asked for it was refused.
+  if jq -e '.tuneScreen.changeRefused == "locked" and .tuneScreen.rightsRefused == "locked" and .tuneScreen.unchanged and .programsScreen.runRefused == "locked"' "$run_dir/report.json" > /dev/null; then
+    echo "ok    changes to the real computer were refused"
+  else
+    echo "WRONG changes to the real computer were not refused"; status=1
+  fi
 fi
 rm -rf "$run_dir"
 exit $status

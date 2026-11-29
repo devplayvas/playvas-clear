@@ -2,7 +2,7 @@
 // user interface runs in a plain browser during development.
 import type { Backend, StartupEntry, StartupList } from "./api";
 
-type Row = [name: string, publisher: string, command: string, scope: "user" | "machine", source: "run" | "run32" | "folder", enabled: boolean, lock: StartupEntry["lock"]];
+type Row = [name: string, publisher: string, command: string, scope: "user" | "machine", source: "run" | "run32" | "folder" | "service", enabled: boolean, lock: StartupEntry["lock"]];
 
 const ROWS: Row[] = [
   ["카카오톡", "Kakao Corp.", '"C:\\Program Files\\Kakao\\KakaoTalk\\KakaoTalk.exe" -bystartup', "user", "run", true, null],
@@ -14,9 +14,11 @@ const ROWS: Row[] = [
   ["updater_x64.exe", "", "C:\\Users\\user\\AppData\\Roaming\\Updater\\updater_x64.exe", "user", "run", true, null],
   ["wsl-autostart.vbs", "", "C:\\Users\\user\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\wsl-autostart.vbs", "user", "folder", true, null],
   ["V3 Lite", "AhnLab, Inc.", '"C:\\Program Files\\AhnLab\\V3Lite40\\V3LTray.exe"', "user", "run", true, "security"],
-  ["Windows Security notification icon", "Microsoft Corporation", "C:\\WINDOWS\\system32\\SecurityHealthSystray.exe", "machine", "run", true, "admin"],
-  ["Realtek HD Audio Universal Service", "Realtek Semiconductor", '"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\realtekservice.inf_amd64\\RtkAudUService64.exe" -background', "machine", "run", false, "admin"],
-  ["AnySign4PC", "Hancom Secure Inc.", '"C:\\Program Files (x86)\\SoftForum\\XecureWeb\\AnySign\\dll\\AnySign4PC.exe"', "machine", "run32", true, "admin"],
+  ["Windows Security notification icon", "Microsoft Corporation", "C:\\WINDOWS\\system32\\SecurityHealthSystray.exe", "machine", "run", true, "system"],
+  ["Realtek HD Audio Universal Service", "Realtek Semiconductor", '"C:\\WINDOWS\\System32\\DriverStore\\FileRepository\\realtekservice.inf_amd64\\RtkAudUService64.exe" -background', "machine", "run", false, "system"],
+  ["AnySign4PC", "Hancom Secure Inc.", '"C:\\Program Files (x86)\\SoftForum\\XecureWeb\\AnySign\\dll\\AnySign4PC.exe"', "machine", "run32", true, null],
+  ["nProtect Online Security", "INCA Internet Co., Ltd.", "C:\\Program Files (x86)\\INCAInternet\\nProtect Online Security\\nossvc.exe", "machine", "service", true, null],
+  ["Intel® Graphics Software", "Intel Corporation", "C:\\Program Files\\Intel\\IntelGraphicsSoftware.exe", "machine", "run32", false, null],
 ];
 
 export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "startupUndo"> {
@@ -28,6 +30,7 @@ export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "sta
     path: /"([^"]+)"/.exec(command)?.[1] ?? command.split(" --")[0],
     scope,
     source,
+    admin: scope === "machine",
     enabled,
     lock,
     changed: false,
@@ -44,6 +47,9 @@ export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "sta
       const entry = entries.find((other) => other.id === id);
       if (!entry) throw "missing";
       if (entry.lock) throw "locked";
+      if (entry.admin) await new Promise((done) => setTimeout(done, 400));
+      // Stands for a declined request for administrator rights.
+      if (entry.name.startsWith("Intel")) throw "declined";
       if (entry.enabled !== enabled) {
         changes.push({ id, enabled: entry.enabled });
         entry.enabled = enabled;

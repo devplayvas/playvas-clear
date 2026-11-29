@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { StartupEntry, StartupList } from "../api";
 import { ContextMenu } from "../ContextMenu";
@@ -11,7 +11,7 @@ import { Icon } from "../icons";
 type SortKey = "name" | "publisher" | "place" | "state";
 type Shown = "all" | "on" | "off";
 
-const LOCKS: Record<NonNullable<StartupEntry["lock"]>, TextKey> = { admin: "lockAdmin", system: "lockSystem", security: "lockSecurity", unknown: "lockUnknown" };
+const LOCKS: Record<NonNullable<StartupEntry["lock"]>, TextKey> = { system: "lockSystem", security: "lockSecurity", unknown: "lockUnknown" };
 const BADGES = ["#f59e0b", "#2563eb", "#22a06b", "#8b5cf6", "#0ea5e9", "#64748b", "#e5484d"];
 
 /** A steady colour for the letter badge of a program. */
@@ -22,7 +22,7 @@ function badge(name: string): string {
 }
 
 function place(entry: StartupEntry): string {
-  return `${t(entry.source === "folder" ? "placeFolder" : "placeRegistry")} · ${t(entry.scope === "user" ? "scopeUser" : "scopeMachine")}`;
+  return `${t(entry.source === "folder" ? "placeFolder" : entry.source === "service" ? "placeService" : "placeRegistry")} · ${t(entry.scope === "user" ? "scopeUser" : "scopeMachine")}`;
 }
 
 /**
@@ -42,19 +42,29 @@ export function Startup() {
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "state", down: false });
   /** The entry whose switch is being written, and the last one that could not be. */
   const [busy, setBusy] = useState<string | null>(null);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ id: string; text: TextKey } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
+  const working = useRef(false);
+  const round = useRef(0);
+  working.current = busy !== null;
   useEffect(() => {
     let active = true;
-    void backend.then(async (api) => {
-      const found = await api.startupList().catch(() => null);
-      if (!active) return;
+    const read = async () => {
+      if (working.current) return;
+      const mine = ++round.current;
+      const found = await (await backend).startupList().catch(() => null);
+      // A change made in the meantime knows better.
+      if (!active || working.current || mine !== round.current) return;
       setList(found);
       setUnread(found === null);
-    });
+    };
+    const onFocus = () => void read();
+    void read();
+    window.addEventListener("focus", onFocus);
     return () => {
       active = false;
+      window.removeEventListener("focus", onFocus);
     };
   }, []);
 
@@ -69,7 +79,7 @@ export function Startup() {
       place: (entry) => place(entry),
       // What can be switched first. Whether an entry is on does not move
       // it: a row must stay where it is when its switch is pressed.
-      state: (entry) => `${entry.lock ? 1 : 0}${entry.lock ?? ""}`,
+      state: (entry) => `${entry.lock ? 2 : entry.admin ? 1 : 0}${entry.lock ?? ""}`,
     };
     return entries
       .filter((entry) => filtered === null || filtered.has(entry.id))
@@ -84,13 +94,14 @@ export function Startup() {
 
   const flip = async (entry: StartupEntry) => {
     if (entry.lock || busy) return;
+    round.current += 1;
     setBusy(entry.id);
     setRefused(null);
     setLeft(0);
     try {
       setList(await (await backend).startupSet(entry.id, !entry.enabled));
-    } catch {
-      setRefused(entry.id);
+    } catch (reason) {
+      setRefused({ id: entry.id, text: reason === "declined" ? "startDeclined" : reason === "busy" ? "startBusy" : "cannotChange" });
       // What is registered may have changed; show it as it is now.
       const now = await (await backend).startupList().catch(() => null);
       if (now) setList(now);
@@ -101,6 +112,7 @@ export function Startup() {
 
   const revert = async () => {
     if (busy) return;
+    round.current += 1;
     setBusy("*");
     setRefused(null);
     try {
@@ -191,7 +203,8 @@ export function Startup() {
                   <span className="pt">{place(entry)}</span>
                   <span className="marks">
                     {entry.lock && <span className="tag lock">{t(LOCKS[entry.lock])}</span>}
-                    {refused === entry.id && <span className="tag warn">{t("cannotChange")}</span>}
+                    {entry.admin && !entry.lock && refused?.id !== entry.id && <span className="tag p rights">{t("needsRights")}</span>}
+                    {refused?.id === entry.id && <span className="tag warn">{t(refused.text)}</span>}
                     {entry.changed && <span className="tag p">{t("changedMark")}</span>}
                   </span>
                   <button

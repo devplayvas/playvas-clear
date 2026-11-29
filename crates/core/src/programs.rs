@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::recommend;
 use crate::startup::{self, Hive, Registry, Value};
 
 /// Which of the three `Uninstall` keys a program is registered below.
@@ -292,7 +293,7 @@ impl Launch {
 }
 
 /// `C:\a\..\b` as `C:\b`. `None` unless it is a full path on a drive.
-fn plain(path: &str) -> Option<String> {
+pub(crate) fn plain(path: &str) -> Option<String> {
     let path = path.replace('/', "\\");
     let path = path.strip_prefix(r"\\?\").unwrap_or(&path);
     let bytes = path.as_bytes();
@@ -453,7 +454,11 @@ pub fn lock_of(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> 
         return Some(Lock::System);
     }
     let location = location_of(program, variable);
-    if startup::is_security(&program.name, location.as_deref()) || startup::is_security(&program.publisher, None) {
+    // A listed banking helper is not locked for being one; what protects the
+    // computer is, whatever it is called.
+    let listed = recommend::item_of(program).is_some();
+    let security = |name: &str, path: Option<&Path>| if listed { startup::is_protection(name, path) } else { startup::is_security(name, path) };
+    if security(&program.name, location.as_deref()) || security(&program.publisher, None) {
         return Some(Lock::Security);
     }
     // Removing this application while it runs is left to Windows.
@@ -463,7 +468,7 @@ pub fn lock_of(program: &Program, variable: &dyn Fn(&str) -> Option<String>) -> 
     let Some(launch) = launch_of(uninstall, variable) else {
         return Some(Lock::Unclear);
     };
-    startup::is_security("", Some(Path::new(&launch.file))).then_some(Lock::Security)
+    security("", Some(Path::new(&launch.file))).then_some(Lock::Security)
 }
 
 /// What removing the program runs. Refuses a locked program.
@@ -518,9 +523,10 @@ impl Started {
     }
 }
 
-/// Starts an uninstaller and returns without waiting for it.
+/// Starts an uninstaller and returns without waiting for it. `listed` says
+/// that the program is one of [`recommend`].
 #[cfg(windows)]
-pub fn start(launch: &Launch, installer: bool, variable: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
+pub fn start(launch: &Launch, installer: bool, listed: bool, variable: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
     use windows::Win32::Foundation::{ERROR_CANCELLED, GetLastError};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::System::SystemInformation::GetSystemDirectoryW;
@@ -538,7 +544,7 @@ pub fn start(launch: &Launch, installer: bool, variable: &dyn Fn(&str) -> Option
         let expected = format!(r"{}\msiexec.exe", String::from_utf16_lossy(&buffer[..length.min(buffer.len())]));
         startup::folded(&file) == startup::folded(&expected)
     } else {
-        runnable(&file, variable) && !startup::is_security("", Some(Path::new(&file)))
+        runnable(&file, variable) && !(startup::is_protection("", Some(Path::new(&file))) || (!listed && startup::is_security("", Some(Path::new(&file)))))
     };
     if !real.is_file() || !allowed {
         return Err(NotStarted::File);
@@ -579,6 +585,6 @@ pub fn start(launch: &Launch, installer: bool, variable: &dyn Fn(&str) -> Option
 }
 
 #[cfg(not(windows))]
-pub fn start(_: &Launch, _: bool, _: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
+pub fn start(_: &Launch, _: bool, _: bool, _: &dyn Fn(&str) -> Option<String>) -> Result<Started, NotStarted> {
     Err(NotStarted::Failed("not available".to_string()))
 }

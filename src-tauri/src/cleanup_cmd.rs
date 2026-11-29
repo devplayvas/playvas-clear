@@ -55,6 +55,17 @@ pub(crate) fn environment() -> Env {
     Env::from_process()
 }
 
+/// The cleanup rules. With a made-up profile there is one more, of the
+/// reviewable kind, so that a self-test can exercise the Recycle Bin.
+fn rules() -> Vec<cleanup::Rule> {
+    let rules = cleanup::builtin_rules();
+    #[cfg(feature = "lab")]
+    if crate::lab::sandbox_environment().is_some() {
+        return rules.into_iter().chain(cleanup::parse_rules(include_str!("../../crates/core/rules_sample.toml")).expect("the sample rule is valid")).collect();
+    }
+    rules
+}
+
 /// The protected list for this computer. Besides what the environment
 /// names, it knows the synchronization folders registered with Windows.
 pub(crate) fn guard() -> Result<Guard, String> {
@@ -135,7 +146,7 @@ fn method_name(method: Method) -> &'static str {
 pub fn cleanup_scan(state: State<'_, CleanupState>) -> Result<CleanScanDto, String> {
     let env = environment();
     let guard = guard()?;
-    let rules = cleanup::builtin_rules();
+    let rules = rules();
     let findings = cleanup::find(&rules, &env, &guard, SystemTime::now());
     let running = process::running_names();
 
