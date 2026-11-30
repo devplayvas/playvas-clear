@@ -2,7 +2,9 @@
 
 PlayvasClear is a free and open-source disk usage analyzer and cleanup utility for Windows 10 and Windows 11 (64-bit).
 
-> **Status:** early development. No release is available yet. The table below shows what is implemented so far.
+> **Status:** early development. Pre-release builds are available from [Releases](https://github.com/devplayvas/playvas-clear/releases). The table below shows what is implemented so far.
+
+The installer is not digitally signed; Windows may show a SmartScreen warning when it is started. Its SHA-256 checksum is published with each release.
 
 ## Features
 
@@ -121,6 +123,7 @@ bash scripts/selftest-win.sh --clean  # drives the cache cleanup screen through 
 | `crates/core/rules.toml` | Built-in cleanup rules |
 | `crates/probe/` | Command-line tool for measuring scan performance |
 | `scripts/` | Build and test scripts |
+| `docs/licenses/` | License texts of third-party components that are not part of their packages |
 
 ## License
 

@@ -13,4 +13,7 @@ if [ "${PC_LAB:-}" = 1 ]; then
 else
   unset VITE_PC_LAB
 fi
+# Keep the paths of the build machine out of the binary.
+root="$(pwd)"
+export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build --remap-path-prefix=$root=/playvas-clear"
 XWIN_ACCEPT_LICENSE=1 exec pnpm exec tauri build --runner cargo-xwin --target x86_64-pc-windows-msvc "${extra[@]}" "$@"
