@@ -1,64 +1,88 @@
+<div align="center">
+
+<img src="assets/icon.svg" width="96" alt="PlayvasClear icon">
+
 # PlayvasClear
 
-PlayvasClear is a free and open-source disk usage analyzer and cleanup utility for Windows 10 and Windows 11 (64-bit).
+**See what takes up space. Decide what goes.**
 
-> **Status:** early development. Pre-release builds are available from [Releases](https://github.com/devplayvas/playvas-clear/releases). The table below shows what is implemented so far.
+A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 
-The installer is not digitally signed; Windows may show a SmartScreen warning when it is started. Its SHA-256 checksum is published with each release.
+[![Pre-release](https://img.shields.io/github/v/release/devplayvas/playvas-clear?include_prereleases&label=pre-release&color=6D5BFF)](https://github.com/devplayvas/playvas-clear/releases)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-FF6B6B)](LICENSE)
+![Platform](https://img.shields.io/badge/Windows-10%20%7C%2011%20%2864--bit%29-252c55)
+
+[**Download**](https://github.com/devplayvas/playvas-clear/releases) · [Website](https://devplayvas.github.io/#/playvas-clear)
+
+<img src="docs/images/map.png" width="820" alt="Treemap of a drive, coloured by file kind">
+
+</div>
+
+## Why PlayvasClear
+
+- **Everything in view.** A drive becomes a map: large folders are large, and every kind of file has its own colour.
+- **Every decision is yours.** Findings are listed down to individual files. Only what you select and confirm is removed.
+- **One tool for the whole PC.** Disk usage, caches, folders, programs, startup entries and performance settings in one window.
+- **Free and private.** No advertising, no account, no telemetry. File names and scan results stay on your PC.
 
 ## Features
 
-| Area | Description | Status |
-|---|---|---|
-| Disk usage analysis | Treemap, folder, file-type and file-age views of any drive; comparison with the previous scan | In progress: one screen per drive with tabs for the map, large files and duplicates; treemap coloured by file kind or age, table and file-kind views; advice per entry; growth since the previous scan |
-| Cache cleanup | Browser caches, temporary files, Windows Update leftovers, application caches, Recycle Bin | In progress: rules for browser caches, application caches and temporary files; selection per rule and location, confirmation, removal and history. Windows Update leftovers and the Recycle Bin are not covered yet |
-| Large files | Files ranked by size, filtered by type, ordered by size or age | Implemented as a tab of the disk usage screen: the largest files below the folder that is shown, selection, confirmation and removal to the Recycle Bin |
-| Duplicate files | Content-based duplicate detection; at least one copy in every group is always kept | In progress, as a tab of the disk usage screen: detection, selection with a choice of which copy to keep, confirmation and removal to the Recycle Bin; matching of whole folders and previews are not included yet |
-| Folder organizer | Dual-pane file manager with drag and drop, rename, quick-move targets and multi-level undo | In progress: two panes, folder tree, selection, drag and drop within a drive, cut and paste, rename, new folder, undo and undo all |
-| Installed programs | List of installed programs; removal through each program's own uninstaller | In progress: the programs Windows lists, with publisher, date and size as registered; search and sorting; removal, one at a time, after a confirmation that shows the command. Runtimes, drivers, parts of Windows, security programs and programs whose uninstaller cannot be judged are shown but locked. Store apps and leftovers are not included yet |
-| Recommended removals | Programs that are installed again by what needs them, such as certificate and keyboard helpers of banking sites | In progress: a list of examined products; removal through their own uninstallers. Antivirus and anti-cheat programs are never listed |
-| PC optimization | Windows settings that affect responsiveness | In progress: window and control animation, window content while dragging and the power plan, with reverting; other settings are opened in Windows |
-| Startup programs | Enable or disable startup entries; every change can be reverted | In progress: entries of the `Run` keys and the startup folders with their publisher; switching the way Task Manager does it, and reverting. Entries for all users can be switched if they start an installed program, and services if they are among the examined ones, with administrator rights requested for that change alone; parts of Windows, the security programs of Windows and whatever cannot be judged are shown but locked. Start-up impact, signatures and scheduled tasks are not included yet |
+| | |
+|---|---|
+| **Disk usage** | Treemap, table and file-kind views of any drive, coloured by kind or age, with the growth since the previous scan |
+| **Large files** | The largest files below any folder, ranked by size or age and filtered by type |
+| **Duplicate files** | Duplicates found by content. Choose which copy to keep; at least one always stays |
+| **Cache cleanup** | Browser caches, application caches and temporary files, each with what it contains and what changes after removal |
+| **Folder organizer** | Two panes side by side: drag and drop within a drive, rename, new folders and multi-level undo |
+| **Installed programs** | Search and sort by name, publisher, date or size, then uninstall |
+| **Recommended removals** | Banking and certificate helpers that are installed again when a site needs them, gathered in one list |
+| **Startup programs** | Choose what starts with Windows with a single switch |
+| **PC optimization** | Animation and power settings in one place, with direct access to the related Windows settings |
 
-## Safety model
+Available in English and Korean, with two themes in light and dark.
+
+<div align="center">
+
+<img src="docs/images/caches.png" width="410" alt="Cache cleanup"> <img src="docs/images/startup.png" width="410" alt="Startup programs">
+
+</div>
+
+## Safety first
 
 PlayvasClear never deletes or moves anything on its own.
 
 1. **Scan** – read-only.
 2. **Review** – every finding is listed down to individual files.
-3. **Select** – the user chooses what to remove.
+3. **Select** – you choose what to remove.
 4. **Confirm** – a summary shows items, file count, size and removal method.
-5. **Execute and log** – each file is re-checked immediately before removal, and the operation is recorded.
-
-Findings are classified into three levels.
+5. **Execute and log** – each file is checked again immediately before removal, and the operation is recorded.
 
 | Level | Meaning | Removal |
 |---|---|---|
 | Safe | Regenerated automatically (caches, temporary files) | Permanent deletion |
-| Review | May be user data (downloads, large files, duplicates) | Moved to the Recycle Bin |
-| Protected | Required by Windows or applications, or personal data | Not removable |
+| Review | May be user data (large files, duplicates) | Moved to the Recycle Bin |
+| Protected | Required by Windows or applications, or personal data | Never |
 
-The protected list is built into the application and cannot be disabled. It covers the Windows directory, program installation directories, system files, browser passwords and bookmarks, certificates and keys, messenger data, mail archives, game saves and virtual disks.
+- **Built-in protection.** The Windows directory, program directories, browser passwords and bookmarks, certificates and keys, messenger data, mail archives, game saves and virtual disks are protected. The protection cannot be turned off.
+- **A second confirmation** for documents, files in cloud-synchronized folders, and programs that keep personal data, such as messengers and browsers.
+- **Clean uninstalling.** A program is removed by its own uninstaller, after the command has been shown and confirmed. Nothing is forced.
+- **Reversible changes.** Folder operations, startup switches and settings can be reverted while PlayvasClear is running.
+- **Windows stays safe.** Parts of Windows and its own security programs are locked, and administrator rights are requested only for the change that needs them.
 
-Files in the per-user application data directories are only ever removed by cleanup rules, which name what is regenerated; they cannot be picked from the lists of large files and duplicates, because messenger and mail stores, device backups and saved games are kept there.
+## Installation
 
-Two kinds of files are removable but need a confirmation of their own in addition to the summary: files in cloud-synchronized folders, because removing them removes them on every device, and documents, because they may hold personal information. Such files are never selected in bulk and never covered by a cleanup rule. Synchronization folders are recognised by their registration with Windows, wherever they are located.
+1. Download the installer from [Releases](https://github.com/devplayvas/playvas-clear/releases).
+2. Run it. Administrator rights are required, because the program is installed for all users.
 
-Turning a startup program off removes nothing: only the record Windows itself keeps of whether a registered program starts is written, and it is written back exactly as it was when a change is reverted.
+The current builds are pre-releases. The installer is not digitally signed, so Windows may show a SmartScreen warning; its SHA-256 checksum is published with each release. Known limitations are listed in the release notes.
 
-Removing a program starts the uninstaller that program registered and nothing else. The application itself deletes neither its files nor its registration, and there is no forced removal. Programs of a kind that keeps personal data, such as messengers, mail programs and browsers, need a separate confirmation. A removal is refused if the registration is not the one the confirmation showed.
-
-The following are intentionally not included: registry cleaning, memory "boosters", one-click cleanup, forced uninstallation, and manual modification of the Windows component store.
-
-PlayvasClear collects no telemetry, runs no background service, and does not transmit file names or scan results.
-
-## Architecture (planned)
+## Architecture
 
 | Component | Privilege | Responsibility |
 |---|---|---|
 | User interface (React) | Standard user | Presentation only; has no direct file system access |
 | Core (Rust) | Standard user | Scanning, rule evaluation, protected-path enforcement, removal engine, operation log |
-| Elevated helper (Rust) | Administrator, on demand | Windows servicing commands; exits when the task completes |
+| Elevated helper (Rust) | Administrator, on demand | The same executable, started for a single change of startup entries or services of all users; exits when the change is made |
 
 All removal requests pass through a single engine that validates every path against the protected list.
 
@@ -123,6 +147,7 @@ bash scripts/selftest-win.sh --clean  # drives the cache cleanup screen through 
 | `crates/core/rules.toml` | Built-in cleanup rules |
 | `crates/probe/` | Command-line tool for measuring scan performance |
 | `scripts/` | Build and test scripts |
+| `docs/images/` | Screenshots used in this document |
 | `docs/licenses/` | License texts of third-party components that are not part of their packages |
 
 ## License
