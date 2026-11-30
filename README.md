@@ -27,7 +27,7 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 
 ## Features
 
-| | |
+| Feature | What it does |
 |---|---|
 | **Disk usage** | Treemap, table and file-kind views of any drive, coloured by kind or age, with the growth since the previous scan |
 | **Large files** | The largest files below any folder, ranked by size or age and filtered by type |
