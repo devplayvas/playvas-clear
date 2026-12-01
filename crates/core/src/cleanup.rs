@@ -8,11 +8,13 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use serde::Deserialize;
 
 use crate::env::Env;
+use crate::history::{ItemResult, Ledger};
 use crate::kind::Kind;
 use crate::protect::{Guard, Reason, resolve};
 use crate::recycle;
@@ -312,9 +314,38 @@ pub struct RemoveProgress {
     pub files: AtomicU64,
     pub bytes: AtomicU64,
     cancel: AtomicBool,
+    ledger: Mutex<Option<Ledger>>,
 }
 
 impl RemoveProgress {
+    /// From here on every file that is removed is written down.
+    pub fn attach(&self, ledger: Ledger) {
+        *self.ledger() = Some(ledger);
+    }
+
+    pub fn detach(&self) -> Option<Ledger> {
+        self.ledger().take()
+    }
+
+    /// The files removed from here on belong to `item`.
+    pub fn begin(&self, item: &ItemResult) {
+        if let Some(ledger) = self.ledger().as_mut() {
+            ledger.item(item);
+        }
+    }
+
+    fn removed(&self, path: &Path, bytes: u64) {
+        if let Some(ledger) = self.ledger().as_mut() {
+            ledger.removed(path, bytes);
+        }
+        self.files.fetch_add(1, Ordering::Relaxed);
+        self.bytes.fetch_add(bytes, Ordering::Relaxed);
+    }
+
+    fn ledger(&self) -> MutexGuard<'_, Option<Ledger>> {
+        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn cancel(&self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -434,8 +465,7 @@ fn remove_with(location: &Location, method: Method, guard: &Guard, progress: &Re
                 }
                 outcome.removed_files += 1;
                 outcome.removed_bytes += file.size;
-                progress.files.fetch_add(1, Ordering::Relaxed);
-                progress.bytes.fetch_add(file.size, Ordering::Relaxed);
+                progress.removed(&file.path, file.size);
             }
             Err(why) => {
                 outcome.failed += 1;
