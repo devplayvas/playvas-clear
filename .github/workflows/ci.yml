@@ -60,6 +60,6 @@ jobs:
       - name: Download the previous release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release download v0.1.1 --pattern "*-setup.exe" --dir previous
+        run: gh release download v0.1.2 --pattern "*-setup.exe" --dir previous
       - name: Install, use, update and uninstall
         run: node scripts/ci/release-test.mjs previous target/release/bundle/nsis

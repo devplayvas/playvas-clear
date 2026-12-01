@@ -125,7 +125,7 @@ async function cleanCache(running) {
 async function main() {
   // Installing over the previous release.
   check("the previous release installs", silently(installerIn(previousDir)) === 0);
-  check("the previous release is registered", registered()[0]?.DisplayVersion === "0.1.1", registered());
+  check("the previous release is registered", registered()[0]?.DisplayVersion === "0.1.2", registered());
   check("the new release installs over it", silently(installerIn(currentDir, `_${version}_`)) === 0);
   const entries = registered();
   check("exactly one release is registered, the new one", entries.length === 1 && entries[0].DisplayVersion === version, entries);
