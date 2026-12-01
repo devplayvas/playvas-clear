@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { Boundary, reportUnhandled } from "./Boundary";
 import { insideApp } from "./api";
 import { applyTheme } from "./settings";
 
 applyTheme();
+reportUnhandled();
 
 async function start() {
   let afterRender: (() => void) | undefined;
@@ -20,7 +22,9 @@ async function start() {
   }
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
-      <App />
+      <Boundary name="window" whole>
+        <App />
+      </Boundary>
     </React.StrictMode>,
   );
   afterRender?.();

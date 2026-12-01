@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Boundary } from "./Boundary";
 import { t } from "./i18n";
 import type { TextKey } from "./i18n";
 import { Icon } from "./icons";
@@ -139,51 +140,69 @@ function App() {
       <main className="main">
         {/* Kept mounted so that scan results survive a visit to another screen. */}
         <div className="screen" hidden={view !== "analyze"}>
+            <Boundary name="analyze">
           <Analyze
             visible={view === "analyze"}
             onStatus={report.analyze}
             backRef={analyzeBack}
           />
+            </Boundary>
         </div>
         {/* Kept mounted so that what was found and selected survives a visit to another screen. */}
         <div className="screen" hidden={view !== "clean"}>
+            <Boundary name="clean">
           <Clean visible={view === "clean"} onStatus={report.clean} />
+            </Boundary>
         </div>
         {/* Kept mounted so that the folders that are open stay open. */}
         <div className="screen" hidden={view !== "organize"}>
+            <Boundary name="organize">
           <Organize visible={view === "organize"} backRef={organizeBack} />
+            </Boundary>
         </div>
         {/* Read when first opened; kept mounted so that a removal under way is still followed. */}
         {opened && (
           <div className="screen" hidden={view !== "programs" && view !== "recommended"}>
+            <Boundary name="programs">
             <Programs visible={view === "programs" || view === "recommended"} mode={view === "recommended" ? "recommended" : "all"} />
+            </Boundary>
           </div>
         )}
         {view === "optimize" && (
           <div className="screen">
+            <Boundary name="optimize">
             <Optimize onStartup={() => go("startup")} />
+            </Boundary>
           </div>
         )}
         {view === "startup" && (
           <div className="screen">
+            <Boundary name="startup">
             <Startup />
+            </Boundary>
           </div>
         )}
         {view === "history" && (
           <div className="screen">
+            <Boundary name="history">
             <History />
+            </Boundary>
           </div>
         )}
         {view === "settings" && (
           <div className="screen">
+            <Boundary name="settings">
             <Settings />
+            </Boundary>
           </div>
         )}
         {view === "lab" && Lab && (
           <div className="screen">
+            <Boundary name="lab">
             <Suspense fallback={null}>
               <Lab />
             </Suspense>
+            </Boundary>
           </div>
         )}
       </main>

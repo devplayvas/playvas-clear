@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { Drive, Dupes as Result, DupesProgress } from "../api";
+import { report } from "../Boundary";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
-import { count, percent, size } from "../format";
+import { count, day, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
-import { day, removable } from "./Large";
+import { removable } from "./Large";
 import { PickBar } from "./PickBar";
 import { Marks, RemoveDialog, cautionsOf } from "./RemoveDialog";
 import type { RemovePlan } from "./RemoveDialog";
@@ -45,6 +46,7 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
   const [minSize, setMinSize] = useState(MIN_SIZES[0]);
   const [running, setRunning] = useState<DupesProgress | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [failed, setFailed] = useState(false);
   const [kind, setKind] = useState<number | null>(null);
   /** Copies selected for removal: indices of files by index of their group in the result. */
   const [picked, setPicked] = useState<Record<number, number[]>>({});
@@ -81,7 +83,10 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
         if (generation !== current.current) return;
         current.current = 0;
         setRunning(null);
-        void api.dupesResult().then((last) => active && setResult(last));
+        void api.dupesResult().then(
+          (last) => active && setResult(last),
+          () => active && setFailed(true),
+        );
       });
       if (active) stops.push(offProgress, offDone);
       else {
@@ -100,7 +105,14 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
     if (scope.length === 0) return;
     const api = await backend;
     setRunning({ generation: 0, step: 0, read_bytes: 0, total_bytes: 0, seconds: 0 });
-    current.current = await api.dupesStart(scope, minSize * MIB);
+    setFailed(false);
+    try {
+      current.current = await api.dupesStart(scope, minSize * MIB);
+    } catch (error) {
+      setRunning(null);
+      setFailed(true);
+      report(error, "comparison");
+    }
   }, [scope, minSize]);
 
   // A selection refers to places in one result.
@@ -304,6 +316,11 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
                       ),
                   )}
                 </div>
+              </div>
+            )}
+            {failed && !running && (
+              <div className="box">
+                <div className="sub none">{t("failed")}</div>
               </div>
             )}
             {running && (

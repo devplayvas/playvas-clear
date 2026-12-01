@@ -310,6 +310,9 @@ export function mockBackend(): Backend {
       dupesDone.push(handler);
       return () => dupesDone.splice(dupesDone.indexOf(handler), 1);
     },
+    about: async () => ({ version: "0.0.0", errors: false }),
+    errorReport: async (text) => console.error(text),
+    errorOpen: async () => {},
     drives: async () => [
       { root: "C:\\", label: "로컬 디스크", file_system: "NTFS", total_bytes: 476 * GB, free_bytes: 64 * GB, kind: "fixed" },
       { root: "D:\\", label: "데이터", file_system: "NTFS", total_bytes: 1800 * GB, free_bytes: 600 * GB, kind: "fixed" },

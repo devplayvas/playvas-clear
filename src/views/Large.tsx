@@ -4,7 +4,7 @@ import type { FoundFile } from "../api";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
-import { count, percent, size } from "../format";
+import { count, day, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
@@ -28,13 +28,6 @@ interface Props {
 
 type SortKey = "name" | "folder" | "modified" | "size";
 
-/** Calendar date of a time given in seconds since the Unix epoch. */
-export function day(seconds: number): string {
-  if (!seconds) return "";
-  const date = new Date(seconds * 1000);
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-}
-
 /** Protected files stay; a file without a known date cannot be confirmed unchanged. */
 export const removable = (file: FoundFile) => !file.protected && file.modified > 0;
 
@@ -45,6 +38,7 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
   const [hide, setHide] = useState(true);
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "size", down: true });
   const [files, setFiles] = useState<FoundFile[] | null>(null);
+  const [failed, setFailed] = useState(false);
   /** Selected files by their id in the scan; kept while the kind filter changes. */
   const [picked, setPicked] = useState<Map<number, FoundFile>>(new Map());
   const [plan, setPlan] = useState<RemovePlan | null>(null);
@@ -53,10 +47,13 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
 
   useEffect(() => {
     setFiles(null);
+    setFailed(false);
     let active = true;
     void backend.then(async (api) => {
-      const found = await api.largeFiles(drive, within, kind, hide).catch(() => []);
-      if (active) setFiles(found);
+      const found = await api.largeFiles(drive, within, kind, hide).catch(() => null);
+      if (!active) return;
+      setFiles(found);
+      setFailed(found === null);
     });
     return () => {
       active = false;
@@ -191,6 +188,7 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
           <span />
         </div>
         <div className="lbody">
+          {failed && <div className="sub none">{t("cannotRead")}</div>}
           {files && shown.length === 0 && <div className="sub none">{t("noFiles")}</div>}
           {shown.map((file) => (
             <div key={file.path} className={`lrow pick${picked.has(file.id) ? " on" : ""}`} onClick={() => toggle(file)} onContextMenu={(event) => openMenu(event, file)}>

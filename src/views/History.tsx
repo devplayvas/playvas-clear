@@ -17,14 +17,19 @@ function when(milliseconds: number): string {
 /** Past removals, newest first; a row opens to what was removed. */
 export function History() {
   const [entries, setEntries] = useState<RemoveResult[] | null>(null);
+  const [damaged, setDamaged] = useState(0);
+  const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState<number | null>(null);
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "date", down: true });
 
   useEffect(() => {
     let active = true;
     void backend.then(async (api) => {
-      const found = await api.history().catch(() => []);
-      if (active) setEntries(found);
+      const found = await api.history().catch(() => null);
+      if (!active) return;
+      setEntries(found?.entries ?? null);
+      setDamaged(found?.damaged ?? 0);
+      setFailed(found === null);
     });
     return () => {
       active = false;
@@ -55,6 +60,7 @@ export function History() {
         )}
       </div>
       <div className="cont">
+        {failed && <div className="card empty sub">{t("cannotRead")}</div>}
         {entries && (
           <div className="card found">
             <div className="lhead hist">
@@ -70,7 +76,16 @@ export function History() {
               </span>
             </div>
             <div className="lbody">
-              {entries.length === 0 && <div className="sub none">{t("noHistory")}</div>}
+              {damaged > 0 && (
+                <div className="lrow hist damaged">
+                  <span className="who">
+                    <span className="tag warn num">
+                      {t("cannotRead")} {count(damaged)}
+                    </span>
+                  </span>
+                </div>
+              )}
+              {entries.length === 0 && damaged === 0 && <div className="sub none">{t("noHistory")}</div>}
               {rows.map(({ entry, index }) => {
                 const paths = entry.items.flatMap((item) => item.paths ?? []);
                 return (
@@ -79,6 +94,7 @@ export function History() {
                       <span className="num who">
                         <i className={`twist${open === index ? " open" : ""}`} />
                         {when(entry.finished_at)}
+                        {entry.interrupted && <span className="tag warn">{t("interrupted")}</span>}
                         {entry.cancelled && <span className="tag warn">{t("removalCancelled")}</span>}
                       </span>
                       <span>{t(SOURCES[entry.source] ?? "diskClean")}</span>

@@ -1,5 +1,6 @@
 mod cleanup_cmd;
 mod commands;
+mod data;
 mod find_cmd;
 mod organize_cmd;
 mod programs_cmd;
@@ -18,6 +19,29 @@ pub fn run() {
     if lab::acted_as_uninstaller() {
         return;
     }
+    data::record_panics();
+    // Two of them could remove files at the same time, and each would take
+    // the other's ledger for one that was cut off.
+    let own = data::own();
+    let mut claim = None;
+    if let Some(dir) = &own {
+        // The one that runs may be about to end, or not have a window yet.
+        for _ in 0..25 {
+            claim = playvas_clear_core::instance::claim(dir);
+            if claim.is_some() || playvas_clear_core::window::raise(data::WINDOW_CLASS) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        match &claim {
+            None => return,
+            // Only then is a ledger certain to be nobody's.
+            Some(claim) if claim.is_held() => {
+                playvas_clear_core::history::recover(dir);
+            }
+            Some(_) => {}
+        }
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .manage(commands::AppState::default())
@@ -29,6 +53,9 @@ pub fn run() {
         .manage(tune_cmd::TuneState::default());
     #[cfg(not(feature = "lab"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        data::about,
+        data::error_report,
+        data::error_open,
         commands::drives,
         commands::scan_start,
         commands::scan_cancel,
@@ -70,6 +97,9 @@ pub fn run() {
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
+        data::about,
+        data::error_report,
+        data::error_open,
         commands::drives,
         commands::scan_start,
         commands::scan_cancel,
@@ -132,10 +162,18 @@ pub fn run() {
             #[cfg(not(feature = "lab"))]
             let hidden = false;
             if !hidden && let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                data::restore_window(&window);
                 let _ = window.show();
+                let shown = window.clone();
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { .. } = event {
+                        data::save_window(&shown);
+                    }
+                });
             }
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+    drop(claim);
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { backend } from "../api";
 import type { Children, Entry } from "../api";
-import { count, percent, size } from "../format";
+import { count, day, percent, size } from "../format";
 import { t } from "../i18n";
 import { KIND_COLORS } from "./Treemap";
 
@@ -106,7 +106,7 @@ export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect,
                 <span className="num">{share >= 10 ? share.toFixed(0) : share.toFixed(1)}%</span>
               </span>
               <span className="num r sub">{entry.dir ? count(entry.files) : ""}</span>
-              <span className="num r sub">{entry.modified > 0 ? new Date(entry.modified * 1000).toISOString().slice(0, 10) : ""}</span>
+              <span className="num r sub">{day(entry.modified)}</span>
             </div>
           );
         })}

@@ -19,3 +19,10 @@ export function count(value: number): string {
 export function percent(part: number, whole: number): number {
   return whole > 0 ? Math.min(100, Math.max(0, (part / whole) * 100)) : 0;
 }
+
+/** Calendar date of a time given in seconds since the Unix epoch. */
+export function day(seconds: number): string {
+  if (!seconds) return "";
+  const date = new Date(seconds * 1000);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}

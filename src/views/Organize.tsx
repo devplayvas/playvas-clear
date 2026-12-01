@@ -1,11 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { OrgItem, OrgList, OrgPlace, OrgRefused, OrgSummary } from "../api";
-import { count, size } from "../format";
+import { count, day, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
-import { day } from "./Large";
 import { KIND_COLORS } from "./Treemap";
 
 type Sort = "kind" | "date" | "name" | "size";

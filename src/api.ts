@@ -251,6 +251,10 @@ export interface RemoveResult {
   source: RemoveSource;
   finished_at: number;
   cancelled: boolean;
+  /** The application ended before the removal did. */
+  interrupted?: boolean;
+  /** False if the result could not be added to the history. */
+  recorded?: boolean;
   removed_files: number;
   removed_bytes: number;
   items: RemovedItem[];
@@ -430,8 +434,13 @@ export interface Backend {
   removeCancel(): Promise<void>;
   onRemoveProgress(handler: (event: RemoveProgress) => void): Promise<() => void>;
   onRemoveDone(handler: (event: RemoveResult) => void): Promise<() => void>;
-  /** Past removals, newest first. */
-  history(): Promise<RemoveResult[]>;
+  /** Past removals, newest first, and how many cannot be read; rejects if none can. */
+  history(): Promise<{ entries: RemoveResult[]; damaged: number }>;
+  about(): Promise<{ version: string; errors: boolean }>;
+  /** Writes an error down on this computer. */
+  errorReport(text: string): Promise<void>;
+  /** Shows the record of errors in File Explorer. */
+  errorOpen(): Promise<void>;
   /** The installed programs; rejects if they cannot be read. */
   programsList(): Promise<ProgramList>;
   /** Starts the uninstaller of a program; rejects with a short code such as `declined` if it was not started. */
@@ -500,6 +509,9 @@ async function tauriBackend(): Promise<Backend> {
     onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
     onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),
     history: () => invoke("history"),
+    about: () => invoke("about"),
+    errorReport: (text) => invoke("error_report", { text }),
+    errorOpen: () => invoke("error_open"),
     programsList: () => invoke("programs_list"),
     programsUninstall: (revision, id, confirmed) => invoke("programs_uninstall", { revision, id, confirmed }),
     programsGone: (id) => invoke("programs_gone", { id }),

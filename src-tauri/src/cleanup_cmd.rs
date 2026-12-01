@@ -4,13 +4,13 @@
 //! locations by id and index from the last scan the core performed, and the
 //! core removes exactly the files it recorded during that scan.
 
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use playvas_clear_core::cleanup::{self, Finding, Level, Method, Outcome, RemoveProgress, Rule};
 use playvas_clear_core::env::Env;
+use playvas_clear_core::history::{self, Ledger, Unwritten};
 use playvas_clear_core::process;
 use playvas_clear_core::protect::Guard;
 use playvas_clear_core::scan::display_path;
@@ -232,85 +232,7 @@ pub struct Selection {
     locations: Vec<usize>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct ItemResult {
-    /// Id of the cleanup rule, or `large` / `dupes` for files picked from a list.
-    rule: String,
-    name_ko: String,
-    name_en: String,
-    method: String,
-    removed_files: u64,
-    removed_bytes: u64,
-    missing: u64,
-    changed: u64,
-    refused: u64,
-    failed: u64,
-    /// The rule was skipped because one of its programs was running.
-    skipped_running: bool,
-    messages: Vec<String>,
-    /// The first files that were removed; kept for files picked from a list.
-    #[serde(default)]
-    paths: Vec<String>,
-}
-
-/// Most removed files an entry of the history names.
-const PATHS_KEPT: usize = 200;
-
-impl ItemResult {
-    pub(crate) fn new(rule: &str, name_ko: &str, name_en: &str, method: &str) -> ItemResult {
-        ItemResult {
-            rule: rule.to_string(),
-            name_ko: name_ko.to_string(),
-            name_en: name_en.to_string(),
-            method: method.to_string(),
-            removed_files: 0,
-            removed_bytes: 0,
-            missing: 0,
-            changed: 0,
-            refused: 0,
-            failed: 0,
-            skipped_running: false,
-            messages: Vec::new(),
-            paths: Vec::new(),
-        }
-    }
-
-    pub(crate) fn add(&mut self, outcome: Outcome) {
-        self.removed_files += outcome.removed_files;
-        self.removed_bytes += outcome.removed_bytes;
-        self.missing += outcome.missing;
-        self.changed += outcome.changed;
-        self.refused += outcome.refused;
-        self.failed += outcome.failed;
-        self.messages.extend(outcome.messages.into_iter().take(5usize.saturating_sub(self.messages.len())));
-    }
-
-    pub(crate) fn refuse(&mut self, files: u64) {
-        self.refused += files;
-    }
-
-    pub(crate) fn name_removed(&mut self, path: &std::path::Path) {
-        if self.paths.len() < PATHS_KEPT {
-            self.paths.push(display_path(path));
-        }
-    }
-}
-
-fn cleanup_source() -> String {
-    "cleanup".to_string()
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-pub struct RunResult {
-    /// Which screen the removal was started from: `cleanup`, `large` or `dupes`.
-    #[serde(default = "cleanup_source")]
-    source: String,
-    finished_at: u64,
-    cancelled: bool,
-    removed_files: u64,
-    removed_bytes: u64,
-    items: Vec<ItemResult>,
-}
+pub(crate) use playvas_clear_core::history::{ItemResult, RunResult};
 
 #[derive(Clone, Serialize)]
 struct RunProgress {
@@ -325,21 +247,23 @@ pub(crate) struct Finished {
     pub(crate) cancelled: bool,
 }
 
-fn history_file(app: &AppHandle) -> Option<PathBuf> {
-    // A self-test against a made-up profile keeps its history there, not
-    // among the real entries.
-    #[cfg(feature = "lab")]
-    if let Some(base) = std::env::var_os("PLAYVAS_CLEAR_SANDBOX") {
-        return Some(PathBuf::from(base).join("history.jsonl"));
-    }
-    let dir = app.path().app_data_dir().ok()?;
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("history.jsonl"))
+/// Results the history has not taken yet, for instance on a full disk.
+fn unwritten() -> MutexGuard<'static, Vec<Unwritten>> {
+    static UNWRITTEN: Mutex<Vec<Unwritten>> = Mutex::new(Vec::new());
+    UNWRITTEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Tells removals apart, also across starts of the application.
+fn removal_id() -> String {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    format!("{:013}-{}-{}", now_ms(), std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
 /// Runs a removal in the background. `progress` must come from
 /// [`CleanupState::claim`]. Progress arrives as `cleanup-progress`, the
 /// result as `cleanup-done`; the result is also appended to the history.
+/// What is removed is written down file by file, so that the history knows of
+/// it even if the application ends before the removal does.
 ///
 /// Without a protected list nothing is judged safe to remove: the call then
 /// fails, releases the slot and removes nothing.
@@ -375,23 +299,20 @@ pub(crate) fn spawn_removal(app: AppHandle, source: &'static str, progress: Arc<
     };
 
     std::thread::spawn(move || {
+        let id = removal_id();
+        let dir = crate::data::dir();
+        if let Some(ledger) = dir.as_deref().and_then(|dir| Ledger::begin(dir, &id, source).ok()) {
+            progress.attach(ledger);
+        }
         let done = work(&guard, &progress);
-        let result = RunResult {
-            source: source.to_string(),
-            finished_at: now_ms(),
-            cancelled: done.cancelled,
-            removed_files: done.items.iter().map(|item| item.removed_files).sum(),
-            removed_bytes: done.items.iter().map(|item| item.removed_bytes).sum(),
-            items: done.items,
-        };
-
-        if let Some(path) = history_file(&app) {
-            if let Ok(line) = serde_json::to_string(&result) {
-                use std::io::Write;
-                if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-                    let _ = writeln!(file, "{line}");
-                }
+        let mut result = RunResult::new(&id, source, now_ms(), done.cancelled, done.items);
+        match &dir {
+            Some(dir) => {
+                let mut unwritten = unwritten();
+                history::retry(dir, &mut unwritten);
+                unwritten.extend(history::finish(dir, progress.detach(), &mut result));
             }
+            None => result.recorded = false,
         }
         // No progress event may follow the result.
         finished.store(true, Ordering::Relaxed);
@@ -433,6 +354,7 @@ pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, se
             let mut item = ItemResult::new(&rule.id, &rule.name.ko, &rule.name.en, method_name(rule.method));
             item.skipped_running = rule.running.iter().any(|name| running.as_ref().is_none_or(|list| list.contains(name)));
             if !item.skipped_running {
+                progress.begin(&item);
                 let mut seen = Vec::new();
                 for &index in &chosen.locations {
                     if seen.contains(&index) {
@@ -463,13 +385,10 @@ pub fn cleanup_cancel(state: State<'_, CleanupState>) -> Result<(), String> {
     Ok(())
 }
 
-/// Past cleanups, newest first.
+/// Past removals, newest first. Fails if they cannot be read.
 #[tauri::command]
-pub fn history(app: AppHandle) -> Vec<RunResult> {
-    let Some(path) = history_file(&app) else { return Vec::new() };
-    let Ok(text) = std::fs::read_to_string(path) else { return Vec::new() };
-    let mut entries: Vec<RunResult> = text.lines().filter_map(|line| serde_json::from_str(line).ok()).collect();
-    entries.reverse();
-    entries.truncate(200);
-    entries
+pub fn history() -> Result<history::Entries, String> {
+    let dir = crate::data::dir().ok_or("no data directory")?;
+    history::retry(&dir, &mut unwritten());
+    history::read(&dir).map_err(|err| err.to_string())
 }

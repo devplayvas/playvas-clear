@@ -290,6 +290,11 @@ export function RemoveDialog({ plan, onClose }: Props) {
                 <span className="sub">{t("files")}</span>
               </div>
             </div>
+            {result.recorded === false && (
+              <div className="row">
+                <span className="tag warn">{t("notRecorded")}</span>
+              </div>
+            )}
             <div className="planrows">
               {result.items.map((item) => (
                 <Outcome key={item.rule} item={item} />

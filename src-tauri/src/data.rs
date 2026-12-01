@@ -1,0 +1,113 @@
+//! What the application keeps of its own on this computer: the history, the
+//! record of errors, and the size and place of its window.
+
+use std::path::PathBuf;
+
+use playvas_clear_core::errors;
+use playvas_clear_core::window::{self, Placement};
+use serde::Serialize;
+use tauri::WebviewWindow;
+
+/// Must match `windowClassname` in `tauri.conf.json`.
+pub const WINDOW_CLASS: &str = "PlayvasClearWindow";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The folder of the application. A self-test against a made-up profile
+/// keeps its data there, not among the real one.
+pub fn dir() -> Option<PathBuf> {
+    #[cfg(feature = "lab")]
+    if let Some(base) = std::env::var_os("PLAYVAS_CLEAR_SANDBOX") {
+        return Some(PathBuf::from(base));
+    }
+    let dir = window::roaming_data()?.join("com.playvas.clear");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// The folder, if this run may write to it: a self-test on the real computer
+/// only looks.
+pub fn own() -> Option<PathBuf> {
+    #[cfg(feature = "lab")]
+    if crate::lab::selftest_config().is_some() && crate::lab::sandbox_environment().is_none() {
+        return None;
+    }
+    dir()
+}
+
+/// Writes down what ended the application.
+pub fn record_panics() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if let Some(dir) = own() {
+            let _ = errors::record(&dir, VERSION, "core", &info.to_string());
+        }
+        usual(info);
+    }));
+}
+
+/// Writes down an error of a screen.
+#[tauri::command]
+pub fn error_report(text: String) {
+    use std::collections::HashSet;
+    use std::sync::Mutex;
+    static KNOWN: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+    let Ok(mut known) = KNOWN.lock() else { return };
+    let known = known.get_or_insert_default();
+    // One that repeats is known already.
+    let key: String = text.chars().take(500).collect();
+    if known.len() < 50
+        && !known.contains(&key)
+        && let Some(dir) = own()
+        && errors::record(&dir, VERSION, "screen", &text).is_ok()
+    {
+        known.insert(key);
+    }
+}
+
+#[derive(Serialize)]
+pub struct AboutDto {
+    version: &'static str,
+    /// Whether an error has been recorded.
+    errors: bool,
+}
+
+#[tauri::command]
+pub fn about() -> AboutDto {
+    AboutDto { version: VERSION, errors: dir().is_some_and(|dir| errors::path(&dir).is_file()) }
+}
+
+/// Shows the record of errors in File Explorer.
+#[tauri::command]
+pub fn error_open() -> Result<(), String> {
+    let path = errors::path(&dir().ok_or("no data directory")?);
+    tauri_plugin_opener::reveal_item_in_dir(path).map_err(|err| err.to_string())
+}
+
+fn handle(window: &WebviewWindow) -> Option<isize> {
+    #[cfg(windows)]
+    return window.hwnd().ok().map(|handle| handle.0 as isize);
+    #[cfg(not(windows))]
+    {
+        let _ = window;
+        None
+    }
+}
+
+/// Gives the window, which is still hidden, the size and place it had.
+pub fn restore_window(shown: &WebviewWindow) {
+    let saved = own().and_then(|dir| std::fs::read(dir.join("window.json")).ok()).and_then(|text| serde_json::from_slice::<Placement>(&text).ok());
+    if let (Some(saved), Some(handle)) = (saved, handle(shown))
+        && window::place(handle, &saved)
+        && saved.maximized
+    {
+        let _ = shown.maximize();
+    }
+}
+
+pub fn save_window(shown: &WebviewWindow) {
+    if let (Some(dir), Some(placement)) = (own(), handle(shown).and_then(window::placement))
+        && let Ok(text) = serde_json::to_vec(&placement)
+    {
+        let _ = std::fs::write(dir.join("window.json"), text);
+    }
+}

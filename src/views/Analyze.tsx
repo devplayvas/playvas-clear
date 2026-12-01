@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { backend } from "../api";
+import { report } from "../Boundary";
 import type { Advice, Children, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
 import { Dupes } from "./Dupes";
 import { Large } from "./Large";
@@ -339,7 +340,13 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
       const api = await backend;
       setFailed(null);
       setScanning({ drive, progress: null });
-      generation.current = await api.scanStart(drive);
+      try {
+        generation.current = await api.scanStart(drive);
+      } catch (error) {
+        setScanning(null);
+        setFailed(drive);
+        report(error, "scan");
+      }
     },
     [root],
   );
@@ -579,6 +586,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
               <span className="tag p num">
                 {size(info.entry.size)} · {t("files")} {count(info.entry.files)}
               </span>
+              {failed === root && <span className="tag warn">{t("failed")}</span>}
               {view.done.cancelled && <span className="tag warn">{t("cancelled")}</span>}
               {view.done.errors > 0 && (
                 <span className="tag lock num">

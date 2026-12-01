@@ -427,7 +427,7 @@ export async function runCommandSelftest(): Promise<boolean> {
       };
       stopRemoveProgress();
       report.removeProgressEvents = removeProgress;
-      report.history = (await api.history()).map((entry) => `${entry.source} files=${entry.removed_files}`);
+      report.history = (await api.history()).entries.map((entry) => `${entry.source} files=${entry.removed_files}`);
     }
 
     report.unknownDriveRejected = await api.node("no-such-drive", 0).then(

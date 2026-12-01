@@ -181,7 +181,7 @@ export function mockCleaner(): MockCleaner {
         done.push(handler);
         return () => done.splice(done.indexOf(handler), 1);
       },
-      history: async () => history,
+      history: async () => ({ entries: history, damaged: 0 }),
     },
   };
 }

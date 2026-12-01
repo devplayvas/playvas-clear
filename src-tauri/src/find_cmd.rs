@@ -365,6 +365,7 @@ pub fn files_remove(
     let worker = app.clone();
     cleanup_cmd::spawn_removal(app, "large", progress, move |guard, progress| {
         let mut item = ItemResult::new("large", "", "", "recycle");
+        progress.begin(&item);
         item.refuse(cloud_only);
         let mut cancelled = false;
         let mut gone = Vec::new();
@@ -469,6 +470,7 @@ pub fn dupes_remove(app: AppHandle, find: State<'_, FindState>, cleanup: State<'
     let worker = app.clone();
     cleanup_cmd::spawn_removal(app, "dupes", progress, move |guard, progress| {
         let mut item = ItemResult::new("dupes", "", "", "recycle");
+        progress.begin(&item);
         let mut cancelled = false;
         let mut gone: Vec<(usize, Vec<usize>)> = Vec::new();
         for (group, files, chosen) in &work {

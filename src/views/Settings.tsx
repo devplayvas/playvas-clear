@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { backend } from "../api";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import * as settings from "../settings";
@@ -19,6 +20,14 @@ export function Settings() {
   const [language, setLanguage] = useState(settings.language());
   const [theme, setTheme] = useState(settings.theme());
   const [style, setStyle] = useState(settings.style());
+  const [about, setAbout] = useState<{ version: string; errors: boolean } | null>(null);
+  useEffect(() => {
+    let active = true;
+    void backend.then((api) => api.about()).then((found) => active && setAbout(found), () => {});
+    return () => {
+      active = false;
+    };
+  }, []);
   return (
     <>
       <div className="cont">
@@ -68,6 +77,16 @@ export function Settings() {
                 setTheme(value);
               }}
             />
+          </div>
+          <div className="option">
+            <b>{t("errorLog")}</b>
+            <button className="btn" disabled={!about?.errors} onClick={() => void backend.then((api) => api.errorOpen()).catch(() => {})}>
+              {t("reveal")}
+            </button>
+          </div>
+          <div className="option">
+            <b>{t("version")}</b>
+            <span className="num">{about?.version}</span>
           </div>
         </div>
       </div>

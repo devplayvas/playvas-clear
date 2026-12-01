@@ -779,3 +779,5 @@ body { font-size: 12.5px; line-height: 1.4; }
 
 .pickbar.inline { flex: 1 1 0; min-width: 0; padding: 0; background: none; border: 0; }
 .pickbar.inline .btn.review { height: 26px; }
+
+.broken { display: flex; flex-direction: column; align-items: center; gap: 12px; }
