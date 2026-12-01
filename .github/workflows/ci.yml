@@ -1,0 +1,65 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked -p playvas-clear-core
+      - name: Full disk
+        run: |
+          mkdir "$RUNNER_TEMP/full"
+          sudo mount -t tmpfs -o size=64k,uid=$(id -u) tmpfs "$RUNNER_TEMP/full"
+          PLAYVAS_FULL_DISK="$RUNNER_TEMP/full" cargo test --locked -p playvas-clear-core --test history
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: pnpm install --frozen-lockfile
+      - name: Core tests
+        run: cargo test --locked -p playvas-clear-core
+      - name: Build the installer
+        run: pnpm tauri build
+      - name: Download the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.1.1 --pattern "*-setup.exe" --dir previous
+      - name: Install, use, update and uninstall
+        run: node scripts/ci/release-test.mjs previous target/release/bundle/nsis
