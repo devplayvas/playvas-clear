@@ -233,6 +233,8 @@ impl Guard {
             profiles.push(below(&local, names));
         }
         profiles.push(below(&roaming, &["Mozilla", "Firefox", "Profiles"]));
+        // The browser built into Steam keeps its sign-in there.
+        profiles.push(below(&local, &["Steam", "htmlcache"]));
 
         // The same locations as the file system reports them, so that a
         // path written differently (short names, a relocated folder) is

@@ -189,6 +189,28 @@ fn protected_names_inside_a_cache_are_left_out() {
 }
 
 #[test]
+fn the_steam_web_cache_is_cleaned_and_its_sign_in_kept() {
+    let sandbox = Sandbox::new();
+    let web = sandbox.local().join("Steam").join("htmlcache");
+    let cached = sandbox.write(&web.join("Default").join("Cache").join("Cache_Data").join("f_0001"), b"cached", 0);
+    let code = sandbox.write(&web.join("Default").join("Code Cache").join("js").join("a"), b"code", 0);
+    let cookies = sandbox.write(&web.join("Default").join("Network").join("Cookies"), b"sign-in", 0);
+    let session = sandbox.write(&web.join("Default").join("Session Storage").join("000003.log"), b"session", 0);
+    let (rules, findings) = sandbox.find();
+    let found = finding(&rules, &findings, "steam.web.cache").unwrap();
+    assert_eq!(found.files(), 2);
+    let progress = RemoveProgress::default();
+    for location in &found.locations {
+        cleanup::remove(location, rules[found.rule].method, &sandbox.guard, &progress);
+    }
+    assert!(!cached.exists() && !code.exists());
+    assert!(cookies.exists() && session.exists());
+    // Outside the cache it is kept like the profile of any browser.
+    assert!(sandbox.guard.check(&cookies).is_err());
+    assert!(sandbox.guard.check(&session).is_err());
+}
+
+#[test]
 fn removing_deletes_the_found_files_and_keeps_everything_else() {
     let sandbox = Sandbox::new();
     let temp = sandbox.local().join("Temp");

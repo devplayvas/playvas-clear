@@ -88,6 +88,21 @@ after = { ko = "사이트 첫 접속 느려짐 · 자동 재생성", en = "Sites
 keeps = { ko = "로그인 · 비밀번호 · 방문 기록 · 북마크", en = "Sign-ins, passwords, history and bookmarks" }
 
 [[rule]]
+id = "steam.web.cache"
+level = "safe"
+method = "delete"
+paths = [
+  "%LOCALAPPDATA%/Steam/htmlcache/Default/Cache",
+  "%LOCALAPPDATA%/Steam/htmlcache/Default/Code Cache",
+  "%LOCALAPPDATA%/Steam/htmlcache/Default/GPUCache",
+]
+running = ["steam.exe", "steamwebhelper.exe"]
+name = { ko = "Steam 웹 캐시", en = "Steam web cache" }
+contents = { ko = "상점 · 커뮤니티 페이지의 이미지 · 스크립트 사본", en = "Copies of images and scripts from store and community pages" }
+after = { ko = "상점 첫 접속 느려짐 · 자동 재생성", en = "The store loads slower once; rebuilt automatically" }
+keeps = { ko = "로그인 · 게임 · 저장 파일", en = "Sign-in, games and saved games" }
+
+[[rule]]
 id = "vscode.cache"
 level = "safe"
 method = "delete"
