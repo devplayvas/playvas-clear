@@ -26,7 +26,7 @@ const settle = () => act(async () => void (await new Promise((resolve) => setTim
 const fails = () => Promise.reject(new Error("no"));
 const nothing = () => {};
 const drive = { root: "C:\\", label: "", file_system: "NTFS", total_bytes: 100, free_bytes: 50, kind: "fixed" };
-const listens = { onProgress: async () => nothing, onDone: async () => nothing, onDupesProgress: async () => nothing, onDupesDone: async () => nothing };
+const listens = { onProgress: async () => nothing, onDone: async () => nothing, onScanChanged: async () => nothing, onDupesProgress: async () => nothing, onDupesDone: async () => nothing };
 
 afterEach(() => {
   cleanup();

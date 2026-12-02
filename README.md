@@ -29,15 +29,16 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 
 | Feature | What it does |
 |---|---|
-| **Disk usage** | Treemap, table and file-kind views of any drive, coloured by kind or age, with the growth since the previous scan |
+| **Disk usage** | Treemap, table and file-kind views of any drive, coloured by kind or age, with the growth since the previous scan. Kept up to date after every removal |
 | **Large files** | The largest files below any folder, ranked by size or age and filtered by type |
-| **Duplicate files** | Duplicates found by content. Choose which copy to keep; at least one always stays |
-| **Cache cleanup** | Browser caches, application caches and temporary files, each with what it contains and what changes after removal |
+| **Duplicate files** | Duplicates found by content. Keep the oldest, the newest or the copies in a preferred folder; at least one always stays |
+| **Cache cleanup** | Browser, Steam and application caches, temporary files and the Recycle Bin, each with what it contains and what changes after removal |
 | **Folder organizer** | Two panes side by side: drag and drop within a drive, rename, new folders and multi-level undo |
 | **Installed programs** | Search and sort by name, publisher, date or size, then uninstall |
 | **Recommended removals** | Banking and certificate helpers that are installed again when a site needs them, gathered in one list |
 | **Startup programs** | Choose what starts with Windows with a single switch |
 | **PC optimization** | Animation and power settings in one place, with direct access to the related Windows settings |
+| **History** | Every removal and change in one list. Take back files sent to the Recycle Bin, folder operations, startup switches and settings, also after a restart |
 
 Available in English and Korean, with two themes in light and dark.
 
@@ -64,9 +65,10 @@ PlayvasClear never deletes or moves anything on its own.
 | Protected | Required by Windows or applications, or personal data | Never |
 
 - **Built-in protection.** The Windows directory, program directories, browser passwords and bookmarks, certificates and keys, messenger data, mail archives, game saves and virtual disks are protected. The protection cannot be turned off.
-- **A second confirmation** for documents, files in cloud-synchronized folders, and programs that keep personal data, such as messengers and browsers.
+- **Your own protected folders.** Folders added in the settings are never removed, moved or uninstalled from, and what came from them stays in the Recycle Bin.
+- **A second confirmation** for documents, files in cloud-synchronized folders, programs that keep personal data, such as messengers and browsers, and Recycle Bin items that the history could still restore.
 - **Clean uninstalling.** A program is removed by its own uninstaller, after the command has been shown and confirmed. Nothing is forced.
-- **Reversible changes.** Folder operations, startup switches and settings can be reverted while PlayvasClear is running.
+- **Reversible changes.** Files sent to the Recycle Bin, folder operations, startup switches and settings can be taken back from the history. Each is checked first, and nothing is overwritten.
 - **Windows stays safe.** Parts of Windows and its own security programs are locked, and administrator rights are requested only for the change that needs them.
 
 ## Installation
