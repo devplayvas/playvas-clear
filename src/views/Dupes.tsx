@@ -19,11 +19,27 @@ const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocum
 const MIB = 1024 * 1024;
 const MIN_SIZES = [1, 10, 100];
 const STEPS: TextKey[] = ["stepCollect", "stepHead", "stepFull"];
-const KEEP: ["manual" | "oldest" | "newest", TextKey][] = [
+type KeepMode = "manual" | "oldest" | "newest" | "folder";
+const KEEP: [KeepMode, TextKey][] = [
   ["manual", "keepManual"],
   ["oldest", "keepOldest"],
   ["newest", "keepNewest"],
+  ["folder", "keepFolder"],
 ];
+/** Folders offered to keep copies in, those holding a copy of most groups first. */
+const FOLDERS_SHOWN = 12;
+
+/** The folder a file lies in, with a drive written as `C:\`. */
+function folderOf(path: string): string {
+  const at = path.lastIndexOf("\\");
+  const folder = at < 0 ? path : path.slice(0, at);
+  return /^[A-Za-z]:$/.test(folder) ? `${folder}\\` : folder;
+}
+
+/** Whether a file lies in a folder or below it. */
+function within(path: string, folder: string): boolean {
+  return path.toLowerCase().startsWith(`${folder.replace(/\\$/, "").toLowerCase()}\\`);
+}
 
 interface Props {
   visible: boolean;
@@ -50,7 +66,9 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
   const [kind, setKind] = useState<number | null>(null);
   /** Copies selected for removal: indices of files by index of their group in the result. */
   const [picked, setPicked] = useState<Record<number, number[]>>({});
-  const [keep, setKeep] = useState<"manual" | "oldest" | "newest">("manual");
+  const [keep, setKeep] = useState<KeepMode>("manual");
+  /** The folder whose copies are kept, in that way of keeping. */
+  const [keepFolder, setKeepFolder] = useState<string | null>(null);
   const [plan, setPlan] = useState<RemovePlan | null>(null);
   // The comparison whose progress is shown; events of others are ignored.
   const current = useRef(0);
@@ -186,8 +204,8 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
     });
   };
 
-  /** Selects every copy of the groups shown except the one to keep. */
-  const keepBy = (mode: "manual" | "oldest" | "newest") => {
+  /** Selects every copy of the groups shown except the ones to keep. */
+  const keepBy = (mode: KeepMode, folder = keepFolder) => {
     setKeep(mode);
     if (mode === "manual") {
       setPicked({});
@@ -196,18 +214,59 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
     setPicked((current) => {
       const next = { ...current };
       for (const { group, index } of groups) {
-        const dated = group.files.map((file, at) => ({ file, at })).filter(({ file }) => file.modified > 0);
-        dated.sort((a, b) => (mode === "oldest" ? a.file.modified - b.file.modified : b.file.modified - a.file.modified) || a.at - b.at);
-        if (dated.length === 0) continue;
+        let kept: number[];
+        if (mode === "folder") {
+          // A group without a copy in the folder is left unchecked.
+          kept = group.files.map((_, at) => at).filter((at) => folder !== null && within(group.files[at].path, folder));
+          if (kept.length === 0) {
+            delete next[index];
+            continue;
+          }
+        } else {
+          const dated = group.files.map((file, at) => ({ file, at })).filter(({ file }) => file.modified > 0);
+          dated.sort((a, b) => (mode === "oldest" ? a.file.modified - b.file.modified : b.file.modified - a.file.modified) || a.at - b.at);
+          if (dated.length === 0) continue;
+          kept = [dated[0].at];
+        }
         // Files that need a separate confirmation are only ever selected by hand.
         const careful = (at: number) => group.files[at].synced || group.files[at].document;
-        const chosen = group.files.map((_, at) => at).filter((at) => at !== dated[0].at && removable(group.files[at]) && !careful(at));
+        const chosen = group.files.map((_, at) => at).filter((at) => !kept.includes(at) && removable(group.files[at]) && !careful(at));
         // What was selected by hand among them stays selected.
-        chosen.push(...(current[index] ?? []).filter((at) => at !== dated[0].at && careful(at)));
+        chosen.push(...(current[index] ?? []).filter((at) => !kept.includes(at) && careful(at)));
         if (chosen.length > 0) next[index] = chosen;
         else delete next[index];
       }
       return next;
+    });
+  };
+
+  /** Folders that hold a copy of some group, with how many groups have a copy in them or below. */
+  const folders = useMemo(() => {
+    const all = result?.groups ?? [];
+    const found = new Map<string, string>();
+    for (const group of all) for (const file of group.files) found.set(folderOf(file.path).toLowerCase(), folderOf(file.path));
+    // A whole drive is too wide a place to prefer.
+    for (const [key, path] of found) if (/^[A-Za-z]:\\$/.test(path)) found.delete(key);
+    return [...found.values()]
+      .map((path) => ({ path, groups: all.filter((group) => group.files.some((file) => within(file.path, path))).length }))
+      .sort((a, b) => b.groups - a.groups || a.path.localeCompare(b.path))
+      .slice(0, FOLDERS_SHOWN);
+  }, [result]);
+
+  /** Asks which folder to keep copies in, below the element pressed. */
+  const askFolder = (element: Element) => {
+    const box = element.getBoundingClientRect();
+    setMenu({
+      x: box.left,
+      y: box.bottom + 2,
+      items: folders.map((folder) => ({
+        icon: "folder" as const,
+        label: `${folder.path} · ${count(folder.groups)}`,
+        run: () => {
+          setKeepFolder(folder.path);
+          keepBy("folder", folder.path);
+        },
+      })),
     });
   };
 
@@ -338,11 +397,21 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
                 <span className="sub small">{t("keepWhich")}</span>
                 <div className="seg">
                   {KEEP.map(([mode, label]) => (
-                    <span key={mode} className={keep === mode ? "on" : ""} onClick={() => keepBy(mode)}>
+                    <span
+                      key={mode}
+                      className={keep === mode ? "on" : ""}
+                      onClick={(event) => (mode === "folder" && keepFolder === null ? askFolder(event.currentTarget) : keepBy(mode))}
+                    >
                       {t(label)}
                     </span>
                   ))}
                 </div>
+                {keep === "folder" && keepFolder && (
+                  <button className="btn keepdir" title={keepFolder} onClick={(event) => askFolder(event.currentTarget)}>
+                    <Icon name="open" />
+                    <span className="fit">{keepFolder}</span>
+                  </button>
+                )}
                 <span className="sp" />
                 <div className="seg">
                   <span className={kind === null ? "on" : ""} onClick={() => setKind(null)}>
@@ -433,7 +502,7 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
         {result && !running && result.groups.length > 0 && (
           <PickBar
             bytes={chosen.bytes}
-            note={`${t("files")} ${count(chosen.files)}`}
+            note={`${t("files")} ${count(chosen.files)}${chosen.files > 0 ? ` · ${t("groups")} ${count(Object.values(picked).filter((files) => files.length > 0).length)}` : ""}`}
             empty={chosen.files === 0}
             onClear={() => keepBy("manual")}
             onReview={review}

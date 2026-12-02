@@ -809,3 +809,5 @@ body { font-size: 12.5px; line-height: 1.4; }
 .ask.back .planrow { cursor: pointer; }
 .ask.back .planrow.off, .ask.back .planrow.done { cursor: default; }
 .ask.back .planrow.off b, .ask.back .planrow.off .sub { opacity: 0.5; }
+.foundbar .btn.keepdir { flex: 0 1 auto; min-width: 0; max-width: 280px; height: 26px; padding: 0 8px; gap: 5px; }
+.foundbar .btn.keepdir .fit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
