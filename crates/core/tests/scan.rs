@@ -400,3 +400,67 @@ fn modification_times_are_recorded_and_rolled_up() {
     assert_eq!(tree.node(0).modified(), 1_700_000_000);
     assert_eq!(std::mem::size_of::<playvas_clear_core::scan::Node>(), 32);
 }
+
+#[test]
+fn a_file_removed_after_the_scan_is_taken_out_of_every_size_above_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(&root.join("a.bin"), 100);
+    write(&root.join("docs/b.bin"), 2_000);
+    write(&root.join("docs/deep/c.bin"), 30_000);
+    let mut tree = scan(root, 2, &Progress::default()).unwrap();
+    // As removals name them: not in the canonical form the scan keeps.
+    let canonical = std::path::PathBuf::from(playvas_clear_core::scan::display_path(&root.canonicalize().unwrap()));
+    let (docs, kinds_before) = (child(&tree, 0, "docs"), tree.stats.kind_bytes.iter().sum::<u64>());
+    let deep = child(&tree, docs, "deep");
+    let c = child(&tree, deep, "c.bin");
+
+    assert_eq!(tree.forget(&[canonical.join("docs").join("deep").join("c.bin")]), 30_000);
+    assert_eq!((tree.node(deep).size, tree.node(deep).files), (0, 0));
+    assert_eq!((tree.node(docs).size, tree.node(docs).files), (2_000, 1));
+    assert_eq!((tree.node(0).size, tree.node(0).files), (2_100, 2));
+    assert_eq!((tree.stats.bytes, tree.stats.files), (2_100, 2));
+    assert_eq!(tree.stats.kind_bytes.iter().sum::<u64>(), kinds_before - 30_000);
+    assert!(tree.node(c).is_removed());
+    // The ids stay; the entry is still there and named.
+    assert_eq!(child(&tree, deep, "c.bin"), c);
+
+    // Nothing is taken twice, nor for what the scan did not see or a folder.
+    assert_eq!(tree.forget(&[canonical.join("docs").join("deep").join("c.bin")]), 0);
+    assert_eq!(tree.forget(&[canonical.join("docs").join("missing.bin")]), 0);
+    assert_eq!(tree.forget(&[canonical.join("docs")]), 0);
+    assert_eq!(tree.forget(&[Path::new("/elsewhere/a.bin").to_path_buf()]), 0);
+    assert_eq!(tree.node(0).size, 2_100);
+}
+
+#[test]
+fn names_are_found_ignoring_case() {
+    let dir = tempfile::tempdir().unwrap();
+    write(&dir.path().join("Docs/Report.bin"), 10);
+    let tree = scan(dir.path(), 1, &Progress::default()).unwrap();
+    let canonical = dir.path().canonicalize().unwrap();
+    let docs = child(&tree, 0, "Docs");
+    // Both the canonical form and the one people write are found.
+    assert!(tree.find(&std::path::PathBuf::from(playvas_clear_core::scan::display_path(&canonical)).join("Docs")).is_some());
+    assert_eq!(tree.find(&canonical.join("docs").join("REPORT.BIN")), Some(child(&tree, docs, "Report.bin")));
+}
+
+#[test]
+fn many_files_of_one_folder_are_taken_out_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    for at in 0..20_000 {
+        write(&cache.join(format!("f_{at:06}")), 1);
+    }
+    write(&dir.path().join("keep.bin"), 5);
+    let mut tree = scan(dir.path(), 4, &Progress::default()).unwrap();
+    let canonical = std::path::PathBuf::from(playvas_clear_core::scan::display_path(&dir.path().canonicalize().unwrap()));
+    // Twice the same file, and one written in other case.
+    let mut gone: Vec<_> = (0..20_000).map(|at| canonical.join("cache").join(format!("f_{at:06}"))).collect();
+    gone.push(canonical.join("cache").join("f_000000"));
+    gone.push(canonical.join("CACHE").join("F_000001"));
+    let started = std::time::Instant::now();
+    assert_eq!(tree.forget(&gone), 20_000);
+    assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
+    assert_eq!((tree.node(0).size, tree.node(0).files), (5, 1));
+}

@@ -459,6 +459,11 @@ pub(crate) fn spawn_removal(app: AppHandle, source: &'static str, progress: Arc<
         // No progress event may follow the result.
         finished.store(true, Ordering::Relaxed);
         let _ = ticker.join();
+        // The stored scans show what is left, before anyone is told it is done.
+        let changed = crate::commands::forget_removed(&app.state::<crate::commands::AppState>(), &progress.take_gone());
+        if !changed.is_empty() {
+            let _ = app.emit("scan-changed", changed);
+        }
         if let Ok(mut inner) = app.state::<CleanupState>().inner.lock() {
             inner.running = None;
         }

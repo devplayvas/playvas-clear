@@ -125,6 +125,11 @@ if [ "$sandboxed" = 1 ]; then
     check kept "$run_dir/sample/docs/deep/note.pdf"
   fi
   if [ "${#mode[@]}" = 0 ]; then
+    if jq -e '.scanAfterRemoval | .changed == [[$dir]] and .removed > 0 and .summaryLess == .removed and .rootLess == .removed and (.stillInFolder | not)' --arg dir "$target" "$run_dir/report.json" > /dev/null; then
+      echo "ok    the stored scan shows what is left after a removal"
+    else
+      echo "WRONG the stored scan after a removal"; status=1
+    fi
     if jq -e '.revert | .plan == ["recycled other.mp4 ready"] and .restored == 1 and .not == [] and .back and .again == 0 and .summary == {open: 0, restored: 1, given_up: 0}' "$run_dir/report.json" > /dev/null; then
       echo "ok    a removal was taken back from the history"
     else

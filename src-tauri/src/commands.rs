@@ -489,6 +489,28 @@ pub fn overview(state: State<'_, AppState>, drive: String) -> Result<OverviewDto
     })
 }
 
+/// Takes files removed after a scan out of the stored results, so that the
+/// map and the sizes show what is left. Returns the locations that changed.
+pub(crate) fn forget_removed(state: &AppState, paths: &[PathBuf]) -> Vec<String> {
+    let Ok(mut scan) = state.scan.lock() else { return Vec::new() };
+    let mut changed = Vec::new();
+    for stored in scan.results.values_mut() {
+        // Looked up first, so that a result shared with a running task is
+        // only copied when it really changes.
+        if stored.tree.files_of(paths).is_empty() {
+            continue;
+        }
+        let tree = Arc::make_mut(&mut stored.tree);
+        tree.forget(paths);
+        let summary = &mut stored.summary;
+        summary.files = tree.stats.files;
+        summary.bytes = tree.stats.bytes;
+        summary.kind_bytes = tree.stats.kind_bytes.to_vec();
+        changed.push(summary.drive.clone());
+    }
+    changed
+}
+
 pub(crate) fn stored_tree(state: &State<'_, AppState>, drive: &str) -> Result<Arc<Tree>, String> {
     let scan = state.scan.lock().map_err(|e| e.to_string())?;
     scan.results
@@ -645,7 +667,8 @@ pub fn children(state: State<'_, AppState>, drive: String, id: u32, limit: usize
     if id as usize >= tree.len() {
         return Err("unknown entry".to_string());
     }
-    let mut ids = tree.children(id).to_vec();
+    // What was removed after the scan is no longer listed.
+    let mut ids: Vec<u32> = tree.children(id).iter().copied().filter(|&child| !tree.node(child).is_removed()).collect();
     ids.sort_unstable_by(|a, b| tree.node(*b).size.cmp(&tree.node(*a).size).then(a.cmp(b)));
     Ok(ChildrenDto {
         name: if id == 0 { display_path(tree.root_path()) } else { name_of(&tree, id) },

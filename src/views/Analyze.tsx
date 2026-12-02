@@ -22,6 +22,8 @@ interface View {
   selected: number | null;
   /** Directories visited before the current one, for going back. */
   history: number[];
+  /** Counts the times the stored result changed after removals. */
+  edit?: number;
 }
 
 const KIND_NAMES: TextKey[] = ["kindVideo", "kindImage", "kindAudio", "kindDocument", "kindArchive", "kindProgram", "kindSystem", "kindOther"];
@@ -155,6 +157,8 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
   const dir = view?.dir ?? 0;
   const selected = view?.selected ?? null;
   const scanId = view?.done.generation ?? 0;
+  /** Changes with every new scan and every change of its stored result, to read again. */
+  const shownId = `${scanId}.${view?.edit ?? 0}`;
 
   const update = useCallback(
     (patch: Partial<View>) => {
@@ -183,6 +187,22 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
           // brings one back, so a late event cannot undo a finished scan.
           if (event.generation !== generation.current) return;
           setScanning((current) => (current && current.drive === event.drive ? { ...current, progress: event } : current));
+        }),
+        // Files were removed: the stored result shows what is left, and the
+        // free space of the drives changed. Where the user was stays.
+        await api.onScanChanged(async (changed) => {
+          const [found, stored] = await Promise.all([api.drives(), api.results()]);
+          if (!active) return;
+          setDrives(found);
+          setViews((current) => {
+            const next = { ...current };
+            for (const done of stored) {
+              const shown = next[done.drive];
+              if (!shown || !changed.includes(done.drive) || shown.done.generation !== done.generation) continue;
+              next[done.drive] = { ...shown, done, selected: null, edit: (shown.edit ?? 0) + 1 };
+            }
+            return next;
+          });
         }),
         await api.onDone((event) => {
           if (event.generation !== generation.current) return;
@@ -236,7 +256,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
     return () => {
       active = false;
     };
-  }, [ready, root, dir, scanId]);
+  }, [ready, root, dir, shownId]);
 
   // The side list shows the folder the selected entry lies in, so that it
   // can be compared with its neighbours; without a selection, the folder
@@ -253,7 +273,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
     return () => {
       active = false;
     };
-  }, [ready, root, listDir, scanId]);
+  }, [ready, root, listDir, shownId]);
 
   // Treemap: depends on the directory and on the size of the drawing area.
   useEffect(() => {
@@ -266,7 +286,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
       setTiming((current) => ({ ...current, fetch: performance.now() - started }));
       setTiles(result);
     });
-  }, [ready, root, dir, scanId, area]);
+  }, [ready, root, dir, shownId, area]);
 
   useEffect(() => {
     if (!ready || !root || selected === null) {
@@ -281,7 +301,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
     return () => {
       active = false;
     };
-  }, [ready, root, selected, scanId]);
+  }, [ready, root, selected, shownId]);
 
   // What grew since the previous scan of this drive.
   useEffect(() => {
@@ -639,7 +659,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
                   </div>
                 )}
                 {mode === "table" && root && (
-                  <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={scanId} selected={selected} onSelect={(id) => select(id)} onOpen={open} />
+                  <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={shownId} selected={selected} onSelect={(id) => select(id)} onOpen={open} />
                 )}
                 {mode === "map" && area.width > 0 && (
                   <Treemap

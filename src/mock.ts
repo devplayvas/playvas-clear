@@ -435,6 +435,7 @@ export function mockBackend(): Backend {
       done.push(handler);
       return () => done.splice(done.indexOf(handler), 1);
     },
+    onScanChanged: async () => () => {},
     reveal: async () => {},
   };
 }

@@ -13,7 +13,8 @@ interface Props {
   root: number;
   rootSize: number;
   /** Changes when the drive has been scanned again. */
-  scanId: number;
+  /** Changes whenever the stored result does, to read it again. */
+  scanId: number | string;
   selected: number | null;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;

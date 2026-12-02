@@ -21,6 +21,7 @@ const FLAG_CLOUD_ONLY: u8 = 2;
 const FLAG_LINK: u8 = 4;
 const FLAG_UNREADABLE: u8 = 8;
 const FLAG_PARTIAL: u8 = 16;
+const FLAG_REMOVED: u8 = 32;
 
 /// One file or directory of the scanned tree.
 #[derive(Clone, Copy, Debug, Default)]
@@ -81,6 +82,11 @@ impl Node {
     pub fn is_cloud_only(&self) -> bool {
         self.flags & FLAG_CLOUD_ONLY != 0
     }
+
+    /// The file was removed after the scan; it counts as nothing.
+    pub fn is_removed(&self) -> bool {
+        self.flags & FLAG_REMOVED != 0
+    }
 }
 
 /// Totals of a finished scan.
@@ -124,6 +130,7 @@ impl Progress {
 /// Result of a scan: every entry below the root, addressable by id.
 ///
 /// Ids are assigned so that a child always has a larger id than its parent.
+#[derive(Clone)]
 pub struct Tree {
     root: PathBuf,
     nodes: Vec<Node>,
@@ -184,6 +191,93 @@ impl Tree {
             path.push(part);
         }
         Some(path)
+    }
+
+    /// The node of a path below the root, if the scan saw it. Names are
+    /// compared ignoring case, as Windows does.
+    pub fn find(&self, path: &Path) -> Option<u32> {
+        let same = |a: &OsStr, b: &OsStr| a == b || a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase();
+        // The root is kept in its canonical form, `\\?\C:\` on Windows;
+        // paths are compared in the form people write them.
+        let (root, path) = (PathBuf::from(display_path(&self.root)), PathBuf::from(display_path(path)));
+        let mut root = root.components();
+        let mut rest = path.components();
+        for part in root.by_ref() {
+            if !same(part.as_os_str(), rest.next()?.as_os_str()) {
+                return None;
+            }
+        }
+        let mut id = 0;
+        for part in rest {
+            let std::path::Component::Normal(name) = part else { return None };
+            let children = self.children(id);
+            // Written the same way almost always; only then by ignoring case.
+            id = *children.iter().find(|&&child| self.name(child) == name).or_else(|| children.iter().find(|&&child| same(self.name(child), name)))?;
+        }
+        Some(id)
+    }
+
+    /// The files among `paths` that the scan saw and that are not taken
+    /// out yet. Paths are grouped by folder, so that many files of one
+    /// folder cost one look at it.
+    pub fn files_of(&self, paths: &[PathBuf]) -> Vec<u32> {
+        let mut by_folder: std::collections::HashMap<&Path, Vec<&OsStr>> = std::collections::HashMap::new();
+        for path in paths {
+            if let (Some(folder), Some(name)) = (path.parent(), path.file_name()) {
+                by_folder.entry(folder).or_default().push(name);
+            }
+        }
+        let mut found = Vec::new();
+        for (folder, names) in by_folder {
+            let Some(dir) = self.find(folder) else { continue };
+            let children = self.children(dir);
+            let exact: std::collections::HashMap<&OsStr, u32> = children.iter().map(|&child| (self.name(child), child)).collect();
+            let mut folded: Option<std::collections::HashMap<String, u32>> = None;
+            for name in names {
+                let id = exact.get(name).copied().or_else(|| {
+                    let folded = folded.get_or_insert_with(|| children.iter().map(|&child| (self.name(child).to_string_lossy().to_lowercase(), child)).collect());
+                    folded.get(&name.to_string_lossy().to_lowercase()).copied()
+                });
+                if let Some(id) = id.filter(|&id| !self.nodes[id as usize].is_dir() && !self.nodes[id as usize].is_removed()) {
+                    found.push(id);
+                }
+            }
+        }
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    /// Takes files removed after the scan out of the sizes and counts, their
+    /// own and those of every directory above them, so that the result shows
+    /// what is left without scanning again. Ids stay as they are. Returns the
+    /// bytes taken out; what the scan did not see counts as nothing.
+    pub fn forget(&mut self, paths: &[PathBuf]) -> u64 {
+        self.files_of(paths).into_iter().map(|id| self.forget_id(id)).sum()
+    }
+
+    fn forget_id(&mut self, id: u32) -> u64 {
+        let node = self.nodes[id as usize];
+        if id == 0 || node.is_dir() || node.is_removed() {
+            return 0;
+        }
+        let (size, files) = (node.size, node.files);
+        let removed = &mut self.nodes[id as usize];
+        removed.size = 0;
+        removed.files = 0;
+        removed.flags |= FLAG_REMOVED;
+        let mut parent = node.parent;
+        while parent != NO_PARENT {
+            let above = &mut self.nodes[parent as usize];
+            above.size = above.size.saturating_sub(size);
+            above.files = above.files.saturating_sub(files);
+            parent = above.parent;
+        }
+        self.stats.bytes = self.stats.bytes.saturating_sub(size);
+        self.stats.files = self.stats.files.saturating_sub(u64::from(files));
+        let kind = &mut self.stats.kind_bytes[node.kind as usize];
+        *kind = kind.saturating_sub(size);
+        size
     }
 
     /// Ids of the direct children of a directory, in ascending id order.

@@ -210,8 +210,24 @@ export async function runCommandSelftest(): Promise<boolean> {
       const other = largest.find((item) => item.name === "other.mp4");
       const aFolder = list.entries.find((item) => item.dir);
       if (!other || !aFolder) throw new Error("sample files are missing");
+      // The stored result shows what is left once files are removed.
+      const totals = async () => [(await api.results()).find((one) => one.drive === directory)?.bytes ?? -1, (await api.node(directory, 0)).entry.size];
+      const otherCrumbs = (await api.node(directory, other.id)).crumbs;
+      const otherFolder = otherCrumbs[otherCrumbs.length - 2]?.id ?? 0;
+      const totalsBefore = await totals();
+      const changedDrives: string[][] = [];
+      const stopChanged = await api.onScanChanged((drives) => void changedDrives.push(drives));
       const large = await removal(api, "large", () => api.filesRemove(directory, done.generation, [other.id, other.id], []));
+      stopChanged();
       recycled.push(...large.items.flatMap((item) => item.paths));
+      const totalsAfter = await totals();
+      report.scanAfterRemoval = {
+        changed: changedDrives,
+        summaryLess: totalsBefore[0] - totalsAfter[0],
+        rootLess: totalsBefore[1] - totalsAfter[1],
+        removed: large.removed_bytes,
+        stillInFolder: (await api.children(directory, otherFolder, 100)).entries.some((entry) => entry.id === other.id),
+      };
       report.removeLarge = {
         olderScan: await rejected(api.filesRemove(directory, done.generation + 1000, [other.id], [])),
         folder: await rejected(api.filesRemove(directory, done.generation, [aFolder.id], [])),

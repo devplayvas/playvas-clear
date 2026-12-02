@@ -315,6 +315,8 @@ pub struct RemoveProgress {
     pub bytes: AtomicU64,
     cancel: AtomicBool,
     ledger: Mutex<Option<Ledger>>,
+    /// What was removed, so that scan results can be brought up to date.
+    gone: Mutex<Vec<PathBuf>>,
 }
 
 impl RemoveProgress {
@@ -344,12 +346,18 @@ impl RemoveProgress {
         if let Some(ledger) = self.ledger().as_mut() {
             ledger.removed(path, bytes, sent);
         }
+        self.gone.lock().unwrap_or_else(PoisonError::into_inner).push(path.to_path_buf());
         self.files.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
     }
 
     fn ledger(&self) -> MutexGuard<'_, Option<Ledger>> {
         self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The paths removed so far, handed over once.
+    pub fn take_gone(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut *self.gone.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn cancel(&self) {

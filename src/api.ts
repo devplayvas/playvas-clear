@@ -456,6 +456,8 @@ export interface Backend {
   node(drive: string, id: number): Promise<NodeInfo>;
   onProgress(handler: (event: ScanProgress) => void): Promise<() => void>;
   onDone(handler: (event: ScanDone) => void): Promise<() => void>;
+  /** Called with the scanned locations whose stored result changed because files in them were removed. */
+  onScanChanged(handler: (drives: string[]) => void): Promise<() => void>;
   reveal(path: string): Promise<void>;
   /** The largest files at or below a folder of a scanned drive, optionally of one kind only and without protected files. */
   largeFiles(drive: string, within: number, kind: number | null, removableOnly: boolean): Promise<FoundFile[]>;
@@ -553,6 +555,7 @@ async function tauriBackend(): Promise<Backend> {
     node: (drive, id) => invoke("node", { drive, id }),
     onProgress: (handler) => listen<ScanProgress>("scan-progress", (event) => handler(event.payload)),
     onDone: (handler) => listen<ScanDone>("scan-done", (event) => handler(event.payload)),
+    onScanChanged: (handler) => listen<string[]>("scan-changed", (event) => handler(event.payload)),
     reveal: (path) => revealItemInDir(path),
     largeFiles: (drive, within, kind, removableOnly) => invoke("large_files", { drive, within, kind, removableOnly }),
     dupesStart: (drives, minSize) => invoke("dupes_start", { drives, minSize }),
