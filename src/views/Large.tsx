@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
-import { backend } from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { PROTECTED_CHANGED, backend, protectFolder } from "../api";
 import type { FoundFile } from "../api";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
@@ -44,6 +44,30 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
   const [plan, setPlan] = useState<RemovePlan | null>(null);
   /** Counts removals, so that the list is read again after each. */
   const [removals, setRemovals] = useState(0);
+  /** Counts changes of the protected folders; the list is read again, the selection kept. */
+  const [guarded, setGuarded] = useState(0);
+  const pickedNow = useRef(picked);
+  pickedNow.current = picked;
+  useEffect(() => {
+    const update = () => {
+      setGuarded((current) => current + 1);
+      const chosen = [...pickedNow.current.values()];
+      if (chosen.length === 0) return;
+      // Files that became protected are no longer selected.
+      void backend
+        .then((api) => api.filesProtected(chosen.map((file) => file.path)))
+        .then((verdicts) =>
+          setPicked((current) => {
+            const next = new Map(current);
+            chosen.forEach((file, at) => verdicts[at][0] && next.delete(file.id));
+            return next;
+          }),
+        )
+        .catch(() => {});
+    };
+    window.addEventListener(PROTECTED_CHANGED, update);
+    return () => window.removeEventListener(PROTECTED_CHANGED, update);
+  }, []);
 
   useEffect(() => {
     setFiles(null);
@@ -58,7 +82,7 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
     return () => {
       active = false;
     };
-  }, [drive, scanId, within, kind, hide, removals]);
+  }, [drive, scanId, within, kind, hide, removals, guarded]);
 
   // A selection belongs to one scan of one drive and to the folder it was made in.
   useEffect(() => {
@@ -120,6 +144,8 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
         },
         "line",
         { icon: "map", label: t("showInMap"), run: () => onShowInMap(file.id) },
+        "line",
+        { icon: "open", label: t("protectFolder"), disabled: file.user_protected, run: () => void protectFolder(file.folder).catch(() => {}) },
       ],
     });
   };
@@ -198,7 +224,7 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
               </i>
               <span className="nm">
                 <span title={file.name}>{file.name}</span>
-                {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
+                {file.protected ? <span className="tag lock">{t(file.user_protected ? "lockProtected" : "adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
               </span>
               <span className="pt" title={file.folder}>
                 {file.folder}

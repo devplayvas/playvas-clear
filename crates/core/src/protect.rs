@@ -313,6 +313,15 @@ impl Guard {
             .or_else(|| self.profiles.iter().any(|profile| below(profile)).then_some(Reason::Credentials))
     }
 
+    /// Whether `path` lies in a folder the user protects, or holds one.
+    /// A program installed there is not removed: its uninstaller would
+    /// remove what the user asked to keep. A path that cannot be judged
+    /// counts as touching one, as long as there is one.
+    pub fn touches_user_protected(&self, path: &Path) -> bool {
+        let Some(path) = parts(path) else { return self.trees.iter().any(|(_, reason)| *reason == Reason::UserProtected) };
+        self.trees.iter().any(|(tree, reason)| *reason == Reason::UserProtected && (starts_with(&path, tree) || starts_with(tree, &path)))
+    }
+
     /// Like [`Guard::check`], and additionally judges the location the path
     /// really refers to once links and short names are resolved. The parent
     /// directory has to exist.

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { backend } from "../api";
+import { PROTECTED_CHANGED, backend, protectFolder } from "../api";
 import type { Drive, Dupes as Result, DupesProgress } from "../api";
 import { report } from "../Boundary";
 import { Check } from "../Check";
@@ -115,11 +115,51 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
     }
   }, [scope, minSize]);
 
-  // A selection refers to places in one result.
+  // A selection refers to places in one result. A result whose protection
+  // marks were brought up to date is the same result.
   useEffect(() => {
     setPicked({});
     setKeep("manual");
-  }, [result]);
+  }, [result?.generation, result?.revision]);
+
+  // When the folders the user protects change, the marks of the result are
+  // judged anew and copies that became protected are no longer selected.
+  const shown = useRef(result);
+  shown.current = result;
+  useEffect(() => {
+    const update = () => {
+      const now = shown.current;
+      if (!now) return;
+      const paths = now.groups.flatMap((group) => group.files.map((file) => file.path));
+      void backend
+        .then((api) => api.filesProtected(paths))
+        .then((verdicts) => {
+          const latest = shown.current;
+          if (latest !== now) return;
+          let at = 0;
+          const groups = now.groups.map((group) => ({
+            ...group,
+            files: group.files.map((file) => {
+              const [locked, mine] = verdicts[at++];
+              return { ...file, protected: locked, user_protected: mine };
+            }),
+          }));
+          const next = { ...now, groups };
+          setResult(next);
+          setPicked((current) => {
+            const kept: Record<number, number[]> = {};
+            for (const [group, files] of Object.entries(current)) {
+              const rest = files.filter((file) => removable(groups[Number(group)].files[file]));
+              if (rest.length > 0) kept[Number(group)] = rest;
+            }
+            return kept;
+          });
+        })
+        .catch(() => {});
+    };
+    window.addEventListener(PROTECTED_CHANGED, update);
+    return () => window.removeEventListener(PROTECTED_CHANGED, update);
+  }, []);
 
   // Each group with its index in the result, which is how the core knows it.
   const groups = useMemo(
@@ -191,6 +231,8 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
         { icon: "check", label: t(on ? "uncheck" : "check"), disabled: !on && (!removable(file) || selected.length + 1 >= files.length), run: () => toggle(group, at) },
         "line",
         { icon: "map", label: t("showInMap"), run: () => onShowInMap(file.drive, file.id, file.path) },
+        "line",
+        { icon: "open", label: t("protectFolder"), disabled: file.user_protected, run: () => void protectFolder(file.folder).catch(() => {}) },
       ],
     });
   };
@@ -362,7 +404,7 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
                         <Check state={on} disabled={!on && (!removable(file) || last)} onChange={() => toggle(index, at)} />
                         <span className="nm">
                           <span title={file.name}>{file.name}</span>
-                          {file.protected ? <span className="tag lock">{t("adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
+                          {file.protected ? <span className="tag lock">{t(file.user_protected ? "lockProtected" : "adviceProtected")}</span> : <Marks synced={file.synced} document={file.document} />}
                           {!on && selected.length > 0 && <span className="tag safe">{t("keeps")}</span>}
                         </span>
                         <span className="pt" title={file.folder}>

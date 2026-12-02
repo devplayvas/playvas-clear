@@ -11,7 +11,7 @@ import type { TextKey } from "../i18n";
 
 type SortKey = "name" | "publisher" | "installed" | "size";
 
-const LOCKS: Record<NonNullable<Program["lock"]>, TextKey> = { system: "lockComponent", security: "lockSecurity", none: "lockNoUninstaller", unclear: "lockUnclear" };
+const LOCKS: Record<NonNullable<Program["lock"]>, TextKey> = { system: "lockComponent", security: "lockSecurity", none: "lockNoUninstaller", unclear: "lockUnclear", protected: "lockProtected" };
 const PURPOSES: Record<NonNullable<Program["recommended"]>, TextKey> = { certificate: "purposeCertificate", keyboard: "purposeKeyboard", device: "purposeDevice", installer: "purposeInstaller" };
 const BADGES = ["#f59e0b", "#2563eb", "#22a06b", "#8b5cf6", "#0ea5e9", "#64748b", "#e5484d"];
 

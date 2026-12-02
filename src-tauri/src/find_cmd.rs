@@ -40,6 +40,8 @@ pub struct FileDto {
     kind: u8,
     /// The file is on the protected list and cannot be removed.
     protected: bool,
+    /// Protected because it lies in a folder the user protects.
+    user_protected: bool,
     /// In a cloud-synchronized folder; removal needs a separate confirmation.
     synced: bool,
     /// A document; removal needs a separate confirmation.
@@ -59,6 +61,7 @@ fn file(tree: &Tree, id: u32, drive: &str, path: &Path, guard: Option<&Guard>) -
         modified: node.modified(),
         kind: node.kind() as u8,
         protected: guard.is_some_and(|guard| guard.check_picked(path).is_err()),
+        user_protected: guard.is_some_and(|guard| guard.check_picked(path) == Err(Reason::UserProtected)),
         synced: caution.synced,
         document: caution.document,
     }

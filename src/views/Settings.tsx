@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
-import { backend } from "../api";
+import { PROTECTED_CHANGED, backend, protectFolder } from "../api";
+import type { ProtectedFolders } from "../api";
+import { Icon } from "../icons";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import * as settings from "../settings";
@@ -11,6 +13,60 @@ function Choice<T extends string>({ value, options, onChange }: { value: T; opti
         <span key={option} className={option === value ? "on" : ""} onClick={() => onChange(option)}>
           {t(label)}
         </span>
+      ))}
+    </div>
+  );
+}
+
+/** The folders nothing is removed, moved or renamed in. */
+function Protected() {
+  const [list, setList] = useState<ProtectedFolders | null>(null);
+  const [note, setNote] = useState<TextKey | null>(null);
+  const read = () => void backend.then((api) => api.protectedList()).then(setList, () => setList({ readable: false, folders: [] }));
+  useEffect(read, []);
+  const done = (found: ProtectedFolders) => {
+    setList(found);
+    setNote(null);
+    window.dispatchEvent(new Event(PROTECTED_CHANGED));
+  };
+  const failed = (error: unknown) => {
+    setNote(error === "listed" ? "alreadyProtected" : error === "unreadable" ? "cannotRead" : "cannotSave");
+    read();
+  };
+  const add = async () => {
+    const api = await backend;
+    const path = await api.protectedPick().catch(() => null);
+    if (!path) return;
+    await protectFolder(path).then((found) => {
+      setList(found);
+      setNote(null);
+    }, failed);
+  };
+  const remove = (path: string) => void backend.then((api) => api.protectedRemove(path)).then(done, failed);
+  return (
+    <div className="card options protect">
+      <div className="ophead">
+        <b>{t("protectedFolders")}</b>
+        {list?.readable && <span className="sub num">{list.folders.length}</span>}
+        {list && !list.readable && <span className="tag warn">{t("cannotRead")}</span>}
+        {note && <span className="tag warn">{t(note)}</span>}
+        <span className="sp" />
+        <button className="btn" disabled={!list?.readable} onClick={() => void add()}>
+          <Icon name="open" />
+          {t("addFolder")}
+        </button>
+      </div>
+      {list?.folders.map((folder) => (
+        <div key={folder.path} className="prow">
+          <Icon name="open" />
+          <span className="fit" title={folder.path}>
+            {folder.path}
+          </span>
+          {folder.present ? <span /> : <span className="tag warn">{t("notConnected")}</span>}
+          <button className="btn icon plain" title={t("removeFromList")} aria-label={t("removeFromList")} onClick={() => remove(folder.path)}>
+            <Icon name="x" />
+          </button>
+        </div>
       ))}
     </div>
   );
@@ -89,6 +145,7 @@ export function Settings() {
             <span className="num">{about?.version}</span>
           </div>
         </div>
+        <Protected />
       </div>
     </>
   );

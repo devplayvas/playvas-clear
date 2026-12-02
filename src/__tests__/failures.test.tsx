@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 
 const api = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.mock("../api", () => ({ backend: Promise.resolve(api), insideApp: false }));
+vi.mock("../api", () => ({ backend: Promise.resolve(api), insideApp: false, PROTECTED_CHANGED: "protected-changed", protectFolder: async () => ({ readable: true, folders: [] }) }));
 
 const titlebar = vi.hoisted(() => ({ broken: false }));
 vi.mock("../Titlebar", () => ({

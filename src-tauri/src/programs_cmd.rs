@@ -4,7 +4,7 @@
 //! program by an id made here; nothing it sends is run. Removing a program
 //! starts the uninstaller the program registered and nothing else.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 
 use playvas_clear_core::env::Env;
@@ -117,6 +117,26 @@ pub struct ListDto {
     programs: Vec<ProgramDto>,
 }
 
+/// Whether the program is installed in a folder the user protects, or in
+/// one that holds such a folder: its uninstaller would remove what the user
+/// keeps. Both the recorded location and the folder of the uninstaller are
+/// looked at, unless that is a part of Windows such as `msiexec`. The place
+/// a program keeps its data elsewhere is not known.
+fn touches_protected(guard: &Guard, program: &Program, env: &Env) -> bool {
+    let variable = variable(env);
+    let lower = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+    let windows = variable("SystemRoot").map(|root| lower(Path::new(&root)));
+    let uninstaller = programs::launch(program, &variable)
+        .ok()
+        .and_then(|launch| Path::new(&launch.file).parent().map(Path::to_path_buf))
+        .filter(|folder| windows.as_ref().is_none_or(|root| !lower(folder).starts_with(root)));
+    // A location may be registered in quotes or with spaces around it.
+    let location = programs::location_of(program, &variable).map(|path| PathBuf::from(path.to_string_lossy().trim().trim_matches('"').trim()));
+    location.into_iter().chain(uninstaller).any(|folder| {
+        guard.touches_user_protected(&folder) || std::fs::canonicalize(&folder).is_ok_and(|real| guard.touches_user_protected(&real))
+    })
+}
+
 fn variable(env: &Env) -> impl Fn(&str) -> Option<String> + '_ {
     |name| env.get(name).map(str::to_string)
 }
@@ -148,12 +168,16 @@ pub fn programs_list(state: State<'_, ProgramsState>) -> Result<ListDto, String>
                 personal: programs::keeps_personal_data(program, &variable(&env)),
                 synced: launch.as_ref().is_ok_and(|launch| is_synced(&guard, program, launch, &variable(&env))),
                 command: launch.as_ref().ok().map(Launch::shown),
-                lock: launch.err().map(|lock| match lock {
-                    Lock::System => "system",
-                    Lock::Security => "security",
-                    Lock::NoUninstaller => "none",
-                    Lock::Unclear => "unclear",
-                }),
+                lock: match launch {
+                    Err(lock) => Some(match lock {
+                        Lock::System => "system",
+                        Lock::Security => "security",
+                        Lock::NoUninstaller => "none",
+                        Lock::Unclear => "unclear",
+                    }),
+                    Ok(_) if touches_protected(&guard, program, &env) => Some("protected"),
+                    Ok(_) => None,
+                },
                 installed: program.installed.map(|(year, month, day)| format!("{year:04}-{month:02}-{day:02}")),
                 size: program.size,
                 // Only a folder on a local drive is opened from the list.
@@ -204,7 +228,11 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
     }
     let env = crate::cleanup_cmd::environment();
     let launch = programs::launch(&now, &variable(&env)).map_err(|_| "locked")?;
-    if is_synced(&crate::cleanup_cmd::guard()?, &now, &launch, &variable(&env)) && !confirmed.iter().any(|kind| kind == "synced") {
+    let guard = crate::cleanup_cmd::guard()?;
+    if touches_protected(&guard, &now, &env) {
+        return Err("locked".to_string());
+    }
+    if is_synced(&guard, &now, &launch, &variable(&env)) && !confirmed.iter().any(|kind| kind == "synced") {
         return Err("unconfirmed".to_string());
     }
     if programs::keeps_personal_data(&now, &variable(&env)) && !confirmed.iter().any(|kind| kind == "personal") {

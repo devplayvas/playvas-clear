@@ -111,3 +111,36 @@ pub fn raise(_: &str) -> bool {
 pub fn roaming_data() -> Option<PathBuf> {
     None
 }
+
+/// Asks for a folder with the dialog of Windows, in front of `owner`.
+/// `None` if the dialog was closed without one, or could not be shown.
+#[cfg(windows)]
+pub fn pick_folder(owner: Option<isize>) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
+    // SAFETY: the dialog lives on this thread, which enters and leaves COM
+    // around it; the returned text is copied before it is freed.
+    unsafe {
+        let entered = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+        let picked = (|| {
+            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST).ok()?;
+            dialog.Show(owner.map(|handle| HWND(handle as *mut _))).ok()?;
+            let text = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = text.to_string().ok().map(PathBuf::from);
+            CoTaskMemFree(Some(text.0 as *const core::ffi::c_void));
+            path
+        })();
+        if entered {
+            CoUninitialize();
+        }
+        picked
+    }
+}
+
+#[cfg(not(windows))]
+pub fn pick_folder(_owner: Option<isize>) -> Option<PathBuf> {
+    None
+}

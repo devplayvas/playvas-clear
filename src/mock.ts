@@ -211,6 +211,9 @@ export function mockBackend(): Backend {
     for (let at = nodes[id].parent; at >= 0; at = nodes[at].parent) parts.unshift(nodes[at].name.replace(/\\$/, ""));
     return parts.join("\\");
   };
+  const guarded = (folder: string) => shielded.some((root) => (folder + "\\").toLowerCase().startsWith(root.replace(/\\?$/, "\\").toLowerCase()));
+  const listed = () => ({ readable: true, folders: shielded.map((path) => ({ path, present: !path.startsWith("F:") })) });
+  const shielded: string[] = ["D:\\가족사진", "F:\\백업"];
   const found = (id: number, drive: string): FoundFile => ({
     drive,
     id,
@@ -220,7 +223,8 @@ export function mockBackend(): Backend {
     size: nodes[id].size,
     modified: stamp(id),
     kind: nodes[id].kind,
-    protected: folderOf(id).includes("Windows") || nodes[id].name.endsWith(".sys"),
+    protected: folderOf(id).includes("Windows") || folderOf(id).includes("AppData") || nodes[id].name.endsWith(".sys") || guarded(folderOf(id)),
+    user_protected: guarded(folderOf(id)),
     synced: folderOf(id).includes("OneDrive"),
     document: nodes[id].kind === 3,
   });
@@ -311,6 +315,21 @@ export function mockBackend(): Backend {
       return () => dupesDone.splice(dupesDone.indexOf(handler), 1);
     },
     about: async () => ({ version: "0.0.0", errors: false }),
+    protectedList: async () => listed(),
+    protectedAdd: async (path) => {
+      if (shielded.some((root) => root.toLowerCase() === path.toLowerCase())) throw "listed";
+      shielded.push(path);
+      return listed();
+    },
+    protectedRemove: async (path) => {
+      shielded.splice(shielded.findIndex((root) => root.toLowerCase() === path.toLowerCase()), 1);
+      return listed();
+    },
+    protectedPick: async () => "D:\\작업\\2026",
+    filesProtected: async (paths) => paths.map((path) => {
+      const folder = path.slice(0, path.lastIndexOf("\\"));
+      return [folder.includes("AppData") || guarded(folder), guarded(folder)];
+    }),
     errorReport: async (text) => console.error(text),
     errorOpen: async () => {},
     drives: async () => [

@@ -4,6 +4,7 @@ mod data;
 mod find_cmd;
 mod organize_cmd;
 mod programs_cmd;
+mod protected_cmd;
 mod startup_cmd;
 mod tune_cmd;
 #[cfg(feature = "lab")]
@@ -87,6 +88,11 @@ pub fn run() {
         programs_cmd::programs_list,
         programs_cmd::programs_uninstall,
         programs_cmd::programs_gone,
+        protected_cmd::protected_list,
+        protected_cmd::protected_add,
+        protected_cmd::protected_remove,
+        protected_cmd::protected_pick,
+        protected_cmd::files_protected,
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,
@@ -131,6 +137,11 @@ pub fn run() {
         programs_cmd::programs_list,
         programs_cmd::programs_uninstall,
         programs_cmd::programs_gone,
+        protected_cmd::protected_list,
+        protected_cmd::protected_add,
+        protected_cmd::protected_remove,
+        protected_cmd::protected_pick,
+        protected_cmd::files_protected,
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,

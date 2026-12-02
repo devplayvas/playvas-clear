@@ -34,6 +34,13 @@ pub fn own() -> Option<PathBuf> {
     dir()
 }
 
+/// The folders the user protects. An error, never an empty list, when the
+/// list cannot be read: nothing would be protected then.
+pub fn protected() -> Result<Vec<PathBuf>, String> {
+    let dir = dir().ok_or("protected")?;
+    playvas_clear_core::protected::read(&dir).map_err(|_| "protected".to_string())
+}
+
 /// Writes down what ended the application.
 pub fn record_panics() {
     let usual = std::panic::take_hook();
@@ -83,7 +90,7 @@ pub fn error_open() -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(path).map_err(|err| err.to_string())
 }
 
-fn handle(window: &WebviewWindow) -> Option<isize> {
+pub(crate) fn handle(window: &WebviewWindow) -> Option<isize> {
     #[cfg(windows)]
     return window.hwnd().ok().map(|handle| handle.0 as isize);
     #[cfg(not(windows))]

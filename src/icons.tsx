@@ -68,6 +68,7 @@ const PATHS = {
       <path d="M8 9h8M8 13h8M8 17h5" />
     </>
   ),
+  x: <path d="M6 6l12 12M18 6L6 18" />,
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />,
   star: <path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4l-5.3 3 1.2-6L3.4 9.3l6-.7z" />,
   gauge: <path d="M4 18a8 8 0 1 1 16 0M12 18l4-6" />,

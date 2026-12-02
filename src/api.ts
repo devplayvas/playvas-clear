@@ -139,9 +139,26 @@ export interface FoundFile {
   kind: number;
   /** On the protected list. */
   protected: boolean;
+  /** Protected because it lies in a folder the user protects. */
+  user_protected: boolean;
   /** In a cloud-synchronized folder, or a document: removal needs a separate confirmation. */
   synced: boolean;
   document: boolean;
+}
+
+export interface ProtectedFolders {
+  readable: boolean;
+  folders: { path: string; present: boolean }[];
+}
+
+/** Sent on `window` when the folders the user protects change. */
+export const PROTECTED_CHANGED = "playvas-clear-protected";
+
+/** Adds a folder to the protected folders and tells the screens. */
+export async function protectFolder(path: string): Promise<ProtectedFolders> {
+  const found = await (await backend).protectedAdd(path);
+  window.dispatchEvent(new Event(PROTECTED_CHANGED));
+  return found;
 }
 
 /** Files with identical content. */
@@ -309,7 +326,7 @@ export interface Program {
   /** Of a kind that keeps personal data, which may be removed with it. */
   personal: boolean;
   /** Why it is not offered for removal, if it is not. */
-  lock: "system" | "security" | "none" | "unclear" | null;
+  lock: "system" | "security" | "none" | "unclear" | "protected" | null;
 }
 
 /** A setting of Windows that makes it respond faster. */
@@ -441,6 +458,15 @@ export interface Backend {
   errorReport(text: string): Promise<void>;
   /** Shows the record of errors in File Explorer. */
   errorOpen(): Promise<void>;
+  /** The folders the user protects; `readable` is false if the list cannot be read. */
+  protectedList(): Promise<ProtectedFolders>;
+  /** Adds a folder; rejects with `missing`, `listed`, `invalid`, `unreadable` or `failed`. */
+  protectedAdd(path: string): Promise<ProtectedFolders>;
+  protectedRemove(path: string): Promise<ProtectedFolders>;
+  /** Asks for a folder with the dialog of Windows; null if none was chosen. */
+  protectedPick(): Promise<string | null>;
+  /** For each file: whether it is protected, and whether by a folder the user protects. */
+  filesProtected(paths: string[]): Promise<[boolean, boolean][]>;
   /** The installed programs; rejects if they cannot be read. */
   programsList(): Promise<ProgramList>;
   /** Starts the uninstaller of a program; rejects with a short code such as `declined` if it was not started. */
@@ -512,6 +538,11 @@ async function tauriBackend(): Promise<Backend> {
     about: () => invoke("about"),
     errorReport: (text) => invoke("error_report", { text }),
     errorOpen: () => invoke("error_open"),
+    protectedList: () => invoke("protected_list"),
+    protectedAdd: (path) => invoke("protected_add", { path }),
+    protectedRemove: (path) => invoke("protected_remove", { path }),
+    protectedPick: () => invoke("protected_pick"),
+    filesProtected: (paths) => invoke("files_protected", { paths }),
     programsList: () => invoke("programs_list"),
     programsUninstall: (revision, id, confirmed) => invoke("programs_uninstall", { revision, id, confirmed }),
     programsGone: (id) => invoke("programs_gone", { id }),

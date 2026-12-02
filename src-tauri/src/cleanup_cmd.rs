@@ -67,9 +67,16 @@ fn rules() -> Vec<cleanup::Rule> {
 }
 
 /// The protected list for this computer. Besides what the environment
-/// names, it knows the synchronization folders registered with Windows.
+/// names, it knows the folders the user protects and the synchronization
+/// folders registered with Windows. Fails when the folders the user
+/// protects cannot be read, so that nothing is removed or moved then.
 pub(crate) fn guard() -> Result<Guard, String> {
-    let mut guard = Guard::new(&environment(), &[])?;
+    guard_for(&crate::data::protected()?)
+}
+
+/// What judges entries, with the given folders the user protects.
+pub(crate) fn guard_for(protected: &[std::path::PathBuf]) -> Result<Guard, String> {
+    let mut guard = Guard::new(&environment(), protected)?;
     #[cfg(feature = "lab")]
     if crate::lab::sandbox_environment().is_some() {
         return Ok(guard); // a made-up profile has nothing to do with this computer

@@ -26,6 +26,8 @@ pub struct AppState {
 /// The protected list and the cleanup rules, prepared for judging entries.
 pub(crate) struct Advisor {
     pub(crate) guard: Guard,
+    /// The folders the user protected when it was made.
+    protected: Vec<PathBuf>,
     profile: Option<PathBuf>,
     rules: Vec<Rule>,
     /// Directories cleanup rules cover: path, rule index, and whether the
@@ -34,9 +36,9 @@ pub(crate) struct Advisor {
 }
 
 impl Advisor {
-    fn new() -> Option<Advisor> {
+    fn new(protected: Vec<PathBuf>) -> Option<Advisor> {
         let env = crate::cleanup_cmd::environment();
-        let guard = crate::cleanup_cmd::guard().ok()?;
+        let guard = crate::cleanup_cmd::guard_for(&protected).ok()?;
         let rules = cleanup::builtin_rules();
         let roots = cleanup::roots(&rules, &env, &guard)
             .into_iter()
@@ -44,6 +46,7 @@ impl Advisor {
             .collect();
         Some(Advisor {
             guard,
+            protected,
             profile: env.path("USERPROFILE"),
             rules,
             roots,
@@ -51,10 +54,22 @@ impl Advisor {
     }
 }
 
+/// Drops what judges entries, so that the next question builds it anew
+/// with the folders the user protects now.
+pub(crate) fn forget_advisor(state: &State<'_, AppState>) {
+    if let Ok(mut slot) = state.advisor.lock() {
+        *slot = None;
+    }
+}
+
+/// What judges entries. The list of protected folders is read every time:
+/// if it was changed from outside it is made anew, and if it cannot be read
+/// there is none, so that nothing is moved or removed.
 pub(crate) fn advisor(state: &State<'_, AppState>) -> Option<Arc<Advisor>> {
+    let protected = crate::data::protected().ok()?;
     let mut slot = state.advisor.lock().ok()?;
-    if slot.is_none() {
-        *slot = Advisor::new().map(Arc::new);
+    if slot.as_ref().is_none_or(|advisor| advisor.protected != protected) {
+        *slot = Advisor::new(protected).map(Arc::new);
     }
     slot.clone()
 }
