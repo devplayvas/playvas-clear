@@ -109,6 +109,11 @@ pub fn start_selftest_watchdog() -> bool {
     true
 }
 
+/// The directory of the made-up profile, if one is in use.
+pub fn sandbox_dir() -> Option<PathBuf> {
+    std::env::var_os("PLAYVAS_CLEAR_SANDBOX").map(PathBuf::from)
+}
+
 /// A made-up user profile for self-tests. When `PLAYVAS_CLEAR_SANDBOX` names
 /// a directory, cleanup rules and the protected list are evaluated against a
 /// profile inside it instead of the real one, so that the removal path can

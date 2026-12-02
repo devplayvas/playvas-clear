@@ -423,7 +423,8 @@ export async function runCommandSelftest(): Promise<boolean> {
 
       // Cache cleanup against the made-up profile.
       const found = await api.cleanupScan();
-      const chosen = found.items.filter((item) => item.running.length === 0);
+      // The Recycle Bin is tested on its own at the end.
+      const chosen = found.items.filter((item) => item.running.length === 0 && item.id !== "recycle.bin");
       const pages = await api.cleanupFiles(chosen[0].id, chosen[0].locations[0].index, 0, 3);
       const cleaned = await removal(api, "cleanup", () =>
         api.cleanupRun(
@@ -438,7 +439,7 @@ export async function runCommandSelftest(): Promise<boolean> {
         usedScan: await rejected(api.cleanupRun(found.scan, [{ rule: chosen[0].id, locations: [0] }])),
         result: cleaned.items.map((item) => `${item.rule} ${item.method} removed=${item.removed_files} failed=${item.failed} refused=${item.refused} changed=${item.changed}${item.skipped_running ? " skipped" : ""}`),
         freed: cleaned.removed_bytes,
-        foundAfter: (await api.cleanupScan()).items.filter((item) => item.running.length === 0).map((item) => `${item.id} files=${item.files}`),
+        foundAfter: (await api.cleanupScan()).items.filter((item) => item.running.length === 0 && item.id !== "recycle.bin").map((item) => `${item.id} files=${item.files}`),
       };
       stopRemoveProgress();
       report.removeProgressEvents = removeProgress;
@@ -458,12 +459,52 @@ export async function runCommandSelftest(): Promise<boolean> {
     report.ok = false;
     report.error = String(error);
   }
+  // What the run moved to the Recycle Bin could still be taken back from the
+  // history: emptying it needs that confirmed. Nothing is emptied here.
+  const sandbox = await invoke<string | null>("selftest_sandbox");
+  if (sandbox && recycled.length > 0) {
+    const api = await backend;
+    const bin = (await api.cleanupScan().catch(() => null))?.items.find((item) => item.id === "recycle.bin");
+    const scan = await api.cleanupScan().catch(() => null);
+    report.binBefore = {
+      restorable: (bin?.cautions ?? []).reduce((sum, one) => sum + one.restorable, 0),
+      historyUnconfirmed: scan && bin ? await rejected(api.cleanupRun(scan.scan, [{ rule: bin.id, locations: bin.locations.map((location) => location.index) }], ["documents"])) : "no item",
+    };
+  }
   // Whatever happened above, nothing of the test stays in the Recycle Bin.
   if (recycled.length > 0) {
     report.restoredFromRecycleBin = await invoke<number>("lab_restore", { paths: recycled }).then(
       (restored) => `${restored}/${recycled.length}`,
       (reason) => `failed: ${String(reason)}`,
     );
+  }
+  // What the script put into the Recycle Bin from the made-up profile is
+  // emptied: a document there has to be confirmed first.
+  if (sandbox) {
+    try {
+      const api = await backend;
+      const first = await api.cleanupScan();
+      const bin = first.items.find((item) => item.id === "recycle.bin");
+      const all = bin ? [{ rule: bin.id, locations: bin.locations.map((location) => location.index) }] : [];
+      const second = await api.cleanupScan();
+      report.bin = {
+        found: bin ? `items=${bin.files} drives=${bin.locations.map((location) => location.path).join(",")} documents=${(bin.cautions ?? []).reduce((sum, one) => sum + one.documents, 0)} restorable=${(bin.cautions ?? []).reduce((sum, one) => sum + one.restorable, 0)}` : "none",
+        unconfirmed: bin ? await rejected(api.cleanupRun(second.scan, all)) : "no item",
+      };
+      if (bin) {
+        const third = await api.cleanupScan();
+        const emptied = await removal(api, "cleanup", () => api.cleanupRun(third.scan, all, ["documents"]));
+        report.bin = {
+          ...(report.bin as object),
+          result: emptied.items.map((item) => `${item.rule} ${item.method} removed=${item.removed_files} failed=${item.failed} refused=${item.refused} missing=${item.missing}`),
+          after: (await api.cleanupScan()).items.some((item) => item.id === "recycle.bin"),
+          history: (await api.history()).entries.some((entry) => entry.items.some((item) => item.rule === "recycle.bin" && item.removed_files === 2)),
+        };
+      }
+    } catch (error) {
+      report.ok = false;
+      report.binError = String(error);
+    }
   }
   await invoke("selftest_done", { report: JSON.stringify(report, null, 2) });
   return true;
@@ -914,8 +955,10 @@ export async function runCleanSelftest(): Promise<void> {
     const groups = [...(shown()?.querySelectorAll(".group") ?? [])];
     const review = groups.find((group) => group.querySelector(".ghead .tag.warn"));
     report.reviewPreset = review?.querySelectorAll(".chk:checked").length ?? -1;
-    // The reviewable rule is selected by hand, as a user would.
-    press(review?.querySelector(".crow .chk"));
+    // The reviewable rule is selected by hand, as a user would; the Recycle
+    // Bin, which is reviewable too, is looked at further below.
+    const isBin = (row: Element) => /휴지통|Recycle Bin/.test(flat(row.querySelector(".nm")));
+    press([...(review?.querySelectorAll(".crow") ?? [])].find((row) => !isBin(row))?.querySelector(".chk"));
     await pause(150);
     report.detail = flat(shown()?.querySelector(".detail .dhead"));
     report.selection = flat(shown()?.querySelector(".pickbar"));
@@ -938,6 +981,25 @@ export async function runCleanSelftest(): Promise<void> {
     await pause(1_500);
     report.rowsAfter = rows();
     report.selectionAfter = flat(shown()?.querySelector(".pickbar")) || flat(shown()?.querySelector(".empty"));
+
+    // What was just moved to the Recycle Bin is listed there now; emptying it
+    // asks first, as the history could still take it back. Only cancelled.
+    const binRow = [...(shown()?.querySelectorAll(".crow") ?? [])].find(isBin);
+    report.binRow = flat(binRow);
+    report.binPreset = binRow?.querySelector<HTMLInputElement>(".chk")?.checked ?? null;
+    for (const checked of shown()?.querySelectorAll<HTMLInputElement>(".crow .chk:checked") ?? []) press(checked);
+    press(binRow?.querySelector(".chk"));
+    press(shown()?.querySelector(".pickbar .btn.review"));
+    if (await waitFor(".removal .planrow", 3_000)) {
+      report.binConfirm = {
+        rows: [...document.querySelectorAll(".removal .planrow")].map(flat),
+        cautions: [...document.querySelectorAll(".removal .caution")].map(flat),
+        assure: Boolean(document.querySelector(".removal .assure")),
+        blocked: document.querySelector<HTMLButtonElement>(".removal .askbtns .btn.pri")?.disabled ?? null,
+      };
+      press([...document.querySelectorAll(".removal .askbtns .btn")].find((button) => !button.classList.contains("pri")));
+      await pause(200);
+    }
 
     press(menu("기록", "History"));
     report.historyShown = await waitFor(".screen:not([hidden]) .lrow.hist", 5_000);

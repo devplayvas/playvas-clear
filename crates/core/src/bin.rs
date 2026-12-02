@@ -46,14 +46,26 @@ fn is_document(name: &OsStr) -> bool {
 }
 
 /// Total size and whether a document is below `dir`; links are not followed.
+/// What cannot be looked at all the way through counts as holding a document.
 fn walk(dir: &Path, left: &mut u64, bytes: &mut u64, document: &mut bool) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
-    for entry in entries.flatten() {
+    let Ok(entries) = fs::read_dir(dir) else {
+        *document = true;
+        return;
+    };
+    for entry in entries {
         if *left == 0 {
+            *document = true;
             return;
         }
         *left -= 1;
-        let Ok(meta) = fs::symlink_metadata(entry.path()) else { continue };
+        let Ok(entry) = entry else {
+            *document = true;
+            continue;
+        };
+        let Ok(meta) = fs::symlink_metadata(entry.path()) else {
+            *document = true;
+            continue;
+        };
         if meta.is_dir() {
             walk(&entry.path(), left, bytes, document);
         } else {
@@ -76,8 +88,9 @@ pub fn list() -> Result<Vec<Binned>, trash::Error> {
                 _ => (0, false, true),
             };
             if dir {
-                if let Some(content) = content_of(&item) {
-                    walk(&content, &mut WALK_LIMIT.clone(), &mut bytes, &mut document);
+                match content_of(&item) {
+                    Some(content) => walk(&content, &mut WALK_LIMIT.clone(), &mut bytes, &mut document),
+                    None => document = true,
                 }
                 // A folder that was not looked into may hold anything.
                 document |= is_document(item.name.as_os_str());

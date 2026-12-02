@@ -13,11 +13,13 @@ export interface RemoveRow {
   size: number;
   synced?: boolean;
   document?: boolean;
+  /** Removed for good though it is not regenerated, like the Recycle Bin. */
+  warn?: boolean;
 }
 
 /** A kind of file the user has to confirm separately before it is removed. */
 export interface Caution {
-  key: "synced" | "documents";
+  key: "synced" | "documents" | "history";
   count: number;
   note: string;
 }
@@ -31,6 +33,8 @@ export interface RemovePlan {
   rows: RemoveRow[];
   /** Each of these has to be ticked before the removal can start. */
   cautions?: Caution[];
+  /** Personal files may be among what is removed, as in the Recycle Bin. */
+  personal?: boolean;
   /** Asks the core to start, naming what was confirmed; the outcome arrives as an event. */
   start: (api: Backend, confirmed: string[]) => Promise<void>;
 }
@@ -56,6 +60,11 @@ export function cautionsOf(files: FoundFile[]): Caution[] {
   return found;
 }
 
+/** The rule id of emptying the Recycle Bin. */
+export const BIN_RULE = "recycle.bin";
+
+const sum = (rows: RemoveRow[], method: RemoveRow["method"]) => rows.filter((row) => row.method === method).reduce((total, row) => total + row.size, 0);
+
 interface Props {
   plan: RemovePlan;
   /** `result` is null unless something was removed; `stale` tells that the lists must be read again. */
@@ -68,8 +77,36 @@ export function itemName(item: RemovedItem): string {
   return localized({ ko: item.name_ko, en: item.name_en });
 }
 
-export function Method({ method }: { method: "delete" | "recycle" }) {
-  return <span className={`tag ${method === "delete" ? "safe" : "p"}`}>{t(method === "delete" ? "methodDelete" : "methodRecycle")}</span>;
+const CAUTION_TAGS: Record<Caution["key"], [string, "synced" | "kindDocument" | "history"]> = { synced: ["p", "synced"], documents: ["warn", "kindDocument"], history: ["p", "history"] };
+
+/** Space freed is what was removed for good; what went to the Recycle Bin is still taken. */
+function Amounts({ freed, binned, rest }: { freed: number; binned: number; rest: { value: string; label: string }[] }) {
+  return (
+    <div className="figures">
+      {(freed > 0 || binned === 0) && (
+        <div>
+          <b className="num">{size(freed)}</b>
+          <span className="sub">{t("freed")}</span>
+        </div>
+      )}
+      {binned > 0 && (
+        <div>
+          <b className="num">{size(binned)}</b>
+          <span className="sub">{t("methodRecycle")}</span>
+        </div>
+      )}
+      {rest.map((figure) => (
+        <div key={figure.label}>
+          <b className="num">{figure.value}</b>
+          <span className="sub">{figure.label}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function Method({ method, warn }: { method: "delete" | "recycle"; warn?: boolean }) {
+  return <span className={`tag ${warn ? "warn" : method === "delete" ? "safe" : "p"}`}>{t(method === "delete" ? "methodDelete" : "methodRecycle")}</span>;
 }
 
 /** What a removal did for one item, with what it left alone and why. */
@@ -104,9 +141,9 @@ export function Outcome({ item }: { item: RemovedItem }) {
           </span>
         )}
       </div>
-      <Method method={item.method} />
+      <Method method={item.method} warn={item.rule === BIN_RULE} />
       <span className="num r sub">
-        {t("files")} {count(item.removed_files)}
+        {t(item.rule === BIN_RULE ? "items" : "files")} {count(item.removed_files)}
       </span>
       <b className="num r">{size(item.removed_bytes)}</b>
     </div>
@@ -193,18 +230,7 @@ export function RemoveDialog({ plan, onClose }: Props) {
         {stage === "confirm" && (
           <>
             <h2>{t("reviewRemoval")}</h2>
-            <div className="figures">
-              <div>
-                <b className="num">{size(plan.bytes)}</b>
-                <span className="sub">{t("freed")}</span>
-              </div>
-              {plan.figures.map((figure) => (
-                <div key={figure.label}>
-                  <b className="num">{figure.value}</b>
-                  <span className="sub">{figure.label}</span>
-                </div>
-              ))}
-            </div>
+            <Amounts freed={sum(plan.rows, "delete")} binned={sum(plan.rows, "recycle")} rest={plan.figures} />
             <div className="planhead">
               <span>{t("items")}</span>
               <span>{t("method")}</span>
@@ -222,20 +248,20 @@ export function RemoveDialog({ plan, onClose }: Props) {
                       </span>
                     )}
                   </div>
-                  <Method method={row.method} />
+                  <Method method={row.method} warn={row.warn} />
                   <b className="num r">{size(row.size)}</b>
                 </div>
               ))}
             </div>
-            {source === "cleanup" && permanent && <div className="assure">{t("notIncluded")}</div>}
+            {source === "cleanup" && permanent && !plan.personal && <div className="assure">{t("notIncluded")}</div>}
             {cautions.map((caution) => {
               const on = confirmed.includes(caution.key);
               const flip = () => setConfirmed((current) => (on ? current.filter((key) => key !== caution.key) : [...current, caution.key]));
               return (
                 <div key={caution.key} className="caution" onClick={flip}>
                   <Check state={on} onChange={flip} />
-                  <span className={`tag ${caution.key === "synced" ? "p" : "warn"} num`}>
-                    {t(caution.key === "synced" ? "synced" : "kindDocument")} {count(caution.count)}
+                  <span className={`tag ${CAUTION_TAGS[caution.key][0]} num`}>
+                    {t(CAUTION_TAGS[caution.key][1])} {count(caution.count)}
                   </span>
                   <span className="fit" title={caution.note}>
                     {caution.note}
@@ -280,16 +306,16 @@ export function RemoveDialog({ plan, onClose }: Props) {
               {t("removalDone")}
               {result.cancelled && <span className="tag warn">{t("removalCancelled")}</span>}
             </h2>
-            <div className="figures">
-              <div>
-                <b className="num">{size(result.removed_bytes)}</b>
-                <span className="sub">{t("freed")}</span>
-              </div>
-              <div>
-                <b className="num">{count(result.removed_files)}</b>
-                <span className="sub">{t("files")}</span>
-              </div>
-            </div>
+            <Amounts
+              freed={result.items.filter((item) => item.method === "delete").reduce((total, item) => total + item.removed_bytes, 0)}
+              binned={result.items.filter((item) => item.method === "recycle").reduce((total, item) => total + item.removed_bytes, 0)}
+              rest={
+                // Items of the Recycle Bin are counted on their own line, not as files.
+                result.items.every((item) => item.rule === BIN_RULE)
+                  ? [{ value: count(result.removed_files), label: t("items") }]
+                  : [{ value: count(result.items.filter((item) => item.rule !== BIN_RULE).reduce((total, item) => total + item.removed_files, 0)), label: t("files") }]
+              }
+            />
             {result.recorded === false && (
               <div className="row">
                 <span className="tag warn">{t("notRecorded")}</span>

@@ -162,6 +162,8 @@ pub enum Page {
     Notifications,
     StorageSense,
     Drives,
+    /// The Recycle Bin, in the file explorer.
+    RecycleBin,
 }
 
 impl Page {
@@ -173,6 +175,7 @@ impl Page {
             "notifications" => Page::Notifications,
             "storageSense" => Page::StorageSense,
             "optimizeDrives" => Page::Drives,
+            "recycleBin" => Page::RecycleBin,
             _ => return None,
         })
     }
@@ -191,6 +194,7 @@ pub fn open(page: Page) -> Result<(), String> {
         Page::Apps => "ms-settings:appsfeatures".to_string(),
         Page::Notifications => "ms-settings:notifications".to_string(),
         Page::StorageSense => "ms-settings:storagepolicies".to_string(),
+        Page::RecycleBin => "shell:RecycleBinFolder".to_string(),
         Page::Drives => {
             let mut buffer = [0u16; 260];
             // SAFETY: the buffer is passed with its length.

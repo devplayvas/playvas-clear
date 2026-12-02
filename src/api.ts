@@ -224,6 +224,8 @@ export interface CleanItem {
   /** Programs of the rule that are running; the rule is skipped while they are. */
   running: string[];
   locations: CleanLocation[];
+  /** For the Recycle Bin only, one for each location: what has to be confirmed apart before it is emptied. */
+  cautions?: { documents: number; document: string; restorable: number }[] | null;
 }
 
 export interface CleanScan {
@@ -470,7 +472,7 @@ export interface Backend {
   /** One page of the files a rule found in one location, largest first. */
   cleanupFiles(rule: string, location: number, offset: number, limit: number): Promise<CleanFiles>;
   /** Removes the selected locations of a scan; the scan is used up. */
-  cleanupRun(scan: number, selection: CleanSelection[]): Promise<void>;
+  cleanupRun(scan: number, selection: CleanSelection[], confirmed?: string[]): Promise<void>;
   /** Moves files of a scanned drive to the Recycle Bin, by their ids in that scan. */
   filesRemove(drive: string, generation: number, ids: number[], confirmed: string[]): Promise<void>;
   /** Moves copies of duplicate files to the Recycle Bin, by group and file index. */
@@ -560,7 +562,7 @@ async function tauriBackend(): Promise<Backend> {
     onDupesDone: (handler) => listen<number>("dupes-done", (event) => handler(event.payload)),
     cleanupScan: () => invoke("cleanup_scan"),
     cleanupFiles: (rule, location, offset, limit) => invoke("cleanup_files", { rule, location, offset, limit }),
-    cleanupRun: (scan, selection) => invoke("cleanup_run", { scan, selection }),
+    cleanupRun: (scan, selection, confirmed) => invoke("cleanup_run", { scan, selection, confirmed: confirmed ?? [] }),
     filesRemove: (drive, generation, ids, confirmed) => invoke("files_remove", { drive, generation, ids, confirmed }),
     dupesRemove: (generation, revision, picks, confirmed) => invoke("dupes_remove", { generation, revision, picks, confirmed }),
     removeCancel: () => invoke("cleanup_cancel"),

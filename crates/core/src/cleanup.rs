@@ -334,6 +334,12 @@ impl RemoveProgress {
         }
     }
 
+    /// Counts and writes down something removed for good by other means,
+    /// such as an item emptied from the Recycle Bin.
+    pub fn removed_for_good(&self, path: &Path, bytes: u64) {
+        self.removed(path, bytes, None);
+    }
+
     fn removed(&self, path: &Path, bytes: u64, sent: Option<recycle::Sent>) {
         if let Some(ledger) = self.ledger().as_mut() {
             ledger.removed(path, bytes, sent);

@@ -6,8 +6,8 @@ import { count, size } from "../format";
 import { localized, t } from "../i18n";
 import { Icon } from "../icons";
 import { PickBar } from "./PickBar";
-import { Method, RemoveDialog } from "./RemoveDialog";
-import type { RemovePlan } from "./RemoveDialog";
+import { BIN_RULE, Method, RemoveDialog } from "./RemoveDialog";
+import type { Caution, RemovePlan } from "./RemoveDialog";
 
 interface Props {
   visible: boolean;
@@ -21,6 +21,7 @@ const PAGE = 200;
 
 /** A steady colour for the letter badge of a rule. */
 function badge(id: string): string {
+  if (id === BIN_RULE) return "#64748b";
   let sum = 0;
   for (const letter of id) sum = (sum * 31 + letter.charCodeAt(0)) % 997;
   return BADGES[sum % BADGES.length];
@@ -31,6 +32,23 @@ function brief(path: string): string {
   const inside = /\\AppData\\(?:Local|Roaming|LocalLow)\\/i.exec(path);
   if (inside) return path.slice(inside.index + inside[0].length);
   return path.split("\\").slice(-2).join("\\");
+}
+
+/** How a location is named: a drive for the Recycle Bin, otherwise the telling part of its path. */
+function placeName(item: CleanItem, location: CleanLocation): string {
+  return item.id === BIN_RULE ? `${location.path} ${t("methodRecycle")}` : brief(location.path);
+}
+
+/** What has to be confirmed apart before the chosen drives of the Recycle Bin are emptied. */
+function binCautions(item: CleanItem, locations: number[]): Caution[] {
+  const chosen = locations.map((index) => item.cautions?.[index]).filter((one) => one !== undefined && one !== null);
+  const documents = chosen.reduce((total, one) => total + one.documents, 0);
+  const restorable = chosen.reduce((total, one) => total + one.restorable, 0);
+  const first = chosen.find((one) => one.documents > 0)?.document ?? "";
+  const found: Caution[] = [];
+  if (documents > 0) found.push({ key: "documents", count: documents, note: documents > 1 ? `${first} ${t("more")} ${count(documents - 1)}` : first });
+  if (restorable > 0) found.push({ key: "history", count: restorable, note: t("noRevert") });
+  return found;
 }
 
 function when(milliseconds: number): string {
@@ -138,7 +156,8 @@ export function Clean({ visible, onStatus }: Props) {
       const marks = decided.current;
       const preset: Record<string, number[]> = {};
       for (const item of found.items) {
-        if (item.running.length > 0) continue;
+        // Emptying the Recycle Bin is never carried over: what is in it may have changed.
+        if (item.running.length > 0 || item.id === BIN_RULE) continue;
         const known = before?.items.find((other) => other.id === item.id);
         const indices = item.locations
           .filter((location) => {
@@ -170,6 +189,7 @@ export function Clean({ visible, onStatus }: Props) {
   const chosen = useMemo(() => {
     let bytes = 0;
     let files = 0;
+    let binned = 0;
     let rules = 0;
     for (const item of items) {
       const indices = checked[item.id] ?? [];
@@ -178,10 +198,11 @@ export function Clean({ visible, onStatus }: Props) {
       for (const location of item.locations) {
         if (!indices.includes(location.index)) continue;
         bytes += location.bytes;
-        files += location.files;
+        if (item.id === BIN_RULE) binned += location.files;
+        else files += location.files;
       }
     }
-    return { bytes, files, rules };
+    return { bytes, files, binned, rules };
   }, [items, checked]);
 
   useEffect(() => {
@@ -213,24 +234,38 @@ export function Clean({ visible, onStatus }: Props) {
   const review = () => {
     if (!scan || chosen.rules === 0) return;
     const selection = items.filter((item) => (checked[item.id]?.length ?? 0) > 0).map((item) => ({ item, locations: checked[item.id] }));
+    const bin = selection.find(({ item }) => item.id === BIN_RULE);
+    const others = selection.filter(({ item }) => item.id !== BIN_RULE);
+    // The Recycle Bin is listed by drive, as it is emptied.
+    const binRows = bin
+      ? bin.item.locations
+          .filter((location) => bin.locations.includes(location.index))
+          .map((location) => ({ key: `${BIN_RULE}:${location.path}`, name: placeName(bin.item, location), note: `${t("items")} ${count(location.files)}`, method: bin.item.method, size: location.bytes, warn: true }))
+      : [];
     setPlan({
       source: "cleanup",
       bytes: chosen.bytes,
-      figures: [
+      figures: others.length === 0 ? [{ value: count(chosen.binned), label: t("items") }] : [
         { value: count(chosen.rules), label: t("items") },
         { value: count(chosen.files), label: t("files") },
       ],
-      rows: selection.map(({ item, locations }) => ({
-        key: item.id,
-        name: localized(item.name),
-        note: locations.length < item.locations.length ? `${t("location")} ${locations.length}/${item.locations.length}` : undefined,
-        method: item.method,
-        size: item.locations.filter((location) => locations.includes(location.index)).reduce((sum, location) => sum + location.bytes, 0),
-      })),
-      start: (api) =>
+      rows: [
+        ...others.map(({ item, locations }) => ({
+          key: item.id,
+          name: localized(item.name),
+          note: locations.length < item.locations.length ? `${t("location")} ${locations.length}/${item.locations.length}` : undefined,
+          method: item.method,
+          size: item.locations.filter((location) => locations.includes(location.index)).reduce((sum, location) => sum + location.bytes, 0),
+        })),
+        ...binRows,
+      ],
+      cautions: bin ? binCautions(bin.item, bin.locations) : [],
+      personal: bin !== undefined,
+      start: (api, confirmed) =>
         api.cleanupRun(
           scan.scan,
           selection.map(({ item, locations }) => ({ rule: item.id, locations })),
+          confirmed,
         ),
     });
   };
@@ -246,7 +281,7 @@ export function Clean({ visible, onStatus }: Props) {
             inline
             label={t("removeCaches")}
             bytes={chosen.bytes}
-            note={`${t("items")} ${count(chosen.rules)} · ${t("files")} ${count(chosen.files)}`}
+            note={[`${t("items")} ${count(chosen.rules)}`, chosen.files > 0 || chosen.binned === 0 ? `${t("files")} ${count(chosen.files)}` : "", chosen.binned > 0 ? `${t("methodRecycle")} ${count(chosen.binned)}` : ""].filter(Boolean).join(" · ")}
             empty={chosen.rules === 0 || loading}
             onClear={() => setChecked({})}
             onReview={review}
@@ -306,7 +341,7 @@ export function Clean({ visible, onStatus }: Props) {
                                 </div>
                                 <div className="path one num">
                                   {item.locations.length > 1 && `${t("location")} ${count(item.locations.length)} · `}
-                                  {t("files")} {count(item.files)}
+                                  {t(item.id === BIN_RULE ? "items" : "files")} {count(item.files)}
                                 </div>
                               </div>
                               <span className="marks">{busy && <span className="tag p">{t("runningNow")}</span>}</span>
@@ -338,7 +373,7 @@ export function Clean({ visible, onStatus }: Props) {
                     <span>{localized(detail.keeps)}</span>
                     <span>{t("method")}</span>
                     <span>
-                      <Method method={detail.method} />
+                      <Method method={detail.method} warn={detail.id === BIN_RULE} />
                     </span>
                     {detail.running.length > 0 && (
                       <>
@@ -368,16 +403,16 @@ export function Clean({ visible, onStatus }: Props) {
                           onChange={(on) => setLocation(detail, location.index, on)}
                         />
                         <span className="path one" title={location.path}>
-                          {brief(location.path)}
+                          {placeName(detail, location)}
                         </span>
                         <b className="num r">{size(location.bytes)}</b>
                       </div>
                     ))}
                   </div>
                   <div className="dbtns">
-                    <button className="btn" onClick={() => void backend.then((api) => api.reveal(place.path))}>
+                    <button className="btn" onClick={() => void backend.then((api) => (detail.id === BIN_RULE ? api.tuneOpen("recycleBin") : api.reveal(place.path))).catch(() => undefined)}>
                       <Icon name="open" />
-                      {t("reveal")}
+                      {t(detail.id === BIN_RULE ? "openBin" : "reveal")}
                     </button>
                     <button className="btn num" onClick={() => setListing({ item: detail, location: place })}>
                       {t("fileList")} {count(place.files)}

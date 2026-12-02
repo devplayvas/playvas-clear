@@ -74,6 +74,14 @@ if [ "$sandboxed" = 1 ] && [ $# -gt 0 ]; then
   rm -rf "$run_dir"
   exit 2
 fi
+if [ "${#mode[@]}" = 0 ]; then
+  # Two files of the made-up profile in the Recycle Bin, one of them a
+  # document, for the run to empty. Nothing else there is ever shown to it.
+  mkdir -p "$me/Desktop"
+  echo letter > "$me/Desktop/letter.txt"
+  echo log > "$me/Desktop/notes.log"
+  powershell.exe -NoProfile -Command "Add-Type -AssemblyName Microsoft.VisualBasic; foreach (\$name in 'letter.txt', 'notes.log') { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('$win_profile\\Users\\me\\Desktop\\' + \$name, 'OnlyErrorDialogs', 'SendToRecycleBin') }" </dev/null
+fi
 if [ "$sandboxed" = 1 ]; then
   export PLAYVAS_CLEAR_SANDBOX="$win_profile"
   export WSLENV="PLAYVAS_CLEAR_SANDBOX${WSLENV:+:$WSLENV}"
@@ -142,6 +150,25 @@ if [ "$sandboxed" = 1 ]; then
       echo "WRONG outcome for entries of all users, services, settings or recommended programs"; status=1
     fi
   fi
+  if [ "${#mode[@]}" = 0 ]; then
+    if jq -e '.binBefore.restorable > 0 and .binBefore.historyUnconfirmed == "unconfirmed"
+      and .bin.found == "items=2 drives=C: documents=1 restorable=0" and .bin.unconfirmed == "unconfirmed"
+      and .bin.result == ["recycle.bin delete removed=2 failed=0 refused=0 missing=0"] and .bin.after == false and .bin.history' "$run_dir/report.json" > /dev/null; then
+      echo "ok    the Recycle Bin was emptied only once confirmed"
+    else
+      echo "WRONG outcome of emptying the Recycle Bin"; status=1
+    fi
+  fi
+  if [ "${mode[0]:-}" = --selftest-clean ]; then
+    if jq -e '.binPreset == false and (.binConfirm.cautions | length) == 1 and (.binConfirm.cautions[0] | test("기록 1|History 1")) and .binConfirm.blocked and (.binConfirm.assure | not)' "$run_dir/report.json" > /dev/null; then
+      echo "ok    emptying the Recycle Bin asked first and was cancelled"
+    else
+      echo "WRONG confirmation of emptying the Recycle Bin"; status=1
+    fi
+  fi
+  # Nothing of the made-up profile may stay in the Recycle Bin.
+  binned="$(powershell.exe -NoProfile -Command "@((New-Object -ComObject Shell.Application).Namespace(10).Items() | Where-Object { \$_.ExtendedProperty('System.Recycle.DeletedFrom') -like '*playvas-clear-selftest*' }).Count" </dev/null 2>/dev/null | tr -d '\r')"
+  if [ "$binned" = 0 ]; then echo "ok    gone  items of the run in the Recycle Bin"; else echo "WRONG kept $binned (expected gone)  items of the run in the Recycle Bin"; status=1; fi
   # The startup and programs tests work below a registry key of their own and remove it.
   left="$(powershell.exe -NoProfile -Command "Test-Path 'HKCU:\\Software\\PlayvasClear'" </dev/null 2>/dev/null | tr -d '\r')"
   if [ "$left" = "False" ]; then echo "ok    gone  registry keys of the startup and programs tests"; else echo "WRONG kept (expected gone)  registry keys of the startup and programs tests"; status=1; fi

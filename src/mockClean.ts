@@ -61,6 +61,26 @@ const RULES: CleanItem[] = [
   plain("temp", "safe", "임시 파일", "Temporary files", `${LOCAL}\\Temp`, 7.1, 12_566, ["프로그램이 작업 중 만든 파일", "변화 없음", "최근 7일 파일 · 사용 중인 파일"]),
   plain("shader.cache", "safe", "그래픽 셰이더 캐시", "Graphics shader cache", `${LOCAL}\\D3DSCache`, 1.4, 3_120, ["게임 · 프로그램의 화면 처리 캐시", "게임 첫 실행 느려짐 · 자동 재생성", "게임 저장 파일 · 설정"]),
   plain("crash.dumps", "safe", "오류 덤프", "Crash dumps", `${LOCAL}\\CrashDumps`, 0.4, 12, ["프로그램 오류 시 저장된 메모리 기록", "변화 없음", "프로그램 · 설정"]),
+  {
+    id: "recycle.bin",
+    level: "review",
+    method: "delete",
+    name: { ko: "휴지통", en: "Recycle Bin" },
+    contents: { ko: "휴지통의 파일", en: "Files in the Recycle Bin" },
+    after: { ko: "되돌릴 수 없음", en: "Cannot be undone" },
+    keeps: { ko: "보호 폴더에서 온 항목 6", en: "6 items from protected folders" },
+    bytes: Math.round(9.4 * GB),
+    files: 208,
+    running: [],
+    locations: [
+      { index: 0, path: "C:", bytes: Math.round(6.1 * GB), files: 162 },
+      { index: 1, path: "D:", bytes: Math.round(3.3 * GB), files: 46 },
+    ],
+    cautions: [
+      { documents: 12, document: "계약서.docx", restorable: 2 },
+      { documents: 0, document: "", restorable: 0 },
+    ],
+  },
 ];
 
 export interface MockCleaner {
@@ -197,13 +217,18 @@ export function mockCleaner(): MockCleaner {
         }
         return { total, files };
       },
-      cleanupRun: async (id, selection) => {
+      cleanupRun: async (id, selection, confirmed = []) => {
         if (id !== scan) throw new Error("the selection belongs to an older scan");
+        const bin = selection.find(({ rule }) => rule === "recycle.bin");
+        const marks = bin ? bin.locations.map((index) => RULES.find((item) => item.id === "recycle.bin")?.cautions?.[index]) : [];
+        if (marks.some((one) => one && one.documents > 0) && !confirmed.includes("documents")) throw new Error("unconfirmed");
+        if (marks.some((one) => one && one.restorable > 0) && !confirmed.includes("history")) throw new Error("unconfirmed");
         scan += 1;
         const items = selection.map(({ rule, locations }) => {
           const item = RULES.find((other) => other.id === rule)!;
           const chosen = item.locations.filter((location) => locations.includes(location.index));
           const result = removedItem(item.id, item.name, item.method, chosen.reduce((sum, location) => sum + location.files, 0) - 4, chosen.reduce((sum, location) => sum + location.bytes, 0));
+          if (item.id === "recycle.bin") return { ...result, removed_files: result.removed_files + 4 };
           return item.running.length > 0 ? { ...result, removed_files: 0, removed_bytes: 0, skipped_running: true } : { ...result, failed: 4 };
         });
         play(

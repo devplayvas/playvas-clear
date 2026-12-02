@@ -104,3 +104,25 @@ fn the_drive_of_an_item() {
     assert_eq!(bin::drive_of(Path::new(r"c:\Users\me\a.txt")), if cfg!(windows) { "C:" } else { "" });
     assert_eq!(bin::drive_of(Path::new("/home/me/a.txt")), "");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_folder_not_looked_through_counts_as_holding_a_document() {
+    use std::os::unix::fs::PermissionsExt;
+    let work = tempfile::tempdir().unwrap();
+    let folder = work.path().join("photos");
+    fs::create_dir_all(folder.join("locked")).unwrap();
+    fs::write(folder.join("a.jpg"), b"1").unwrap();
+    fs::write(folder.join("locked").join("b.jpg"), b"2").unwrap();
+    recycle::send(std::slice::from_ref(&folder));
+    let inside = below(work.path());
+    let content = inside[0].item.id.clone();
+    // The content lies beside the information file of the item.
+    let info = std::path::PathBuf::from(&content);
+    let locked = info.parent().unwrap().parent().unwrap().join("files").join(info.file_stem().unwrap()).join("locked");
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+    let found = below(work.path());
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(found[0].document, "a folder that could not be read through");
+    purge_below(work.path());
+}
