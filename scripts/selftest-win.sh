@@ -117,6 +117,13 @@ if [ "$sandboxed" = 1 ]; then
     check kept "$run_dir/sample/docs/deep/note.pdf"
   fi
   if [ "${#mode[@]}" = 0 ]; then
+    if jq -e '.revert | .plan == ["recycled other.mp4 ready"] and .restored == 1 and .not == [] and .back and .again == 0 and .summary == {open: 0, restored: 1, given_up: 0}' "$run_dir/report.json" > /dev/null; then
+      echo "ok    a removal was taken back from the history"
+    else
+      echo "WRONG outcome of taking a removal back"; status=1
+    fi
+  fi
+  if [ "${#mode[@]}" = 0 ]; then
     if jq -e '.programs | .refused == {runtime: "locked", shell: "locked", missingFile: "file", unknown: "missing", otherList: "changed", unconfirmed: "unconfirmed"}
       and .twice == "busy" and .oneGone and .cloudGone and .personalUnconfirmed == "unconfirmed" and .personalGone and .bothRefused == ["unconfirmed", "unconfirmed", "unconfirmed"] and .bothGone
       and .personal == ["Sample Cloud Messenger", "Sample Messenger"] and (.staysGone | not) and .changed == "changed"

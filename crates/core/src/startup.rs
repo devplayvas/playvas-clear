@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::undo::{self, Now};
 
 /// Whose setting an entry is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Scope {
     /// The signed-in user; can be changed without elevation.
     User,
@@ -22,7 +22,7 @@ pub enum Scope {
 }
 
 /// Where an entry is registered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Source {
     Run,
     /// The `Run` key of 32-bit programs.
@@ -33,7 +33,7 @@ pub enum Source {
 
 /// What identifies an entry. The name is kept exactly as registered, since
 /// the record of its state is found by that name.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Key {
     pub scope: Scope,
     pub source: Source,
@@ -93,7 +93,7 @@ pub enum Refusal {
 }
 
 /// A change this module made, with what is needed to take it back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Change {
     pub key: Key,
     /// The record before the change; `None` if there was none.

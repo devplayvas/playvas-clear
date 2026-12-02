@@ -243,6 +243,21 @@ export async function runCommandSelftest(): Promise<boolean> {
         topAfter: (await names(base)).includes("video.mp4"),
       };
 
+      // The large file removed above is taken back from the history: the
+      // very file, to where it was.
+      const fromLarge = (await api.history()).entries.find((entry) => entry.source === "large" && entry.items.some((item) => item.paths.some((path) => path.endsWith("other.mp4"))));
+      if (!fromLarge) throw new Error("the removal of the large file is not in the history");
+      const plan = await api.revertPlan(fromLarge.id);
+      const reverted = await api.revertRun(fromLarge.id, plan.filter((step) => step.status === "ready").map((step) => step.index));
+      report.revert = {
+        plan: plan.map((step) => `${step.kind} ${step.name} ${step.status}`),
+        restored: reverted.restored,
+        not: reverted.not.map((step) => step.status),
+        back: (await names(`${base}\\docs\\deep`)).includes("other.mp4"),
+        again: (await api.revertPlan(fromLarge.id)).length,
+        summary: (await api.history()).entries.find((entry) => entry.id === fromLarge.id)?.revert,
+      };
+
       // A document and a file in a synchronized folder are only removed
       // when the request says that each kind was confirmed. The profile is
       // scanned as a location of its own for this.

@@ -14,6 +14,7 @@ use playvas_clear_core::env::Env;
 use playvas_clear_core::scan::display_path;
 use playvas_clear_core::services;
 use playvas_clear_core::startup::{self, Change, Entry, Key, Lock, Places, Refusal, Registry, Scope, Source, State as EntryState};
+use playvas_clear_core::revert::{Status, Step};
 use playvas_clear_core::undo::{self, Now};
 use serde::Serialize;
 use tauri::State;
@@ -438,10 +439,70 @@ pub fn startup_set(state: State<'_, StartupState>, id: String, enabled: bool) ->
                 return Err("failed".to_string());
             }
         }
+        let (step, name) = match &done {
+            Done::Record(change) => (Step::Startup(change.clone()), change.key.name.clone()),
+            Done::Service { name, before, after } => (Step::Service { name: name.to_string(), before: *before, after: *after }, name.to_string()),
+        };
+        crate::revert_cmd::note("startup", vec![step], |entry| crate::revert_cmd::name(entry, &name));
         undo::remember(&mut *state.changes(), done);
     }
     let changes = state.changes().clone();
     Ok(listing(&registry, &context, &changes))
+}
+
+/// The change a kept step stands for; `None` for a service that is not
+/// one of those this application changes.
+fn done_of(step: &Step, registry: &dyn Registry, context: &Context) -> Option<Done> {
+    match step {
+        Step::Startup(change) => Some(Done::Record(change.clone())),
+        Step::Service { name, before, after } => services::find(registry, &context.services, name).map(|service| Done::Service { name: service.name, before: *before, after: *after }),
+        _ => None,
+    }
+}
+
+fn status_of(now: Now) -> Status {
+    match now {
+        Now::Before => Status::Done,
+        Now::After => Status::Ready,
+        Now::Other => Status::Changed,
+        Now::Unknown => Status::Unclear,
+    }
+}
+
+/// Where kept startup steps stand now.
+pub(crate) fn revert_status(steps: &[&Step]) -> Vec<Status> {
+    let (registry, context) = (registry(), Context::new());
+    steps.iter().map(|step| done_of(step, &registry, &context).map_or(Status::Changed, |done| status_of(done.now(&registry, &context)))).collect()
+}
+
+/// Takes kept startup steps back, as the undo of this screen does: the
+/// entries of all users and services with one request for rights.
+pub(crate) fn revert_restore(state: &StartupState, steps: &[&Step]) -> Vec<Status> {
+    if selftest_on_real_settings() {
+        return vec![Status::Refused; steps.len()];
+    }
+    let Ok(_working) = state.working.try_lock() else { return vec![Status::Unclear; steps.len()] };
+    let (registry, context) = (registry(), Context::new());
+    let done: Vec<Option<Done>> = steps.iter().map(|step| done_of(step, &registry, &context)).collect();
+    let mut jobs = Vec::new();
+    for change in done.iter().flatten() {
+        match change {
+            Done::Record(record) if record.key.scope == Scope::User => {
+                let _ = startup::restore(&registry, &context.places, record);
+            }
+            other => jobs.extend(other.job(true)),
+        }
+    }
+    // Declining the request for rights is not a failure: the steps stay open.
+    let declined = !jobs.is_empty() && with_rights(&jobs).is_err_and(|why| why == "declined");
+    done.iter()
+        .map(|change| match change.as_ref().map(|change| (change.job(true).is_some(), change.now(&registry, &context))) {
+            Some((_, Now::Before)) => Status::Done,
+            Some((_, Now::Other)) | None => Status::Changed,
+            Some((true, Now::After)) if declined => Status::Declined,
+            Some((_, Now::After | Now::Unknown)) => Status::Failed,
+        })
+        .collect()
 }
 
 #[derive(Serialize)]

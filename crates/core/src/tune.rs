@@ -6,7 +6,7 @@
 
 use crate::undo::{self, Now};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Item {
     /// Windows growing and shrinking when minimized and restored.
     WindowAnimation,
@@ -38,10 +38,24 @@ impl Item {
 pub const BALANCED: u128 = 0x381b4222_f694_41f0_9685_ff5bb260df2e;
 pub const HIGH_PERFORMANCE: u128 = 0x8c5e7fda_e8bf_4a96_9a85_a6e23a8c635c;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Setting {
     On(bool),
-    Plan(u128),
+    /// Kept as text: JSON numbers are not that large.
+    Plan(#[serde(with = "plan_text")] u128),
+}
+
+mod plan_text {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(plan: &u128, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_str(&format!("{plan:032x}"))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<u128, D::Error> {
+        let text = String::deserialize(from)?;
+        u128::from_str_radix(&text, 16).map_err(D::Error::custom)
+    }
 }
 
 pub trait System {
@@ -51,7 +65,7 @@ pub trait System {
     fn plans(&self) -> Vec<u128>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Change {
     pub item: Item,
     pub before: Setting,

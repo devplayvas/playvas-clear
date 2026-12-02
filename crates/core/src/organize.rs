@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use crate::kind::Kind;
+use crate::scan::display_path;
 use crate::protect::{Guard, Reason};
 use crate::recycle::is_unsafe_windows_name;
 
@@ -238,7 +239,7 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
 
 /// What an entry looked like right after an operation, to tell later
 /// whether it still is the same entry with the same content.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Print {
     identity: Option<(u64, u64)>,
     dir: bool,
@@ -409,21 +410,23 @@ pub fn new_folder(parent: &Path, name: &str, guard: &Guard) -> Result<PathBuf, R
 }
 
 /// What was done, so that it can be undone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Action {
     Move,
     Rename,
     NewFolder,
 }
 
-#[derive(Clone, Debug)]
-struct Record {
+/// One operation, with what is needed to take it back, also later.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Record {
     batch: u64,
-    action: Action,
+    pub action: Action,
     /// Where the entry was before; unused for a new folder.
-    from: PathBuf,
+    pub from: PathBuf,
     /// Where it is now.
-    to: PathBuf,
+    pub to: PathBuf,
     /// What the entry looked like right after the operation.
     print: Option<Print>,
 }
@@ -466,14 +469,17 @@ impl Journal {
     }
 
     /// Notes that `from` now is `to`, as part of step `batch`.
-    pub fn record(&mut self, batch: u64, action: Action, from: &Path, to: &Path) {
-        self.records.push(Record {
+    /// Returns the record, to be kept for later as well.
+    pub fn record(&mut self, batch: u64, action: Action, from: &Path, to: &Path) -> Record {
+        let record = Record {
             batch,
             action,
             from: from.to_path_buf(),
             to: to.to_path_buf(),
             print: print(to),
-        });
+        };
+        self.records.push(record.clone());
+        record
     }
 
     pub fn summary(&self) -> Summary {
@@ -514,6 +520,59 @@ impl Journal {
     }
 }
 
+/// Where an entry that was moved, renamed or made is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// Where it was left, as it was left: can be taken back.
+    AsLeft,
+    /// Not there any more.
+    Gone,
+    /// There, but changed since, or another entry of that name.
+    Changed,
+    /// Its old place is taken.
+    Occupied,
+    /// Back where it was, as it was: taken back already.
+    Back,
+}
+
+/// Where the entry of a record is now, before it is taken back.
+pub fn whereabouts(record: &Record) -> Whereabouts {
+    let Some(now) = print(&record.to) else {
+        let back = record.action == Action::NewFolder || (record.print.is_some() && print(&record.from) == record.print);
+        return if back { Whereabouts::Back } else { Whereabouts::Gone };
+    };
+    if record.print.as_ref().is_some_and(|then| *then != now) {
+        return Whereabouts::Changed;
+    }
+    if record.action != Action::NewFolder && std::fs::symlink_metadata(&record.from).is_ok() {
+        return Whereabouts::Occupied;
+    }
+    Whereabouts::AsLeft
+}
+
+/// Joins `later` to `earlier` if it moved or renamed the very entry
+/// `earlier` left, so that taking back goes to where it was first: a name
+/// changed from A to B and back to A ends as A. Returns `None` if they are
+/// about different entries, else whether the entry is back where it was.
+pub fn follow(earlier: &mut Record, later: &Record) -> Option<bool> {
+    let same = |one: &Path, other: &Path| {
+        let key = |path: &Path| if cfg!(windows) { display_path(path).to_lowercase() } else { display_path(path) };
+        key(one) == key(other)
+    };
+    if earlier.action == Action::NewFolder || later.action == Action::NewFolder || !same(&earlier.to, &later.from) {
+        return None;
+    }
+    earlier.to = later.to.clone();
+    earlier.print = later.print.clone();
+    earlier.action = later.action;
+    Some(same(&earlier.from, &earlier.to))
+}
+
+/// Takes one operation back, as [`Journal::undo_last`] does.
+pub fn undo_record(record: &Record, guard: &Guard) -> Result<(), Refusal> {
+    undo(record, guard)
+}
+
 /// Puts one entry back. Nothing is replaced: if its old place is taken, or
 /// the entry is not what was moved or holds something else by now, it
 /// stays where it is.
@@ -538,7 +597,8 @@ fn undo(record: &Record, guard: &Guard) -> Result<(), Refusal> {
     if let Some(reason) = locked(guard.check_resolved(&record.to)) {
         return Err(Refusal::Protected(reason));
     }
-    if let Some(reason) = locked(guard.check_resolved(&record.from)) {
+    // Going back into a folder the user protects removes nothing there.
+    if let Some(reason) = locked(guard.check_resolved(&record.from)).filter(|reason| *reason != Reason::UserProtected) {
         return Err(Refusal::IntoProtected(reason));
     }
     move_no_replace(&record.to, &record.from)

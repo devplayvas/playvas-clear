@@ -1,6 +1,6 @@
 // Stand-in for cache cleanup, removal and history, used only when the user
 // interface runs in a plain browser during development.
-import type { Backend, CleanItem, RemoveProgress, RemoveResult, RemoveSource, RemovedItem } from "./api";
+import type { Backend, CleanItem, HistoryEntry, RemoveProgress, RemoveResult, RemoveSource, RemovedItem, RevertStep } from "./api";
 
 const GB = 1024 ** 3;
 const LOCAL = "C:\\Users\\user\\AppData\\Local";
@@ -64,7 +64,7 @@ const RULES: CleanItem[] = [
 ];
 
 export interface MockCleaner {
-  api: Pick<Backend, "cleanupScan" | "cleanupFiles" | "cleanupRun" | "removeCancel" | "onRemoveProgress" | "onRemoveDone" | "history">;
+  api: Pick<Backend, "cleanupScan" | "cleanupFiles" | "cleanupRun" | "removeCancel" | "onRemoveProgress" | "onRemoveDone" | "history" | "revertPlan" | "revertRun">;
   /** Plays a removal: progress events, then the result, which is also added to the history. */
   play(source: RemoveSource, bytes: number, items: RemovedItem[], after?: () => void): void;
 }
@@ -80,24 +80,72 @@ export function mockCleaner(): MockCleaner {
   const cleaned = new Set<string>();
   let scan = 0;
   let cancelled = false;
-  const history: RemoveResult[] = [
-    {
-      source: "cleanup",
-      finished_at: Date.now() - 6 * 86_400_000,
-      cancelled: false,
+  const day = 86_400_000;
+  const entry = (id: string, source: HistoryEntry["source"], ago: number, rest: Partial<HistoryEntry>): HistoryEntry => ({ id, source, finished_at: Date.now() - ago, cancelled: false, removed_files: 0, removed_bytes: 0, items: [], ...rest });
+  const history: HistoryEntry[] = [
+    entry("m-dupes", "dupes", 2 * 3_600_000, {
+      removed_files: 3,
+      removed_bytes: 14.8 * GB,
+      items: [{ ...removedItem("dupes", { ko: "", en: "" }, "recycle", 3, 14.8 * GB), paths: ["D:\\영상\\사본\\제주여행.mp4", "D:\\영상\\사본\\생일.mp4", "C:\\Users\\user\\Downloads\\설치파일.zip"] }],
+      revert: { open: 3, restored: 0, given_up: 0 },
+    }),
+    entry("m-startup", "startup", 3 * 3_600_000, { names: ["KakaoTalk", "Discord"], revert: { open: 2, restored: 0, given_up: 0 } }),
+    entry("m-organize", "organize", 5 * 3_600_000, { moves: 18, folders: 2, revert: { open: 20, restored: 0, given_up: 0 } }),
+    entry("m-cleanup", "cleanup", day, {
+      removed_files: 46_977,
+      removed_bytes: 12.3 * GB,
+      items: [removedItem("temp", { ko: "임시 파일", en: "Temporary files" }, "delete", 16_572, 7.2 * GB), { ...removedItem("edge.cache", { ko: "Edge 캐시", en: "Edge cache" }, "delete", 30_405, 5.1 * GB), failed: 3 }],
+    }),
+    entry("m-large", "large", day + 3_600_000, {
+      interrupted: true,
+      removed_files: 4,
+      removed_bytes: 2.8 * GB,
+      items: [{ ...removedItem("large", { ko: "", en: "" }, "recycle", 4, 2.8 * GB), paths: ["D:\\영상\\녹화_0412.mp4", "C:\\Users\\user\\Downloads\\강의자료.zip", "D:\\영상\\녹화_0410.mp4", "D:\\작업\\메모.zip"] }],
+      revert: { open: 4, restored: 0, given_up: 0 },
+    }),
+    entry("m-uninstall", "uninstall", 2 * day, { names: ["예시 쇼핑 도우미"] }),
+    entry("m-tune", "tune", 2 * day + 1_800_000, { names: ["windowAnimation", "dragContents"], revert: { open: 2, restored: 0, given_up: 0 } }),
+    entry("m-startup-old", "startup", 3 * day, { names: ["Steam"], revert: { open: 0, restored: 1, given_up: 0 } }),
+    entry("m-cleanup-old", "cleanup", 6 * day, {
       removed_files: 40_211,
       removed_bytes: 11.3 * GB,
       items: [removedItem("temp", { ko: "임시 파일", en: "Temporary files" }, "delete", 9_806, 6.2 * GB), { ...removedItem("edge.cache", { ko: "Edge 캐시", en: "Edge cache" }, "delete", 30_405, 5.1 * GB), failed: 3 }],
-    },
-    {
-      source: "dupes",
-      finished_at: Date.now() - 20 * 86_400_000,
-      cancelled: false,
-      removed_files: 2,
-      removed_bytes: 14.8 * GB,
-      items: [{ ...removedItem("dupes", { ko: "", en: "" }, "recycle", 2, 14.8 * GB), paths: ["C:\\Users\\user\\Downloads\\여행 편집본 (1).mp4", "D:\\백업\\2025\\최종_여행.mp4"] }],
-    },
+    }),
   ];
+  // What each entry can take back, as the real side keeps it.
+  const step = (index: number, kind: RevertStep["kind"], name: string, place: string, bytes: number | null, status: RevertStep["status"] = "ready"): RevertStep => ({ index, kind, name, place, bytes, status });
+  const steps: Record<string, RevertStep[]> = {
+    "m-dupes": [step(0, "recycled", "제주여행.mp4", "D:\\영상\\사본", 9.6 * GB), step(1, "recycled", "생일.mp4", "D:\\영상\\사본", 4.1 * GB), step(2, "recycled", "설치파일.zip", "C:\\Users\\user\\Downloads", 1.1 * GB)],
+    "m-large": [step(0, "recycled", "녹화_0412.mp4", "D:\\영상", 1.4 * GB), step(1, "recycled", "강의자료.zip", "C:\\Users\\user\\Downloads", 700 * 1024 ** 2), step(2, "recycled", "녹화_0410.mp4", "D:\\영상", 450 * 1024 ** 2, "gone"), step(3, "recycled", "메모.zip", "D:\\작업", 250 * 1024 ** 2, "occupied")],
+    "m-startup": [step(0, "startup", "KakaoTalk", "", null), step(1, "startup", "Discord", "", null)],
+    "m-tune": [step(0, "tune", "windowAnimation", "", null), step(1, "tune", "dragContents", "", null, "changed")],
+    "m-organize": [
+      ...Array.from({ length: 18 }, (_, at) => step(at, "moved", `사진_${String(at + 1).padStart(2, "0")}.jpg`, "C:\\Users\\user\\Downloads", null, at === 17 ? "changed" : "ready")),
+      step(18, "folder", "2026 여행", "D:\\사진", null),
+      step(19, "folder", "정리", "D:\\사진", null),
+    ],
+  };
+  const revertApi: Pick<Backend, "revertPlan" | "revertRun"> = {
+    revertPlan: async (id) => (steps[id] ?? []).map((one) => ({ ...one })),
+    revertRun: async (id, picked) => {
+      const all = steps[id] ?? [];
+      let restored = 0;
+      const not: RevertStep[] = [];
+      for (const one of all.filter((one) => picked.includes(one.index))) {
+        if (one.status === "ready") {
+          one.status = "done";
+          restored += 1;
+        } else not.push(one);
+      }
+      const found = history.find((one) => one.id === id);
+      if (found?.revert) {
+        const open = all.filter((one) => one.status !== "done" && one.status !== "gone").length;
+        steps[id] = all.filter((one) => one.status !== "done");
+        found.revert = { open, restored: found.revert.restored + restored, given_up: all.filter((one) => one.status === "gone").length };
+      }
+      return { restored, not };
+    },
+  };
 
   const found = (): CleanItem[] =>
     RULES.map((rule) => {
@@ -124,7 +172,7 @@ export function mockCleaner(): MockCleaner {
         removed_bytes: items.reduce((sum, item) => sum + item.removed_bytes, 0),
         items,
       };
-      history.unshift(result);
+      history.unshift({ ...result, id: `m-${Date.now()}` });
       done.forEach((handler) => handler(result));
       // A progress event after the result, as real event delivery can produce.
       setTimeout(() => progress.forEach((handler) => handler({ source, files: 1, bytes: 1 })), 30);
@@ -181,7 +229,8 @@ export function mockCleaner(): MockCleaner {
         done.push(handler);
         return () => done.splice(done.indexOf(handler), 1);
       },
-      history: async () => ({ entries: history, damaged: 0 }),
+      history: async () => ({ entries: history.map((one) => ({ ...one })), damaged: 0 }),
+      ...revertApi,
     },
   };
 }

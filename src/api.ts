@@ -277,6 +277,34 @@ export interface RemoveResult {
   items: RemovedItem[];
 }
 
+export type HistorySource = RemoveSource | "organize" | "startup" | "tune" | "uninstall";
+
+/** An entry of the history: a removal, or another change. */
+export interface HistoryEntry extends Omit<RemoveResult, "source"> {
+  id: string;
+  source: HistorySource;
+  /** Startup entries, settings or a program, by name. */
+  names?: string[];
+  moves?: number;
+  renames?: number;
+  folders?: number;
+  /** What can be taken back; absent if nothing can. */
+  revert?: { open: number; restored: number; given_up: number };
+}
+
+export type StepStatus = "ready" | "done" | "gone" | "unclear" | "occupied" | "changed" | "refused" | "declined" | "failed";
+
+/** A change that may be taken back. */
+export interface RevertStep {
+  index: number;
+  kind: "recycled" | "moved" | "renamed" | "folder" | "startup" | "service" | "tune";
+  name: string;
+  /** The folder it goes back to. */
+  place: string;
+  bytes: number | null;
+  status: StepStatus;
+}
+
 export interface RemoveProgress {
   source: RemoveSource;
   files: number;
@@ -452,7 +480,11 @@ export interface Backend {
   onRemoveProgress(handler: (event: RemoveProgress) => void): Promise<() => void>;
   onRemoveDone(handler: (event: RemoveResult) => void): Promise<() => void>;
   /** Past removals, newest first, and how many cannot be read; rejects if none can. */
-  history(): Promise<{ entries: RemoveResult[]; damaged: number }>;
+  history(): Promise<{ entries: HistoryEntry[]; damaged: number }>;
+  /** The open steps of an entry and where each stands. */
+  revertPlan(id: string): Promise<RevertStep[]>;
+  /** Takes back the picked steps; each is looked at again right before. */
+  revertRun(id: string, picked: number[]): Promise<{ restored: number; not: RevertStep[] }>;
   about(): Promise<{ version: string; errors: boolean }>;
   /** Writes an error down on this computer. */
   errorReport(text: string): Promise<void>;
@@ -535,6 +567,8 @@ async function tauriBackend(): Promise<Backend> {
     onRemoveProgress: (handler) => listen<RemoveProgress>("cleanup-progress", (event) => handler(event.payload)),
     onRemoveDone: (handler) => listen<RemoveResult>("cleanup-done", (event) => handler(event.payload)),
     history: () => invoke("history"),
+    revertPlan: (id) => invoke("revert_plan", { id }),
+    revertRun: (id, picked) => invoke("revert_run", { id, picked }),
     about: () => invoke("about"),
     errorReport: (text) => invoke("error_report", { text }),
     errorOpen: () => invoke("error_open"),

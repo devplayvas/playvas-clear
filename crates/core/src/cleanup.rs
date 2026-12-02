@@ -334,9 +334,9 @@ impl RemoveProgress {
         }
     }
 
-    fn removed(&self, path: &Path, bytes: u64) {
+    fn removed(&self, path: &Path, bytes: u64, sent: Option<recycle::Sent>) {
         if let Some(ledger) = self.ledger().as_mut() {
-            ledger.removed(path, bytes);
+            ledger.removed(path, bytes, sent);
         }
         self.files.fetch_add(1, Ordering::Relaxed);
         self.bytes.fetch_add(bytes, Ordering::Relaxed);
@@ -448,24 +448,18 @@ fn remove_with(location: &Location, method: Method, guard: &Guard, progress: &Re
             continue;
         }
         let result = match method {
-            Method::Delete => fs::remove_file(&file.path).map_err(|err| err.to_string()),
-            Method::Recycle => {
-                let report = recycle::send(std::slice::from_ref(&file.path));
-                match report.failed.into_iter().next() {
-                    Some((_, why)) => Err(why),
-                    None if report.sent.is_empty() => Err("the item was not moved".to_string()),
-                    None => Ok(()),
-                }
-            }
+            Method::Delete => fs::remove_file(&file.path).map(|()| None).map_err(|err| err.to_string()),
+            // Kept with where and when it went, to find this very file again.
+            Method::Recycle => recycle::send_one(&file.path).map(Some),
         };
         match result {
-            Ok(()) => {
+            Ok(sent) => {
                 if emptied.last().map(PathBuf::as_path) != Some(parent) {
                     emptied.push(parent.to_path_buf());
                 }
                 outcome.removed_files += 1;
                 outcome.removed_bytes += file.size;
-                progress.removed(&file.path, file.size);
+                progress.removed(&file.path, file.size, sent);
             }
             Err(why) => {
                 outcome.failed += 1;

@@ -3,7 +3,8 @@
 use std::sync::{Mutex, MutexGuard};
 
 use playvas_clear_core::tune::{self, BALANCED, Change, HIGH_PERFORMANCE, ITEMS, Item, Page, Refusal, Setting, System};
-use playvas_clear_core::undo;
+use playvas_clear_core::revert::{Status, Step};
+use playvas_clear_core::undo::{self, Now};
 use serde::Serialize;
 use tauri::State;
 
@@ -153,6 +154,7 @@ pub fn tune_set(state: State<'_, TuneState>, key: String, value: String) -> Resu
             Refusal::Failed(why) => format!("failed: {why}"),
         })?;
         if let Some(change) = change {
+            crate::revert_cmd::note("tune", vec![Step::Tune(change)], |entry| crate::revert_cmd::name(entry, change.item.key()));
             undo::remember(&mut changes, change);
         }
         changes.clone()
@@ -182,6 +184,48 @@ pub fn tune_undo(state: State<'_, TuneState>) -> TuneUndoDto {
         list: listing(system, &changes),
         left,
     }
+}
+
+fn on_real_settings() -> bool {
+    #[cfg(feature = "lab")]
+    if crate::lab::selftest_config().is_some() && crate::lab::sandbox_environment().is_none() {
+        return true;
+    }
+    false
+}
+
+fn changes_of<'a>(steps: &'a [&Step]) -> impl Iterator<Item = Option<&'a Change>> {
+    steps.iter().map(|step| if let Step::Tune(change) = step { Some(change) } else { None })
+}
+
+/// Where kept settings steps stand now.
+pub(crate) fn revert_status(state: &TuneState, steps: &[&Step]) -> Vec<Status> {
+    let system = state.system();
+    changes_of(steps)
+        .map(|change| match change.map(|change| tune::now(system, change)) {
+            Some(Now::Before) => Status::Done,
+            Some(Now::After) => Status::Ready,
+            Some(Now::Other) | None => Status::Changed,
+            Some(Now::Unknown) => Status::Unclear,
+        })
+        .collect()
+}
+
+/// Takes kept settings steps back.
+pub(crate) fn revert_restore(state: &TuneState, steps: &[&Step]) -> Vec<Status> {
+    if on_real_settings() {
+        return vec![Status::Refused; steps.len()];
+    }
+    let system = state.system();
+    // Held across, so that a change on the screen cannot come in between.
+    let _changes = state.changes();
+    changes_of(steps)
+        .map(|change| match change.map(|change| tune::restore(system, change)) {
+            Some(Ok(())) => Status::Done,
+            Some(Err(Refusal::Changed)) | None => Status::Changed,
+            Some(Err(_)) => Status::Failed,
+        })
+        .collect()
 }
 
 /// Opens a page of the settings of Windows.

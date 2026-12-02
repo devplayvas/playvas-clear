@@ -347,7 +347,7 @@ body {
 .tnode.shut { opacity: 0.5; }
 .twist { width: 12px; height: 12px; flex: none; position: relative; }
 .twist::before { content: ""; position: absolute; left: 3px; top: 2px; border: 4px solid transparent; border-left-color: var(--faint); }
-.twist.open::before { transform: rotate(90deg); left: 1px; top: 4px; }
+.twist.open::before { transform: rotate(90deg); left: 1px; top: 4px; border-top-color: transparent; border-left-color: var(--faint); }
 .opane { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .opane.on { border-color: var(--p); }
 .obar { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--line); flex: none; }
@@ -793,3 +793,19 @@ body { font-size: 12.5px; line-height: 1.4; }
 .prow > .ic { width: 14px; height: 14px; stroke: var(--p); }
 .prow .btn.icon { height: 24px; width: 26px; padding: 0; justify-content: center; color: var(--faint); }
 .prow .btn.icon .ic { width: 12px; height: 12px; }
+
+/* History: every change in one list, and taking back */
+.lhead.hist, .lrow.hist { grid-template-columns: 168px 110px minmax(0, 1fr) 92px 92px; }
+.lrow.hist .knd { display: flex; gap: 7px; align-items: center; }
+.lrow.hist .knd i { width: 8px; height: 8px; border-radius: 3px; flex: none; }
+.lrow.hist .what { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.lrow.hist .what .fit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow.hist .what .tag { font-size: 10.5px; padding: 0 6px; flex: none; }
+.lrow.hist .btn { height: 23px; padding: 0 9px; justify-self: end; }
+.seg span b { font-weight: 600; color: var(--faint); }
+.seg span.on b { color: var(--p); }
+.ask.back .planhead, .ask.back .planrow { grid-template-columns: 16px minmax(0, 1fr) 118px 80px; }
+.ask.back .planhead.done, .ask.back .planrow.done { grid-template-columns: minmax(0, 1fr) 118px; }
+.ask.back .planrow { cursor: pointer; }
+.ask.back .planrow.off, .ask.back .planrow.done { cursor: default; }
+.ask.back .planrow.off b, .ask.back .planrow.off .sub { opacity: 0.5; }

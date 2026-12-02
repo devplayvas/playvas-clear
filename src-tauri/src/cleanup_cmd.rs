@@ -261,7 +261,7 @@ fn unwritten() -> MutexGuard<'static, Vec<Unwritten>> {
 }
 
 /// Tells removals apart, also across starts of the application.
-fn removal_id() -> String {
+pub(crate) fn removal_id() -> String {
     static COUNT: AtomicU64 = AtomicU64::new(0);
     format!("{:013}-{}-{}", now_ms(), std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
 }

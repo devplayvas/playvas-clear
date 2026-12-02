@@ -7,6 +7,7 @@ use std::sync::Mutex;
 use playvas_clear_core::drives as core_drives;
 use playvas_clear_core::kind::Kind;
 use playvas_clear_core::organize::{self, Action, Journal, OnConflict, Place, Refusal};
+use playvas_clear_core::revert::Step;
 use playvas_clear_core::scan::display_path;
 use serde::Serialize;
 use tauri::State;
@@ -202,18 +203,22 @@ pub fn org_move(state: State<'_, AppState>, organizer: State<'_, OrganizeState>,
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         // Adding to an earlier step is only possible while it is the latest one.
         let step = step.filter(|step| journal.last_step() == Some(*step)).unwrap_or_else(|| journal.begin());
-        let (mut moved, mut conflicts, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut moved, mut conflicts, mut refused, mut kept) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for item in &items {
             let from = Path::new(item);
             match organize::move_into(from, &dir, on_conflict, guard) {
                 Ok(now) => {
-                    journal.record(step, Action::Move, from, &now);
+                    kept.push(Step::Organized(journal.record(step, Action::Move, from, &now)));
                     moved.push(display_path(&now));
                 }
                 Err(Refusal::Exists) => conflicts.push(item.clone()),
                 Err(Refusal::SamePlace) => {}
                 Err(refusal) => refused.push(RefusedDto { path: item.clone(), reason: code(&refusal) }),
             }
+        }
+        if !kept.is_empty() {
+            let count = kept.len() as u64;
+            crate::revert_cmd::note("organize", kept, |entry| entry.moves += count);
         }
         Ok(MoveDto {
             moved,
@@ -238,7 +243,8 @@ pub fn org_rename(state: State<'_, AppState>, organizer: State<'_, OrganizeState
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let now = organize::rename(&from, name.trim(), guard).map_err(|refusal| code(&refusal).to_string())?;
         let step = journal.begin();
-        journal.record(step, Action::Rename, &from, &now);
+        let record = journal.record(step, Action::Rename, &from, &now);
+        crate::revert_cmd::note("organize", vec![Step::Organized(record)], |entry| entry.renames += 1);
         Ok(DoneDto { path: display_path(&now), summary: summary(&journal) })
     })?
 }
@@ -249,7 +255,8 @@ pub fn org_new_folder(state: State<'_, AppState>, organizer: State<'_, OrganizeS
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let now = organize::new_folder(Path::new(&parent), name.trim(), guard).map_err(|refusal| code(&refusal).to_string())?;
         let step = journal.begin();
-        journal.record(step, Action::NewFolder, &now, &now);
+        let record = journal.record(step, Action::NewFolder, &now, &now);
+        crate::revert_cmd::note("organize", vec![Step::Organized(record)], |entry| entry.folders += 1);
         Ok(DoneDto { path: display_path(&now), summary: summary(&journal) })
     })?
 }

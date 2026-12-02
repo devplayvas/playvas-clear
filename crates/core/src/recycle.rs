@@ -143,6 +143,126 @@ pub fn restore(locations: &[PathBuf]) -> Result<RestoreReport, Error> {
     Ok(report)
 }
 
+/// An item that was sent to the Recycle Bin, as it is kept to bring it back
+/// later: where it was, how large a file it was, and between which moments
+/// it was sent, in seconds since 1970.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Sent {
+    pub path: PathBuf,
+    /// The size of a file; `None` for a directory.
+    pub bytes: Option<u64>,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// Where an item that was sent is now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whereabouts {
+    /// Exactly one item of the Recycle Bin matches it.
+    InBin,
+    /// None does: it was restored, emptied or removed from there.
+    Gone,
+    /// More than one does, so which one it is cannot be told.
+    Unclear,
+    /// Something is at its old location now; it would not be replaced.
+    Occupied,
+}
+
+/// Leeway of the times compared, in seconds, for clocks of file systems.
+const LEEWAY: i64 = 5;
+
+/// The items of the Recycle Bin by the key of where they were, so that one
+/// is found without going through all of them.
+pub(crate) struct Listed<'a> {
+    items: &'a [trash::TrashItem],
+    by_place: std::collections::HashMap<std::ffi::OsString, Vec<usize>>,
+}
+
+impl<'a> Listed<'a> {
+    pub(crate) fn new(items: &'a [trash::TrashItem]) -> Listed<'a> {
+        let mut by_place: std::collections::HashMap<std::ffi::OsString, Vec<usize>> = std::collections::HashMap::new();
+        for (at, item) in items.iter().enumerate() {
+            by_place.entry(key(&plain(item.original_path()))).or_default().push(at);
+        }
+        Listed { items, by_place }
+    }
+
+    /// The one item that is `sent`: the same location, sent in the same
+    /// moments, of the same size. Never just the latest of a name, which may
+    /// be another file removed there later.
+    pub(crate) fn matching(&self, sent: &Sent) -> Result<&'a trash::TrashItem, Whereabouts> {
+        let candidates = self.by_place.get(&key(&sent.path)).map(Vec::as_slice).unwrap_or_default();
+        let mut found = candidates.iter().map(|&at| &self.items[at]).filter(|item| {
+            (sent.from - LEEWAY..=sent.to + LEEWAY).contains(&item.time_deleted)
+                && match (sent.bytes, trash::os_limited::metadata(item).map(|meta| meta.size)) {
+                    (Some(bytes), Ok(trash::TrashItemSize::Bytes(size))) => size == bytes,
+                    (None, Ok(trash::TrashItemSize::Entries(_))) => true,
+                    _ => false,
+                }
+        });
+        match (found.next(), found.next()) {
+            (Some(item), None) => Ok(item),
+            (None, _) => Err(Whereabouts::Gone),
+            (Some(_), Some(_)) => Err(Whereabouts::Unclear),
+        }
+    }
+}
+
+/// Where each of the items is now. An error only when the Recycle Bin
+/// itself cannot be read.
+pub fn whereabouts(sent: &[Sent]) -> Result<Vec<Whereabouts>, Error> {
+    let items = trash::os_limited::list()?;
+    let listed = Listed::new(&items);
+    Ok(sent
+        .iter()
+        .map(|one| match listed.matching(one) {
+            Ok(_) if fs::symlink_metadata(&one.path).is_ok() => Whereabouts::Occupied,
+            Ok(_) => Whereabouts::InBin,
+            Err(other) => other,
+        })
+        .collect())
+}
+
+/// Brings items back to where they were, each only if it is found as
+/// [`whereabouts`] tells and nothing is in its place. Returns what became of
+/// each: `Ok` once it is back, or where it is instead.
+pub fn restore_sent(sent: &[Sent]) -> Result<Vec<Result<(), Whereabouts>>, Error> {
+    let items = trash::os_limited::list()?;
+    let listed = Listed::new(&items);
+    Ok(sent
+        .iter()
+        .map(|one| {
+            let item = listed.matching(one)?;
+            if fs::symlink_metadata(&one.path).is_ok() {
+                return Err(Whereabouts::Occupied);
+            }
+            match trash::os_limited::restore_all([item.clone()]) {
+                Ok(()) if fs::symlink_metadata(&one.path).is_ok() => Ok(()),
+                // Not back, and maybe not in the Recycle Bin any more either.
+                _ => Err(if fs::symlink_metadata(&one.path).is_ok() { Whereabouts::Occupied } else { Whereabouts::Unclear }),
+            }
+        })
+        .collect())
+}
+
+/// The moment, in seconds since 1970, as the Recycle Bin records it.
+pub fn now_seconds() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
+}
+
+/// Sends one file or directory and tells how to find it again.
+pub fn send_one(path: &Path) -> Result<Sent, String> {
+    let meta = fs::symlink_metadata(path).map_err(|err| err.to_string())?;
+    let bytes = (!meta.is_dir()).then_some(meta.len());
+    let from = now_seconds();
+    let report = send(std::slice::from_ref(&path.to_path_buf()));
+    if let Some((_, why)) = report.failed.into_iter().next() {
+        return Err(why);
+    }
+    let location = report.sent.into_iter().next().ok_or_else(|| "the item was not moved".to_string())?;
+    Ok(Sent { path: location, bytes, from, to: now_seconds() })
+}
+
 /// The location the Recycle Bin records for `path`: the canonical parent
 /// directory joined with the item's own name. The item itself is not
 /// resolved, so a link stays a link.
@@ -157,7 +277,7 @@ fn recorded_location(path: &Path) -> io::Result<PathBuf> {
 /// Removes the Windows extended-length prefix, which the Recycle Bin does
 /// not record.
 #[cfg(windows)]
-fn plain(path: PathBuf) -> PathBuf {
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
     if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
         PathBuf::from(format!(r"\\{rest}"))
@@ -169,7 +289,7 @@ fn plain(path: PathBuf) -> PathBuf {
 }
 
 #[cfg(not(windows))]
-fn plain(path: PathBuf) -> PathBuf {
+pub(crate) fn plain(path: PathBuf) -> PathBuf {
     path
 }
 

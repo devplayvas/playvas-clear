@@ -244,6 +244,9 @@ pub fn programs_uninstall(state: State<'_, ProgramsState>, revision: u64, id: St
         NotStarted::Declined => "declined".to_string(),
         NotStarted::Failed(why) => format!("failed: {why}"),
     })?;
+    // The uninstaller is the program's own and may still be cancelled in
+    // it; what is written down is that it was started.
+    crate::revert_cmd::note_alone("uninstall", |entry| crate::revert_cmd::name(entry, &now.name));
     let mut runs = held(&state.runs);
     runs.retain(|run| run.id != id);
     runs.push(Run {

@@ -5,6 +5,7 @@ mod find_cmd;
 mod organize_cmd;
 mod programs_cmd;
 mod protected_cmd;
+mod revert_cmd;
 mod startup_cmd;
 mod tune_cmd;
 #[cfg(feature = "lab")]
@@ -71,6 +72,8 @@ pub fn run() {
         cleanup_cmd::cleanup_run,
         cleanup_cmd::cleanup_cancel,
         cleanup_cmd::history,
+        revert_cmd::revert_plan,
+        revert_cmd::revert_run,
         find_cmd::large_files,
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,
@@ -120,6 +123,8 @@ pub fn run() {
         cleanup_cmd::cleanup_run,
         cleanup_cmd::cleanup_cancel,
         cleanup_cmd::history,
+        revert_cmd::revert_plan,
+        revert_cmd::revert_run,
         find_cmd::large_files,
         find_cmd::dupes_start,
         find_cmd::dupes_cancel,

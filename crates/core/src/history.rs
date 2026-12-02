@@ -17,12 +17,14 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 
 use crate::cleanup::Outcome;
+use crate::recycle::Sent;
+use crate::revert::{self, Step};
 use crate::scan::display_path;
 
 /// Most removed files an entry names.
 const PATHS_KEPT: usize = 200;
 /// Most entries that are shown.
-const SHOWN: usize = 200;
+const SHOWN: usize = 500;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ItemResult {
@@ -107,7 +109,8 @@ pub struct RunResult {
     /// Tells removals apart; empty in entries of earlier versions.
     #[serde(default)]
     pub id: String,
-    /// Which screen the removal was started from: `cleanup`, `large` or `dupes`.
+    /// Which screen it was started from: `cleanup`, `large` or `dupes` for a
+    /// removal; `organize`, `startup`, `tune` or `uninstall` for the rest.
     #[serde(default = "cleanup_source")]
     pub source: String,
     pub finished_at: u64,
@@ -121,6 +124,23 @@ pub struct RunResult {
     pub removed_files: u64,
     pub removed_bytes: u64,
     pub items: Vec<ItemResult>,
+    /// What was changed, by name: startup entries, settings, a program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub names: Vec<String>,
+    /// What the organizer did.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub moves: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub renames: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub folders: u64,
+    /// What can be taken back; filled in when the history is read.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub revert: Option<revert::Summary>,
+}
+
+fn is_zero(value: &u64) -> bool {
+    *value == 0
 }
 
 impl RunResult {
@@ -135,7 +155,17 @@ impl RunResult {
             removed_files: items.iter().map(|item| item.removed_files).sum(),
             removed_bytes: items.iter().map(|item| item.removed_bytes).sum(),
             items,
+            names: Vec::new(),
+            moves: 0,
+            renames: 0,
+            folders: 0,
+            revert: None,
         }
+    }
+
+    /// An entry of something other than a removal.
+    pub fn change(id: &str, source: &str, finished_at: u64) -> RunResult {
+        RunResult::new(id, source, finished_at, false, Vec::new())
     }
 }
 
@@ -157,7 +187,16 @@ pub fn read(dir: &Path) -> io::Result<Entries> {
     let mut found = read_all(dir)?;
     found.entries.reverse();
     found.entries.truncate(SHOWN);
+    for entry in &mut found.entries {
+        entry.revert = revert::load(dir, &entry.id).ok().flatten().map(|steps| revert::summary(&steps));
+    }
     Ok(found)
+}
+
+/// Writes an entry of something other than a removal. An entry written
+/// again with the same id takes the place of the earlier one.
+pub fn note(dir: &Path, result: &RunResult) -> io::Result<()> {
+    append(dir, result)
 }
 
 fn read_all(dir: &Path) -> io::Result<Entries> {
@@ -168,9 +207,20 @@ fn read_all(dir: &Path) -> io::Result<Entries> {
     };
     let mut found = Entries::default();
     // Line by line as bytes: one damaged entry does not take the others along.
+    let mut at: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for line in bytes.split(|&byte| byte == b'\n').filter(|line| !line.trim_ascii().is_empty()) {
-        match serde_json::from_slice(line) {
-            Ok(entry) => found.entries.push(entry),
+        match serde_json::from_slice::<RunResult>(line) {
+            // A later line of the same entry is what it came to; it keeps
+            // the place of the first.
+            Ok(entry) => match at.get(&entry.id).copied() {
+                Some(place) if !entry.id.is_empty() => found.entries[place] = entry,
+                _ => {
+                    if !entry.id.is_empty() {
+                        at.insert(entry.id.clone(), found.entries.len());
+                    }
+                    found.entries.push(entry);
+                }
+            },
             Err(_) => found.damaged += 1,
         }
     }
@@ -226,7 +276,15 @@ fn append(dir: &Path, result: &RunResult) -> io::Result<()> {
 enum Line {
     Start { source: String },
     Item(ItemResult),
-    File { rule: String, method: String, bytes: u64, path: Option<String> },
+    File {
+        rule: String,
+        method: String,
+        bytes: u64,
+        path: Option<String>,
+        /// How to find it in the Recycle Bin again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        sent: Option<Sent>,
+    },
     /// How the removal ended, if only the history could not be written.
     End(Box<RunResult>),
 }
@@ -243,6 +301,8 @@ pub struct Ledger {
     method: String,
     names: bool,
     synced: Instant,
+    /// Everything sent to the Recycle Bin, to be kept for taking it back.
+    sent: Vec<Sent>,
 }
 
 /// What is written is made safe against a power failure this often.
@@ -253,7 +313,7 @@ impl Ledger {
     pub fn begin(dir: &Path, id: &str, source: &str) -> io::Result<Ledger> {
         let path = dir.join(format!("{PREFIX}{id}{SUFFIX}"));
         let file = OpenOptions::new().create_new(true).append(true).open(&path)?;
-        let mut ledger = Ledger { path, file, waiting: Vec::new(), rule: String::new(), method: String::new(), names: false, synced: Instant::now() };
+        let mut ledger = Ledger { path, file, waiting: Vec::new(), rule: String::new(), method: String::new(), names: false, synced: Instant::now(), sent: Vec::new() };
         ledger.write(&Line::Start { source: source.to_string() });
         Ok(ledger)
     }
@@ -283,9 +343,10 @@ impl Ledger {
         self.write(&Line::Item(item.clone()));
     }
 
-    pub(crate) fn removed(&mut self, path: &Path, bytes: u64) {
+    pub(crate) fn removed(&mut self, path: &Path, bytes: u64, sent: Option<Sent>) {
         let path = self.names.then(|| display_path(path));
-        self.write(&Line::File { rule: self.rule.clone(), method: self.method.clone(), bytes, path });
+        self.write(&Line::File { rule: self.rule.clone(), method: self.method.clone(), bytes, path, sent: sent.clone() });
+        self.sent.extend(sent);
     }
 }
 
@@ -303,6 +364,11 @@ pub struct Unwritten {
 /// in the result. If not, it is left in the ledger for [`recover`] and also
 /// returned for [`retry`]: the disk may have no space for the ledger either.
 pub fn finish(dir: &Path, ledger: Option<Ledger>, result: &mut RunResult) -> Option<Unwritten> {
+    // Kept before the entry is written: an entry without them only cannot
+    // be taken back, while they without an entry would never be shown.
+    if let Some(ledger) = &ledger {
+        keep_sent(dir, &result.id, &ledger.sent);
+    }
     result.recorded = true;
     let mut unwritten = Unwritten { ledger, result: result.clone() };
     if unwritten.settle(dir) {
@@ -334,10 +400,17 @@ impl Unwritten {
     }
 }
 
+fn keep_sent(dir: &Path, id: &str, sent: &[Sent]) {
+    if !sent.is_empty() {
+        let _ = revert::add(dir, id, sent.iter().cloned().map(Step::Recycled));
+    }
+}
+
 /// What a ledger tells, and whether a part of it cannot be read. The last
 /// line of one that was cut off is not such a part.
-fn replay(id: &str, bytes: &[u8], finished_at: u64) -> (RunResult, bool) {
+fn replay(id: &str, bytes: &[u8], finished_at: u64) -> (RunResult, bool, Vec<Sent>) {
     let mut damaged = false;
+    let mut sent_all = Vec::new();
     let mut source = None;
     let mut items: Vec<ItemResult> = Vec::new();
     let mut lines = bytes.split(|&byte| byte == b'\n').peekable();
@@ -352,7 +425,8 @@ fn replay(id: &str, bytes: &[u8], finished_at: u64) -> (RunResult, bool) {
                     items.push(item);
                 }
             }
-            Ok(Line::File { rule, method, bytes, path }) => {
+            Ok(Line::File { rule, method, bytes, path, sent }) => {
+                sent_all.extend(sent);
                 let at = items.iter().position(|item| item.rule == rule).unwrap_or_else(|| {
                     items.push(ItemResult::new(&rule, &rule, &rule, &method));
                     items.len() - 1
@@ -363,7 +437,7 @@ fn replay(id: &str, bytes: &[u8], finished_at: u64) -> (RunResult, bool) {
                     items[at].name(path);
                 }
             }
-            Ok(Line::End(result)) => return (*result, damaged),
+            Ok(Line::End(result)) => return (*result, damaged, sent_all),
             Err(_) => damaged |= lines.peek().is_some(),
         }
     }
@@ -371,7 +445,7 @@ fn replay(id: &str, bytes: &[u8], finished_at: u64) -> (RunResult, bool) {
     let source = source.unwrap_or_else(|| items.first().filter(|item| item.names_files()).map_or_else(cleanup_source, |item| item.rule.clone()));
     let mut result = RunResult::new(id, &source, finished_at, false, items);
     result.interrupted = true;
-    (result, damaged)
+    (result, damaged, sent_all)
 }
 
 /// Adds removals to the history that were cut off. Only to be called while
@@ -391,12 +465,16 @@ pub fn recover(dir: &Path) -> usize {
         let modified = fs::metadata(&path).and_then(|meta| meta.modified()).ok();
         let finished_at = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok()).map_or(0, |since| since.as_millis() as u64);
         let Some(id) = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.strip_prefix(PREFIX)?.strip_suffix(SUFFIX)) else { continue };
-        let (result, damaged) = replay(id, &bytes, finished_at);
+        let (result, damaged, sent) = replay(id, &bytes, finished_at);
         if result.removed_files > 0 || !result.interrupted {
             // The result may have been written and only the ledger be left.
             // If that cannot be told, the ledger waits for the next start.
             let Ok(known) = read_all(dir) else { continue };
             if !known.entries.iter().any(|entry| entry.id == result.id) {
+                // What finish kept may be there already; it is replaced as a whole.
+                if !sent.is_empty() && revert::load(dir, &result.id).ok().flatten().is_none() {
+                    keep_sent(dir, &result.id, &sent);
+                }
                 if append(dir, &result).is_err() {
                     continue;
                 }

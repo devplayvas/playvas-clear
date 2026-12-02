@@ -1,4 +1,5 @@
 pub mod advice;
+pub mod bin;
 pub mod cleanup;
 pub mod drives;
 pub mod dupes;
@@ -18,6 +19,7 @@ pub mod protect;
 pub mod protected;
 pub mod recommend;
 pub mod recycle;
+pub mod revert;
 pub mod scan;
 pub mod services;
 pub mod startup;
