@@ -70,3 +70,21 @@ export function applyTheme() {
   root.dataset.mode = value === "system" ? (system.matches ? "dark" : "light") : value;
   root.dataset.style = style();
 }
+
+const QUICK = "playvas-clear.quick";
+/** At most this many folders, reached with the keys 1 to 9. */
+export const QUICK_LIMIT = 9;
+
+/** The folders of quick move, in the order of their keys. */
+export function quickFolders(): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(QUICK) ?? "[]");
+    return Array.isArray(value) ? value.filter((path): path is string => typeof path === "string").slice(0, QUICK_LIMIT) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setQuickFolders(paths: string[]) {
+  write(QUICK, JSON.stringify(paths.slice(0, QUICK_LIMIT)));
+}

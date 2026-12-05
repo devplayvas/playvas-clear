@@ -830,3 +830,11 @@ body { font-size: 12.5px; line-height: 1.4; }
 .figures .short b { color: var(--danger); }
 .orgfoot.carry > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .orgfoot.carry .bar { width: 260px; flex: none; }
+
+/* Quick move: folders reached with the keys 1 to 9. */
+.tnode.quick { gap: 8px; }
+.tnode.quick .qn { flex: none; width: 16px; height: 16px; border-radius: 4px; background: var(--hover); color: var(--sub); font-size: 10.5px; display: grid; place-items: center; font-weight: 600; }
+.tgrp.drop { color: var(--p); background: var(--p-soft); border-radius: 7px; }
+
+/* Thumbnails of pictures and videos in the icon view: as high as the icons, the cell as it is. */
+.thumb { display: block; width: 36px; height: 27px; object-fit: cover; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px var(--line); }

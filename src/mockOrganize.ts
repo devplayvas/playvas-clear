@@ -11,7 +11,7 @@ interface Entry {
 
 type Organizer = Pick<
   Backend,
-  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgMeasure" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
+  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgMeasure" | "orgThumb" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
 >;
 type Done = { type: "move" | "rename" | "folder" | "copy" | "transfer"; from: string; to: string; step: number };
 
@@ -186,6 +186,25 @@ export function mockOrganizer(): Organizer {
       bytes: items.reduce((sum, path) => sum + bytesOf(path), 0),
       free: to.startsWith("D:") ? 600 * 1024 ** 3 : 64 * 1024 ** 3,
     }),
+    // A made-up picture for photos and videos, a sky over a field.
+    orgThumb: async (path) => {
+      const entry = files.get(path);
+      if (!entry || (entry.kind !== 0 && entry.kind !== 1) || path.endsWith(".heic")) return new ArrayBuffer(0);
+      const [width, height] = [64, 48];
+      const buffer = new ArrayBuffer(8 + width * height * 4);
+      const view = new DataView(buffer);
+      view.setUint32(0, width, true);
+      view.setUint32(4, height, true);
+      const pixels = new Uint8Array(buffer, 8);
+      const hue = [...path].reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 60;
+      for (let y = 0; y < height; y += 1)
+        for (let x = 0; x < width; x += 1) {
+          const at = (y * width + x) * 4;
+          const sky = y < height * 0.6;
+          pixels.set(sky ? [90 + hue, 150 + y, 230, 255] : [70 + hue, 140 - (y - 29) * 2, 60, 255], at);
+        }
+      return buffer;
+    },
     orgCarry: async (items, to, copy) => {
       if (running) throw "busy";
       const job = { stop: false };

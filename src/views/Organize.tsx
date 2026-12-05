@@ -7,6 +7,8 @@ import { count, day, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
+import { QUICK_LIMIT, quickFolders, setQuickFolders } from "../settings";
+import { thumbnail } from "../thumbs";
 import { KIND_COLORS } from "./Treemap";
 
 type Sort = "kind" | "date" | "name" | "size";
@@ -44,6 +46,30 @@ const REASONS: Record<string, TextKey> = {
   busy: "refBusy",
   failed: "refFailed",
 };
+
+/** A file icon, or for a picture or video in the icon view its thumbnail once Windows gives one. */
+function FileIcon({ item, extension, thumbs }: { item: OrgItem; extension: string; thumbs: boolean }) {
+  const [picture, setPicture] = useState<string | null>(null);
+  const wanted = thumbs && (item.kind === 0 || item.kind === 1);
+  useEffect(() => {
+    setPicture(null);
+    if (!wanted) return;
+    let active = true;
+    void thumbnail(item.path, item.modified).then((found) => active && setPicture(found));
+    return () => {
+      active = false;
+    };
+  }, [wanted, item.path, item.modified]);
+  if (picture) return <img className="thumb" src={picture} alt="" draggable={false} />;
+  return (
+    <i className="sheet" style={{ ["--kind" as string]: KIND_COLORS[item.kind] }}>
+      {extension && <b>{extension}</b>}
+    </i>
+  );
+}
+
+/** Where folders are dropped to add them to quick move. */
+const QUICK = "::quick";
 
 /** The drive of a path, as `c:`; paths on different drives are moved by copying. */
 const driveOf = (path: string) => path.slice(0, 2).toLowerCase();
@@ -135,11 +161,18 @@ export function Organize({ visible, backRef, openRef }: Props) {
   const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
   const [tree, setTree] = useState<Record<string, OrgItem[]>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
+  // Folders reached with the keys 1 to 9.
+  const [quick, setQuickState] = useState<string[]>(quickFolders);
+  const setQuick = (paths: string[]) => {
+    setQuickState(paths);
+    setQuickFolders(paths);
+  };
+  const addQuick = (paths: string[]) => setQuick([...now.current.quick, ...paths.filter((path) => !now.current.quick.includes(path))].slice(0, QUICK_LIMIT));
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   // The latest state, for handlers that are registered once.
-  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying });
-  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying };
+  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, quick });
+  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, quick };
   const press = useRef<{ x: number; y: number; item: OrgItem; pane: 0 | 1 } | null>(null);
   // The path whose name is being edited; cleared the moment the edit ends.
   const editing = useRef<string | null>(null);
@@ -496,10 +529,14 @@ export function Organize({ visible, backRef, openRef }: Props) {
         { icon: "check", label: t("paste"), disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
         { icon: "set", label: t("rename"), disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
         "line",
+        ...(item.dir ? [{ icon: "star" as const, label: t("addQuick"), disabled: now.current.quick.includes(item.path) || now.current.quick.length >= QUICK_LIMIT, run: () => addQuick([item.path]) }] : []),
         { icon: "open", label: t("protectFolder"), disabled: item.locked || (!item.dir && here.closed), run: () => void protectFolder(item.dir ? item.path : here.path).catch(() => {}) },
       ],
     });
   };
+
+  /** The folders shown in either pane. */
+  const folderPaths = () => new Set(now.current.panes.flatMap((pane) => pane.list?.items.filter((item) => item.dir).map((item) => item.path) ?? []));
 
   // Dragging inside the window, with pointer events.
   useEffect(() => {
@@ -508,6 +545,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       const element = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-drop]");
       const path = element?.dataset.drop;
       if (!element || !path || element.dataset.closed === "1") return null;
+      if (path === QUICK) return items.some((item) => folderPaths().has(item)) ? QUICK : null;
       if (items.some((item) => item === path || path.startsWith(`${item}\\`))) return null;
       if (items.every((item) => parentOf(item) === path)) return null;
       return path;
@@ -545,7 +583,8 @@ export function Organize({ visible, backRef, openRef }: Props) {
       // Judged again where the button is released: the view may have
       // scrolled under the pointer since it last moved.
       const over = current && target(event.clientX, event.clientY, current.items);
-      if (current && over) void move(current.items, over);
+      if (current && over === QUICK) addQuick(current.items.filter((item) => folderPaths().has(item)));
+      else if (current && over) void move(current.items, over);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape" && (now.current.drag || press.current)) stop();
@@ -580,7 +619,14 @@ export function Organize({ visible, backRef, openRef }: Props) {
       }
       const current = state.panes[state.active];
       const key = event.key.toLowerCase();
-      if (event.key === "F2") startRename();
+      const digit = !event.ctrlKey && !event.altKey && !event.metaKey && /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
+      if (digit > 0) {
+        // The selection goes to the folder of that key; to another drive after a confirmation.
+        const to = state.quick[digit - 1];
+        const chosen = current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked).map((item) => item.path) ?? [];
+        if (!to || chosen.length === 0 || state.carrying) return;
+        void move(chosen, to);
+      } else if (event.key === "F2") startRename();
       else if (event.ctrlKey && event.shiftKey && key === "n") void newFolder();
       else if (event.ctrlKey && key === "a") patch(state.active, (pane) => ({ ...pane, selected: pane.list?.items.map((item) => item.path) ?? [] }));
       else if (event.ctrlKey && key === "x") setCut(current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked) ?? []);
@@ -717,9 +763,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
                 {item.dir ? (
                   <i className="fold" />
                 ) : (
-                  <i className="sheet" style={{ ["--kind" as string]: KIND_COLORS[item.kind] }}>
-                    {extension && <b>{extension}</b>}
-                  </i>
+                  <FileIcon item={item} extension={extension} thumbs={layout === "icons"} />
                 )}
                 {edited ? (
                   <input
@@ -847,6 +891,33 @@ export function Organize({ visible, backRef, openRef }: Props) {
                 <span>{t(PLACE_NAMES[place.key] ?? "folders")}</span>
               </div>
             ))}
+            <div className={`tgrp${drag?.over === QUICK ? " drop" : ""}`} data-drop={QUICK} data-closed="0">
+              {t("quickMove")}
+            </div>
+            {quick.map((path, index) => (
+              <div
+                key={path}
+                className={`tnode quick${pane.list?.path === path ? " on" : ""}${drag?.over === path ? " drop" : ""}`}
+                data-drop={path}
+                data-closed="0"
+                title={path}
+                onClick={() => void show(active, path)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  setMenu({
+                    x: event.clientX,
+                    y: event.clientY,
+                    items: [
+                      { icon: "play", label: t("open"), run: () => void show(now.current.active, path) },
+                      { icon: "x", label: t("removeQuick"), run: () => setQuick(now.current.quick.filter((other) => other !== path)) },
+                    ],
+                  });
+                }}
+              >
+                <b className="qn num">{index + 1}</b>
+                <span>{path}</span>
+              </div>
+            ))}
             <div className="tgrp">{t("thisPc")}</div>
             {drives.map((place) => branch(place.path, `${place.label || t("localDisk")} (${place.path.replace(/\\$/, "")})`, false, 0))}
           </div>
@@ -901,11 +972,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       {drag && (
         <div className={`dragchip${drag.over ? " ok" : ""}`} style={{ left: drag.x + 14, top: drag.y + 12 }}>
           <b className="num">{count(drag.items.length)}</b>
-          {drag.over && (
-            <span>
-              {nameOf(drag.over)} · {t("moved")}
-            </span>
-          )}
+          {drag.over && <span>{drag.over === QUICK ? t("addQuick") : `${nameOf(drag.over)} · ${t("moved")}`}</span>}
         </div>
       )}
 

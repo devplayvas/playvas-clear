@@ -463,6 +463,33 @@ pub fn org_summary(organizer: State<'_, OrganizeState>) -> Result<SummaryDto, St
     Ok(summary(&*organizer.journal.lock().map_err(|e| e.to_string())?))
 }
 
+/// The thumbnail of a picture or video of a local drive, as File Explorer
+/// shows it: width and height as two little-endian 32-bit numbers, then the
+/// pixels in red, green, blue, alpha. Empty if there is none.
+#[tauri::command]
+pub async fn org_thumb(path: String, size: u32) -> tauri::ipc::Response {
+    let made = tauri::async_runtime::spawn_blocking(move || {
+        let path = PathBuf::from(path);
+        let local = matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)));
+        let kind = Kind::of_name(path.file_name()?);
+        if !local || !path.is_absolute() || !matches!(kind, Kind::Image | Kind::Video) {
+            return None;
+        }
+        playvas_clear_core::thumb::thumbnail(&path, size)
+    })
+    .await
+    .ok()
+    .flatten();
+    let bytes = made.map_or_else(Vec::new, |thumb| {
+        let mut bytes = Vec::with_capacity(8 + thumb.rgba.len());
+        bytes.extend_from_slice(&thumb.width.to_le_bytes());
+        bytes.extend_from_slice(&thumb.height.to_le_bytes());
+        bytes.extend_from_slice(&thumb.rgba);
+        bytes
+    });
+    tauri::ipc::Response::new(bytes)
+}
+
 /// Kinds of files that are shown, not run, when they are opened.
 const VIEWABLE: [&str; 44] = [
     "jpg", "jpeg", "png", "gif", "bmp", "webp", "heic", "tif", "tiff", "mp4", "mkv", "avi", "mov", "wmv", "webm", "m4v", "mp3", "wav", "flac", "m4a", "ogg", "aac", "wma", "pdf", "txt", "md", "csv", "rtf", "doc",

@@ -210,6 +210,41 @@ describe("copying and moving to another drive", () => {
   });
 });
 
+describe("quick move", () => {
+  it("adds a folder with the menu, keeps it, and moves the selection there with its key", async () => {
+    localStorage.clear();
+    const moves: { items: string[]; to: string }[] = [];
+    organizeBackend(moves);
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    const [left] = document.querySelectorAll(".oitems");
+    // Only folders can be added.
+    await menuOn(left.querySelector('[data-path$="a.mp4"]')!);
+    expect(labels()).not.toContain(t("addQuick"));
+    fireEvent.keyDown(window, { key: "Escape" });
+    await menuOn(left.querySelector('[data-path$="photos"]')!);
+    await choose(t("addQuick"));
+    expect(JSON.parse(localStorage.getItem("playvas-clear.quick")!)).toEqual([`${DOWNLOADS}\\photos`]);
+    expect(document.querySelector(".tnode.quick")!.textContent).toBe(`1${DOWNLOADS}\\photos`);
+    await menuOn(left.querySelector('[data-path$="photos"]')!);
+    expect(labels()).toContain(`${t("addQuick")} (off)`);
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    fireEvent.click(left.querySelector('[data-path$="b.mp4"]')!);
+    fireEvent.keyDown(window, { key: "2" });
+    await settle();
+    expect(moves).toEqual([]);
+    fireEvent.keyDown(window, { key: "1" });
+    await settle();
+    expect(moves).toEqual([{ items: [`${DOWNLOADS}\\b.mp4`], to: `${DOWNLOADS}\\photos` }]);
+
+    await menuOn(document.querySelector(".tnode.quick")!);
+    await choose(t("removeQuick"));
+    expect(document.querySelector(".tnode.quick")).toBeNull();
+    expect(localStorage.getItem("playvas-clear.quick")).toBe("[]");
+  });
+});
+
 describe("the history menu", () => {
   const base = { cancelled: false, removed_files: 0, removed_bytes: 0, items: [] };
   const moved = { ...base, id: "m", source: "organize", finished_at: 2, moves: 1, folders: 0, revert: { open: 1, restored: 0, given_up: 0 }, items: [{ rule: "organize", name_ko: "", name_en: "", method: "recycle", removed_files: 0, removed_bytes: 0, missing: 0, changed: 0, refused: 0, failed: 0, skipped_running: false, messages: [], paths: ["D:\\gone\\a.mp4"] }] };

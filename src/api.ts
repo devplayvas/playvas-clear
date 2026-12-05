@@ -564,6 +564,8 @@ export interface Backend {
   /** Opens a file with its associated program; programs are not started. */
   orgOpen(path: string): Promise<void>;
   orgMeasure(items: string[], to: string): Promise<OrgMeasure>;
+  /** The thumbnail of a picture or video: width and height as little-endian 32-bit numbers, then RGBA pixels; empty if there is none. */
+  orgThumb(path: string, size: number): Promise<ArrayBuffer>;
   /** Copies entries into `to`, or with `copy` false moves them there from another drive; reports with the two events below. */
   orgCarry(items: string[], to: string, copy: boolean): Promise<void>;
   orgCancel(): Promise<void>;
@@ -638,6 +640,7 @@ async function tauriBackend(): Promise<Backend> {
     orgOpen: (path) => invoke("org_open", { path }),
     exportCsv: (name, text) => invoke("export_csv", { name, text }),
     orgMeasure: (items, to) => invoke("org_measure", { items, to }),
+    orgThumb: (path, size) => invoke("org_thumb", { path, size }),
     orgCarry: (items, to, copy) => invoke("org_carry", { items, to, copy }),
     orgCancel: () => invoke("org_cancel"),
     onOrgProgress: (handler) => listen<OrgProgress>("org-progress", (event) => handler(event.payload)),
