@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { backend, protectFolder } from "../api";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
-import type { OrgItem, OrgList, OrgPlace, OrgRefused, OrgSummary } from "../api";
+import type { OrgItem, OrgList, OrgPlace, OrgProgress, OrgRefused, OrgSummary } from "../api";
 import { count, day, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -37,8 +37,16 @@ const REASONS: Record<string, TextKey> = {
   invalidName: "refInvalidName",
   notEmpty: "refNotEmpty",
   changed: "refChanged",
+  link: "refLink",
+  unverified: "refUnverified",
+  noSpace: "refNoSpace",
+  cancelled: "refCancelled",
+  busy: "refBusy",
   failed: "refFailed",
 };
+
+/** The drive of a path, as `c:`; paths on different drives are moved by copying. */
+const driveOf = (path: string) => path.slice(0, 2).toLowerCase();
 const SORTS: [Sort, TextKey][] = [
   ["kind", "sortKind"],
   ["date", "sortDate"],
@@ -59,7 +67,8 @@ type Ask =
   | { type: "failed"; items: OrgRefused[] }
   | { type: "bulk"; items: string[]; to: string }
   | { type: "conflict"; items: string[]; to: string; step: number }
-  | { type: "extension"; path: string; name: string; from: string; to: string };
+  | { type: "extension"; path: string; name: string; from: string; to: string }
+  | { type: "transfer"; items: { path: string; bytes: number; files: number; dir: boolean }[]; to: string; free: number | null };
 
 interface Drag {
   items: string[];
@@ -114,21 +123,23 @@ export function Organize({ visible, backRef, openRef }: Props) {
   const [two, setTwo] = useState(true);
   const [sort, setSort] = useState<Sort>("kind");
   const [layout, setLayout] = useState<Layout>("icons");
-  // What was cut, and whether a folder is among it.
-  const [cut, setCutState] = useState<{ paths: string[]; folders: boolean }>({ paths: [], folders: false });
-  const setCut = (items: OrgItem[]) => setCutState({ paths: items.map((item) => item.path), folders: items.some((item) => item.dir) });
+  // What was cut or copied, and whether a folder is among it.
+  const [cut, setCutState] = useState<{ paths: string[]; folders: boolean; copy: boolean }>({ paths: [], folders: false, copy: false });
+  const setCut = (items: OrgItem[], copy = false) => setCutState({ paths: items.map((item) => item.path), folders: items.some((item) => item.dir), copy });
+  // The copy or move to another drive under way.
+  const [carrying, setCarrying] = useState<(OrgProgress & { copy: boolean; to: string }) | null>(null);
   const [renaming, setRenaming] = useState<{ pane: 0 | 1; path: string; value: string } | null>(null);
   const [addressing, setAddressing] = useState<{ pane: 0 | 1; value: string } | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, steps: 0 });
+  const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
   const [tree, setTree] = useState<Record<string, OrgItem[]>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   // The latest state, for handlers that are registered once.
-  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two });
-  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two };
+  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying });
+  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying };
   const press = useRef<{ x: number; y: number; item: OrgItem; pane: 0 | 1 } | null>(null);
   // The path whose name is being edited; cleared the moment the edit ends.
   const editing = useRef<string | null>(null);
@@ -220,6 +231,35 @@ export function Organize({ visible, backRef, openRef }: Props) {
       else wanted.current = { folder, pick };
     };
 
+  // How a copy or a move to another drive goes, and how it ended.
+  useEffect(() => {
+    let active = true;
+    const stops: (() => void)[] = [];
+    void backend.then(async (api) => {
+      const progress = await api.onOrgProgress((event) => setCarrying((current) => (current ? { ...current, ...event } : current)));
+      const done = await api.onOrgDone((event) => {
+        setCarrying(null);
+        setSummary(event.summary);
+        if (!event.copy) setCut([]);
+        const target = now.current.panes.findIndex((pane) => event.moved.length > 0 && pane.list?.path === parentOf(event.moved[0]));
+        void refresh(target >= 0 ? { pane: target as 0 | 1, paths: event.moved } : undefined);
+        const said = reasons(event.refused);
+        say([event.cancelled ? t("refCancelled") : "", said].filter(Boolean).join(" · "));
+      });
+      if (active) stops.push(progress, done);
+      else {
+        progress();
+        done();
+      }
+    });
+    return () => {
+      active = false;
+      stops.forEach((stop) => stop());
+    };
+    // `refresh` and `say` keep their identity; the latest state is read through `now`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   // First visit: the personal folders, and two of them side by side.
   const started = useRef(false);
   useEffect(() => {
@@ -246,23 +286,63 @@ export function Organize({ visible, backRef, openRef }: Props) {
 
   const report = (refused: OrgRefused[]) => say(reasons(refused));
 
+  /** Asks before entries go to another drive, with what each holds and the space there. */
+  const askTransfer = async (items: string[], to: string) => {
+    const api = await backend;
+    const measured = await Promise.all(items.map((path) => api.orgMeasure([path], to).catch(() => null)));
+    const dirs = new Set(now.current.panes.flatMap((pane) => pane.list?.items.filter((item) => item.dir).map((item) => item.path) ?? []));
+    setAsk({
+      type: "transfer",
+      items: items.map((path, index) => ({ path, bytes: measured[index]?.bytes ?? 0, files: measured[index]?.files ?? 0, dir: dirs.has(path) })),
+      to,
+      free: measured.find((one) => one)?.free ?? null,
+    });
+  };
+
+  /** Starts a copy, or a move to another drive; the outcome arrives with `onOrgDone`. */
+  const carry = async (items: string[], to: string, copy: boolean) => {
+    const api = await backend;
+    setCarrying({ copy, to, done: 0, total: 0, index: 0, count: items.length });
+    try {
+      await api.orgCarry(items, to, copy);
+    } catch (reason) {
+      setCarrying(null);
+      say(t(REASONS[String(reason)] ?? "refFailed"));
+    }
+  };
+
   const move = useCallback(
     async (items: string[], to: string, confirmed = false, withFolders = false) => {
       const sources = items.filter((path) => parentOf(path) !== to && path !== to);
       if (sources.length === 0) return;
+      // To another drive: copied, compared, and the originals to the Recycle Bin, after a confirmation of its own.
+      const far = sources.filter((path) => driveOf(path) !== driveOf(to));
+      if (far.length > 0) {
+        void askTransfer(far, to);
+        if (far.length === sources.length) return;
+      }
+      const near = sources.filter((path) => !far.includes(path));
+      if (near.length !== sources.length) return void move(near, to, confirmed, withFolders);
       const folders = withFolders || now.current.panes.some((pane) => pane.list?.items.some((item) => item.dir && sources.includes(item.path)));
       if (!confirmed && (sources.length > BULK_LIMIT || folders)) {
         setAsk({ type: "bulk", items: sources, to });
         return;
       }
       const api = await backend;
-      const result = await api.orgMove(sources, to, false, null);
+      const result = await api.orgMove(sources, to, false, null).catch((reason) => {
+        say(t(REASONS[String(reason)] ?? "refFailed"));
+        return null;
+      });
+      if (!result) return;
       setSummary(result.summary);
       setCut([]);
       const target = now.current.panes.findIndex((pane) => pane.list?.path === to);
       await refresh(target >= 0 ? { pane: target as 0 | 1, paths: result.moved } : undefined);
+      // A folder that is another drive mounted below this one.
+      const other = result.refused.filter((item) => item.reason === "otherVolume").map((item) => item.path);
       if (result.conflicts.length > 0) setAsk({ type: "conflict", items: result.conflicts, to, step: result.step });
-      report(result.refused);
+      else if (other.length > 0) void askTransfer(other, to);
+      report(result.refused.filter((item) => item.reason !== "otherVolume"));
     },
     // `report` only reads stable setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -336,9 +416,16 @@ export function Organize({ visible, backRef, openRef }: Props) {
     const chosen = (current.list?.items ?? []).filter((item) => current.selected.includes(item.path) && !item.locked);
     if (chosen.length === 1) beginRename(now.current.active, chosen[0].path, chosen[0].name);
   };
+  /** Puts what was cut or copied into `to`. */
+  const pasteTo = (to: string) => {
+    const clip = now.current.cut;
+    if (clip.paths.length === 0 || now.current.carrying) return;
+    if (clip.copy) void carry(clip.paths, to, true);
+    else void move(clip.paths, to, false, clip.folders);
+  };
   const paste = () => {
     const to = now.current.panes[now.current.active].list;
-    if (to && !to.closed && now.current.cut.paths.length > 0) void move(now.current.cut.paths, to.path, false, now.current.cut.folders);
+    if (to && !to.closed) pasteTo(to.path);
   };
   const back = (index: 0 | 1) => {
     const trail = now.current.panes[index].history;
@@ -379,7 +466,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
     const here = state.list;
     if (!here) return;
     const canPaste = now.current.cut.paths.length > 0 && !here.closed;
-    const pasteInto = (to: string) => void move(now.current.cut.paths, to, false, now.current.cut.folders);
+    const pasteInto = pasteTo;
     if (!item) {
       setMenu({
         x: event.clientX,
@@ -405,6 +492,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
         { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(item.path).catch(() => {}) },
         "line",
         { icon: "x", label: t("cut"), disabled: movable.length === 0, run: () => setCut(movable) },
+        { icon: "dup", label: t("copy"), disabled: movable.length === 0, run: () => setCut(movable, true) },
         { icon: "check", label: t("paste"), disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
         { icon: "set", label: t("rename"), disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
         "line",
@@ -496,6 +584,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       else if (event.ctrlKey && event.shiftKey && key === "n") void newFolder();
       else if (event.ctrlKey && key === "a") patch(state.active, (pane) => ({ ...pane, selected: pane.list?.items.map((item) => item.path) ?? [] }));
       else if (event.ctrlKey && key === "x") setCut(current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked) ?? []);
+      else if (event.ctrlKey && key === "c") setCut(current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked) ?? [], true);
       else if (event.ctrlKey && key === "v") paste();
       else if (event.ctrlKey && key === "z") void undo(false);
       else if (event.key === "Backspace" && current.list?.parent) void show(state.active, current.list.parent);
@@ -614,7 +703,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
             return (
               <div
                 key={item.path}
-                className={`oit${state.selected.includes(item.path) ? " on" : ""}${item.locked ? " locked" : ""}${cut.paths.includes(item.path) ? " cut" : ""}${drag?.over === item.path ? " drop" : ""}`}
+                className={`oit${state.selected.includes(item.path) ? " on" : ""}${item.locked ? " locked" : ""}${!cut.copy && cut.paths.includes(item.path) ? " cut" : ""}${drag?.over === item.path ? " drop" : ""}`}
                 data-path={item.path}
                 {...(item.dir ? { "data-drop": item.path, "data-closed": item.closed ? "1" : "0" } : {})}
                 title={item.name}
@@ -701,7 +790,10 @@ export function Organize({ visible, backRef, openRef }: Props) {
           <button className="btn" disabled={movable.length === 0} onClick={() => setCut(movable)}>
             {t("cut")}
           </button>
-          <button className="btn" disabled={cut.paths.length === 0 || !pane.list || pane.list.closed} onClick={paste}>
+          <button className="btn" disabled={movable.length === 0} onClick={() => setCut(movable, true)}>
+            {t("copy")}
+          </button>
+          <button className="btn" disabled={cut.paths.length === 0 || !pane.list || pane.list.closed || carrying !== null} onClick={paste}>
             {t("paste")}
             {cut.paths.length > 0 && <i className="num">{count(cut.paths.length)}</i>}
           </button>
@@ -761,6 +853,22 @@ export function Organize({ visible, backRef, openRef }: Props) {
           {renderPane(0)}
           {two && renderPane(1)}
         </div>
+        {carrying ? (
+          <div className="card orgfoot carry">
+            <b title={carrying.to}>{carrying.to}</b>
+            <span className="sub">{t(carrying.copy ? "copying" : "moving")}</span>
+            <span className="sub num">
+              {count(Math.min(carrying.index + 1, carrying.count))} / {count(carrying.count)} · {size(carrying.done)} / {size(carrying.total)}
+            </span>
+            <div className="bar">
+              <i style={{ width: `${carrying.total > 0 ? Math.min(100, (carrying.done / carrying.total) * 100) : 0}%` }} />
+            </div>
+            <span className="sp" />
+            <button className="btn" onClick={() => void backend.then((api) => api.orgCancel())}>
+              {t("cancel")}
+            </button>
+          </div>
+        ) : (
         <div className="card orgfoot">
           <span className="sub">{t("session")}</span>
           <span className="tag p num">
@@ -772,6 +880,11 @@ export function Organize({ visible, backRef, openRef }: Props) {
           <span className="tag p num">
             {t("newFolder")} {count(summary.folders)}
           </span>
+          {summary.copies > 0 && (
+            <span className="tag p num">
+              {t("copied")} {count(summary.copies)}
+            </span>
+          )}
           {notice && <span className="notice">{notice}</span>}
           <span className="sp" />
           <button className="btn" disabled={summary.steps === 0} onClick={() => void undo(false)}>
@@ -782,6 +895,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
             {t("undoAll")}
           </button>
         </div>
+        )}
       </div>
 
       {drag && (
@@ -797,7 +911,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
 
       {ask && (
         <div className="veil" onClick={() => setAsk(null)}>
-          <div className="card ask" onClick={(event) => event.stopPropagation()}>
+          <div className={`card ask${ask.type === "transfer" ? " wide" : ""}`} onClick={(event) => event.stopPropagation()}>
             {ask.type === "failed" && (
               <>
                 <h2 className="num">
@@ -904,6 +1018,76 @@ export function Organize({ visible, backRef, openRef }: Props) {
                     }}
                   >
                     {t("change")}
+                  </button>
+                </div>
+              </>
+            )}
+            {ask.type === "transfer" && (
+              <>
+                <h2>{t("transferTitle")}</h2>
+                <div className="askrow path num">
+                  <i className="fold small" />
+                  <span title={parentOf(ask.items[0].path)}>{parentOf(ask.items[0].path)}</span>
+                  <span className="sub">→</span>
+                  <i className="fold small" />
+                  <b title={ask.to}>{ask.to}</b>
+                </div>
+                <div className="figures">
+                  <div>
+                    <b className="num">{count(ask.items.length)}</b>
+                    <span className="sub">{t("items")}</span>
+                  </div>
+                  <div>
+                    <b className="num">{size(ask.items.reduce((sum, item) => sum + item.bytes, 0))}</b>
+                    <span className="sub">{t("size")}</span>
+                  </div>
+                  {ask.free !== null && (
+                    <div className={ask.free < ask.items.reduce((sum, item) => sum + item.bytes, 0) ? "short" : ""}>
+                      <b className="num">{size(ask.free)}</b>
+                      <span className="sub">
+                        {ask.to.slice(0, 2).toUpperCase()} {t("free")}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <div className="planhead">
+                  <span>{t("items")}</span>
+                  <span>{t("original")}</span>
+                  <span className="r">{t("size")}</span>
+                </div>
+                <div className="planrows">
+                  {ask.items.map((item) => (
+                    <div key={item.path} className="planrow">
+                      <div className="who">
+                        <b title={item.path}>{nameOf(item.path)}</b>
+                        {item.dir && (
+                          <span className="sub num">
+                            {t("folders")} · {t("files")} {count(item.files)}
+                          </span>
+                        )}
+                      </div>
+                      <span className="tag safe">{t("methodRecycle")}</span>
+                      <b className="num r">{size(item.bytes)}</b>
+                    </div>
+                  ))}
+                </div>
+                <div className="askbtns">
+                  <button className="btn" autoFocus onClick={() => setAsk(null)}>
+                    {t("cancel")}
+                  </button>
+                  <button
+                    className="btn pri"
+                    disabled={ask.free !== null && ask.free < ask.items.reduce((sum, item) => sum + item.bytes, 0)}
+                    onClick={() => {
+                      setAsk(null);
+                      void carry(
+                        ask.items.map((item) => item.path),
+                        ask.to,
+                        false,
+                      );
+                    }}
+                  >
+                    {t("moveCount").replace("{n}", count(ask.items.length))}
                   </button>
                 </div>
               </>

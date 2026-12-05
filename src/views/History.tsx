@@ -63,6 +63,7 @@ function details(entry: HistoryEntry): string {
         [entry.moves ?? 0, t("moved")],
         [entry.renames ?? 0, t("renamed")],
         [entry.folders ?? 0, t("newFolder")],
+        [entry.copies ?? 0, t("copied")],
       ]
         .filter(([value]) => Number(value) > 0)
         .map(([value, name]) => `${name} ${count(Number(value))}`)

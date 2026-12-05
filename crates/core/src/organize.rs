@@ -1,9 +1,11 @@
 //! File management for the folder organizer: listing a directory, moving,
-//! renaming, creating folders, and undoing all of it.
+//! renaming, creating folders, and undoing all of it. Copying, and moving to
+//! another drive, are in [`crate::transfer`].
 //!
 //! Nothing here acts on its own; every function carries out one explicit
-//! request. No operation ever replaces an existing entry, and none removes
-//! anything except an empty folder that this module created itself.
+//! request. No operation ever replaces an existing entry. Nothing is removed
+//! except an empty folder that this module created itself; taking back a
+//! copy sends the copy to the Recycle Bin.
 
 use std::ffi::OsString;
 use std::io;
@@ -13,7 +15,7 @@ use std::time::SystemTime;
 use crate::kind::Kind;
 use crate::scan::display_path;
 use crate::protect::{Guard, Reason};
-use crate::recycle::is_unsafe_windows_name;
+use crate::recycle::{self, Sent, is_unsafe_windows_name};
 
 /// Why a request was not carried out.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -43,6 +45,14 @@ pub enum Refusal {
     NotEmpty,
     /// The entry has changed since it was moved.
     Changed,
+    /// A link, or a folder holding links, which is not copied to another drive.
+    Link,
+    /// The copy does not hold what the original holds; nothing was kept of it.
+    Unverified,
+    /// The destination drive has not enough free space.
+    NoSpace,
+    /// Stopped on request; nothing was kept of the entry under way.
+    Cancelled,
     /// The operating system refused; the text is its message.
     Failed(String),
 }
@@ -78,7 +88,7 @@ pub struct Item {
 /// Whether a request is refused because of the protected list alone.
 /// Folders synchronized with cloud storage are not locked: entries may be
 /// rearranged inside them.
-fn locked(verdict: Result<(), Reason>) -> Option<Reason> {
+pub(crate) fn locked(verdict: Result<(), Reason>) -> Option<Reason> {
     match verdict {
         Ok(()) | Err(Reason::CloudSync) => None,
         Err(reason) => Some(reason),
@@ -128,14 +138,14 @@ fn is_hidden(name: &std::ffi::OsStr, _: &std::fs::Metadata) -> bool {
 }
 
 #[cfg(windows)]
-fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_reparse_point(metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const REPARSE_POINT: u32 = 0x400;
     metadata.file_attributes() & REPARSE_POINT != 0
 }
 
 #[cfg(not(windows))]
-fn is_reparse_point(_: &std::fs::Metadata) -> bool {
+pub(crate) fn is_reparse_point(_: &std::fs::Metadata) -> bool {
     false
 }
 
@@ -196,7 +206,7 @@ fn move_no_replace(from: &Path, to: &Path) -> Result<(), Refusal> {
 }
 
 /// `name` with ` (n)` inserted before its extension; folders have none.
-fn numbered(name: &str, dir: bool, n: u32) -> String {
+pub(crate) fn numbered(name: &str, dir: bool, n: u32) -> String {
     match name.rsplit_once('.') {
         Some((stem, extension)) if !dir && !stem.is_empty() => format!("{stem} ({n}).{extension}"),
         _ => format!("{name} ({n})"),
@@ -204,7 +214,7 @@ fn numbered(name: &str, dir: bool, n: u32) -> String {
 }
 
 /// Path components, compared the way the file system compares them.
-fn folded(path: &Path) -> Vec<String> {
+pub(crate) fn folded(path: &Path) -> Vec<String> {
     path.components()
         .map(|part| {
             let text = part.as_os_str().to_string_lossy().into_owned();
@@ -240,7 +250,7 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
 /// What an entry looked like right after an operation, to tell later
 /// whether it still is the same entry with the same content.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Print {
+pub struct Print {
     identity: Option<(u64, u64)>,
     dir: bool,
     /// Size and time of a file; of a directory, the number of entries below
@@ -268,7 +278,7 @@ fn contents(dir: &Path, count: &mut u64, bytes: &mut u64) {
     }
 }
 
-fn print(path: &Path) -> Option<Print> {
+pub(crate) fn print(path: &Path) -> Option<Print> {
     let metadata = path.symlink_metadata().ok()?;
     let dir = metadata.is_dir() && !is_reparse_point(&metadata);
     let (mut amount, mut bytes) = (0, metadata.len());
@@ -313,6 +323,12 @@ fn locked_below(dir: &Path, guard: &Guard) -> Option<Reason> {
 
 /// Checks that `from` may go to `to` as far as the protected list is concerned.
 fn permit(from: &Path, to: &Path, guard: &Guard) -> Result<(), Refusal> {
+    permit_for(from, to, guard, false)
+}
+
+/// As [`permit`]; a copy (`copy`) may leave a synchronized folder, since the
+/// original stays in it.
+pub(crate) fn permit_for(from: &Path, to: &Path, guard: &Guard, copy: bool) -> Result<(), Refusal> {
     let source = guard.check_resolved(from);
     if let Some(reason) = locked(source) {
         return Err(Refusal::Protected(reason));
@@ -335,7 +351,7 @@ fn permit(from: &Path, to: &Path, guard: &Guard) -> Result<(), Refusal> {
     if let Some(reason) = locked(target) {
         return Err(Refusal::IntoProtected(reason));
     }
-    if source == Err(Reason::CloudSync) && target != Err(Reason::CloudSync) {
+    if !copy && source == Err(Reason::CloudSync) && target != Err(Reason::CloudSync) {
         return Err(Refusal::LeavesCloud);
     }
     Ok(())
@@ -416,6 +432,10 @@ pub enum Action {
     Move,
     Rename,
     NewFolder,
+    /// A copy was made; `from` is the original.
+    Copy,
+    /// Moved to another drive: copied, then the original sent to the Recycle Bin.
+    Transfer,
 }
 
 /// One operation, with what is needed to take it back, also later.
@@ -429,14 +449,22 @@ pub struct Record {
     pub to: PathBuf,
     /// What the entry looked like right after the operation.
     print: Option<Print>,
+    /// Of a move to another drive: the original as it was sent to the
+    /// Recycle Bin, and how to find it there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source: Option<Print>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sent: Option<Sent>,
 }
 
 /// Counts of what the journal holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Summary {
+    /// Moves, to another drive as well.
     pub moves: usize,
     pub renames: usize,
     pub folders: usize,
+    pub copies: usize,
     /// Number of steps that can be undone.
     pub steps: usize,
 }
@@ -477,8 +505,22 @@ impl Journal {
             from: from.to_path_buf(),
             to: to.to_path_buf(),
             print: print(to),
+            source: None,
+            sent: None,
         };
         self.records.push(record.clone());
+        record
+    }
+
+    /// Notes a move to another drive: `from` was copied to `to`, and the
+    /// original, which looked like `source`, was sent to the Recycle Bin.
+    pub fn record_transfer(&mut self, batch: u64, from: &Path, to: &Path, source: Print, sent: Sent) -> Record {
+        let mut record = self.record(batch, Action::Transfer, from, to);
+        record.source = Some(source);
+        record.sent = Some(sent);
+        if let Some(last) = self.records.last_mut() {
+            *last = record.clone();
+        }
         record
     }
 
@@ -487,9 +529,10 @@ impl Journal {
         let mut steps: Vec<u64> = self.records.iter().map(|record| record.batch).collect();
         steps.dedup();
         Summary {
-            moves: count(Action::Move),
+            moves: count(Action::Move) + count(Action::Transfer),
             renames: count(Action::Rename),
             folders: count(Action::NewFolder),
+            copies: count(Action::Copy),
             steps: steps.len(),
         }
     }
@@ -537,6 +580,9 @@ pub enum Whereabouts {
 
 /// Where the entry of a record is now, before it is taken back.
 pub fn whereabouts(record: &Record) -> Whereabouts {
+    if matches!(record.action, Action::Copy | Action::Transfer) {
+        return copy_whereabouts(record);
+    }
     let Some(now) = print(&record.to) else {
         let back = record.action == Action::NewFolder || (record.print.is_some() && print(&record.from) == record.print);
         return if back { Whereabouts::Back } else { Whereabouts::Gone };
@@ -545,6 +591,22 @@ pub fn whereabouts(record: &Record) -> Whereabouts {
         return Whereabouts::Changed;
     }
     if record.action != Action::NewFolder && std::fs::symlink_metadata(&record.from).is_ok() {
+        return Whereabouts::Occupied;
+    }
+    Whereabouts::AsLeft
+}
+
+/// Of a copy, or a move to another drive: a copy that is gone is taken back
+/// (or removed by the user, which leaves nothing to take back either).
+fn copy_whereabouts(record: &Record) -> Whereabouts {
+    let original_back = || record.source.is_some() && print(&record.from) == record.source;
+    let Some(now) = print(&record.to) else {
+        return if record.action == Action::Copy || original_back() { Whereabouts::Back } else { Whereabouts::Gone };
+    };
+    if record.print.as_ref().is_some_and(|then| *then != now) {
+        return Whereabouts::Changed;
+    }
+    if record.action == Action::Transfer && std::fs::symlink_metadata(&record.from).is_ok() && !original_back() {
         return Whereabouts::Occupied;
     }
     Whereabouts::AsLeft
@@ -559,7 +621,9 @@ pub fn follow(earlier: &mut Record, later: &Record) -> Option<bool> {
         let key = |path: &Path| if cfg!(windows) { display_path(path).to_lowercase() } else { display_path(path) };
         key(one) == key(other)
     };
-    if earlier.action == Action::NewFolder || later.action == Action::NewFolder || !same(&earlier.to, &later.from) {
+    // A copy is taken back on its own: what came of it later is another step.
+    let apart = |action: Action| matches!(action, Action::NewFolder | Action::Copy | Action::Transfer);
+    if apart(earlier.action) || apart(later.action) || !same(&earlier.to, &later.from) {
         return None;
     }
     earlier.to = later.to.clone();
@@ -577,6 +641,9 @@ pub fn undo_record(record: &Record, guard: &Guard) -> Result<(), Refusal> {
 /// the entry is not what was moved or holds something else by now, it
 /// stays where it is.
 fn undo(record: &Record, guard: &Guard) -> Result<(), Refusal> {
+    if matches!(record.action, Action::Copy | Action::Transfer) {
+        return undo_copy(record, guard);
+    }
     let now = print(&record.to).ok_or(Refusal::Missing)?;
     if record.print.as_ref().is_some_and(|then| *then != now) {
         // Another entry of that name, or the same one with other content:
@@ -602,6 +669,39 @@ fn undo(record: &Record, guard: &Guard) -> Result<(), Refusal> {
         return Err(Refusal::IntoProtected(reason));
     }
     move_no_replace(&record.to, &record.from)
+}
+
+/// Takes back a copy by sending it to the Recycle Bin, if it is still as it
+/// was made. Of a move to another drive, the original is brought back from
+/// the Recycle Bin first, and the copy goes only once the original is back
+/// as it was: the user never ends up without either.
+fn undo_copy(record: &Record, guard: &Guard) -> Result<(), Refusal> {
+    let now = print(&record.to).ok_or(Refusal::Missing)?;
+    if record.print.as_ref().is_some_and(|then| *then != now) {
+        return Err(Refusal::Changed);
+    }
+    if let Some(reason) = locked(guard.check_resolved(&record.to)) {
+        return Err(Refusal::Protected(reason));
+    }
+    if record.action == Action::Transfer {
+        let (Some(source), Some(sent)) = (&record.source, &record.sent) else { return Err(Refusal::Missing) };
+        if std::fs::symlink_metadata(&record.from).is_err() {
+            if !record.from.parent().is_some_and(Path::is_dir) {
+                return Err(Refusal::NoDestination);
+            }
+            let restored = recycle::restore_sent(std::slice::from_ref(sent)).map_err(|error| Refusal::Failed(error.to_string()))?;
+            match restored.into_iter().next() {
+                Some(Ok(())) => {}
+                Some(Err(recycle::Whereabouts::Occupied)) => return Err(Refusal::Exists),
+                Some(Err(recycle::Whereabouts::Gone)) | None => return Err(Refusal::Missing),
+                Some(Err(_)) => return Err(Refusal::Failed("the original could not be told apart in the Recycle Bin".to_string())),
+            }
+        }
+        if print(&record.from).as_ref() != Some(source) {
+            return Err(if std::fs::symlink_metadata(&record.from).is_ok() { Refusal::Exists } else { Refusal::Missing });
+        }
+    }
+    recycle::send_one(&record.to).map(|_| ()).map_err(Refusal::Failed)
 }
 
 /// A personal folder Windows knows the location of.

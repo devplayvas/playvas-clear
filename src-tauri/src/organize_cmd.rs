@@ -2,21 +2,50 @@
 //! request of the user; nothing is ever replaced.
 
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use playvas_clear_core::drives as core_drives;
 use playvas_clear_core::kind::Kind;
 use playvas_clear_core::organize::{self, Action, Journal, OnConflict, Place, Refusal};
 use playvas_clear_core::revert::Step;
 use playvas_clear_core::scan::display_path;
+use playvas_clear_core::transfer::{self, Watch};
 use serde::Serialize;
-use tauri::State;
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{self, AppState};
 
 #[derive(Default)]
 pub struct OrganizeState {
     journal: Mutex<Journal>,
+    /// The copy or move to another drive under way, if any. Nothing else
+    /// is changed meanwhile, so that steps are taken back in order.
+    running: Mutex<Option<Arc<Carry>>>,
+}
+
+impl OrganizeState {
+    fn busy(&self) -> bool {
+        self.running.lock().map_or(true, |running| running.is_some())
+    }
+}
+
+/// How far a copy has come, and whether it is to stop.
+#[derive(Default)]
+pub struct Carry {
+    done: AtomicU64,
+    index: AtomicUsize,
+    stop: AtomicBool,
+}
+
+impl Watch for Carry {
+    fn advance(&self, bytes: u64) {
+        self.done.fetch_add(bytes, Ordering::Relaxed);
+    }
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
 }
 
 /// A short code for the user interface.
@@ -34,6 +63,10 @@ fn code(refusal: &Refusal) -> &'static str {
         Refusal::InvalidName => "invalidName",
         Refusal::NotEmpty => "notEmpty",
         Refusal::Changed => "changed",
+        Refusal::Link => "link",
+        Refusal::Unverified => "unverified",
+        Refusal::NoSpace => "noSpace",
+        Refusal::Cancelled => "cancelled",
         Refusal::Failed(_) => "failed",
     }
 }
@@ -155,11 +188,12 @@ pub fn org_list(state: State<'_, AppState>, path: String) -> Result<ListDto, Str
     })?
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct SummaryDto {
     moves: usize,
     renames: usize,
     folders: usize,
+    copies: usize,
     steps: usize,
 }
 
@@ -169,11 +203,12 @@ fn summary(journal: &Journal) -> SummaryDto {
         moves: summary.moves,
         renames: summary.renames,
         folders: summary.folders,
+        copies: summary.copies,
         steps: summary.steps,
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct RefusedDto {
     path: String,
     reason: &'static str,
@@ -197,6 +232,9 @@ pub struct MoveDto {
 /// conflict and stays. `step` adds to a step begun by an earlier call.
 #[tauri::command]
 pub fn org_move(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, to: String, keep_both: bool, step: Option<u64>) -> Result<MoveDto, String> {
+    if organizer.busy() {
+        return Err("busy".to_string());
+    }
     let dir = PathBuf::from(&to);
     let on_conflict = if keep_both { OnConflict::KeepBoth } else { OnConflict::Refuse };
     guarded(&state, |guard| {
@@ -238,6 +276,9 @@ pub struct DoneDto {
 
 #[tauri::command]
 pub fn org_rename(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, path: String, name: String) -> Result<DoneDto, String> {
+    if organizer.busy() {
+        return Err("busy".to_string());
+    }
     let from = PathBuf::from(&path);
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
@@ -251,6 +292,9 @@ pub fn org_rename(state: State<'_, AppState>, organizer: State<'_, OrganizeState
 
 #[tauri::command]
 pub fn org_new_folder(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, parent: String, name: String) -> Result<DoneDto, String> {
+    if organizer.busy() {
+        return Err("busy".to_string());
+    }
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let now = organize::new_folder(Path::new(&parent), name.trim(), guard).map_err(|refusal| code(&refusal).to_string())?;
@@ -271,6 +315,9 @@ pub struct UndoDto {
 /// Undoes the last step, or with `all` every step of this session.
 #[tauri::command]
 pub fn org_undo(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, all: bool) -> Result<UndoDto, String> {
+    if organizer.busy() {
+        return Err("busy".to_string());
+    }
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let report = if all { journal.undo_all(guard) } else { journal.undo_last(guard) };
@@ -280,6 +327,135 @@ pub fn org_undo(state: State<'_, AppState>, organizer: State<'_, OrganizeState>,
             summary: summary(&journal),
         })
     })?
+}
+
+#[derive(Serialize)]
+pub struct MeasureDto {
+    files: u64,
+    folders: u64,
+    bytes: u64,
+    /// Free space of the drive of the destination; `None` if it is not known.
+    free: Option<u64>,
+}
+
+/// The drive a path is on, by its root, as the list of drives names it.
+fn free_space(path: &Path) -> Option<u64> {
+    let key = |path: &Path| display_path(path).to_lowercase();
+    let target = key(path);
+    core_drives::list().into_iter().filter(|drive| target.starts_with(&key(&drive.root))).max_by_key(|drive| key(&drive.root).len()).map(|drive| drive.free_bytes)
+}
+
+/// What the entries hold, and the free space where they would go: for the
+/// confirmation of a move to another drive.
+#[tauri::command]
+pub fn org_measure(items: Vec<String>, to: String) -> MeasureDto {
+    let found = transfer::measure(&items.iter().map(PathBuf::from).collect::<Vec<_>>());
+    MeasureDto { files: found.files, folders: found.folders, bytes: found.bytes, free: free_space(Path::new(&to)) }
+}
+
+#[derive(Serialize, Clone)]
+struct CarryProgress {
+    done: u64,
+    total: u64,
+    /// The entry under way, counted from 0, of `count`.
+    index: usize,
+    count: usize,
+}
+
+#[derive(Serialize, Clone)]
+struct CarryDone {
+    copy: bool,
+    /// Where the copies, or the moved entries, are now.
+    moved: Vec<String>,
+    refused: Vec<RefusedDto>,
+    cancelled: bool,
+    summary: SummaryDto,
+}
+
+/// Copies entries into `to`, or with `copy` false moves them there from
+/// another drive: each is copied, compared, and its original sent to the
+/// Recycle Bin. Runs on its own; reports with `org-progress` and, once,
+/// `org-done`. Nothing is replaced: a taken name gets a number.
+#[tauri::command]
+pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, to: String, copy: bool) -> Result<(), String> {
+    let advisor = commands::advisor(&state).ok_or_else(|| "failed".to_string())?;
+    let dir = PathBuf::from(&to);
+    let paths: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
+    let total = transfer::measure(&paths).bytes;
+    if !copy && free_space(&dir).is_some_and(|free| free < total) {
+        return Err("noSpace".to_string());
+    }
+    let carry = Arc::new(Carry::default());
+    {
+        let mut running = organizer.running.lock().map_err(|e| e.to_string())?;
+        if running.is_some() {
+            return Err("busy".to_string());
+        }
+        *running = Some(carry.clone());
+    }
+    let count = paths.len();
+    let finished = Arc::new(AtomicBool::new(false));
+    {
+        let (app, carry, finished) = (app.clone(), carry.clone(), finished.clone());
+        std::thread::spawn(move || {
+            while !finished.load(Ordering::Relaxed) {
+                let _ = app.emit("org-progress", CarryProgress { done: carry.done.load(Ordering::Relaxed), total, index: carry.index.load(Ordering::Relaxed), count });
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        });
+    }
+    std::thread::spawn(move || {
+        let organizer = app.state::<OrganizeState>();
+        let step = organizer.journal.lock().map(|mut journal| journal.begin()).unwrap_or(0);
+        let (mut moved, mut refused, mut kept, mut cancelled) = (Vec::new(), Vec::new(), Vec::new(), false);
+        for (index, from) in paths.iter().enumerate() {
+            carry.index.store(index, Ordering::Relaxed);
+            if carry.stopped() {
+                cancelled = true;
+                break;
+            }
+            let done = if copy {
+                transfer::copy_into(from, &dir, &advisor.guard, &*carry).map(|now| organizer.journal.lock().map(|mut journal| journal.record(step, Action::Copy, from, &now)))
+            } else {
+                transfer::transfer_into(from, &dir, &advisor.guard, &*carry).map(|done| organizer.journal.lock().map(|mut journal| journal.record_transfer(step, from, &done.to, done.source, done.sent)))
+            };
+            match done {
+                Ok(Ok(record)) => {
+                    moved.push(display_path(&record.to));
+                    kept.push(Step::Organized(record));
+                }
+                Ok(Err(_)) => {}
+                Err(Refusal::Cancelled) => {
+                    cancelled = true;
+                    break;
+                }
+                Err(Refusal::SamePlace) => {}
+                Err(refusal) => refused.push(RefusedDto { path: display_path(from), reason: code(&refusal) }),
+            }
+        }
+        if !kept.is_empty() {
+            let added = kept.len() as u64;
+            crate::revert_cmd::note("organize", kept, |entry| if copy { entry.copies += added } else { entry.moves += added });
+        }
+        let summary = organizer.journal.lock().map(|journal| summary(&journal)).unwrap_or(SummaryDto { moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
+        if let Ok(mut running) = organizer.running.lock() {
+            *running = None;
+        }
+        finished.store(true, Ordering::Relaxed);
+        let _ = app.emit("org-done", CarryDone { copy, moved, refused, cancelled, summary });
+    });
+    Ok(())
+}
+
+/// Stops the copy or move under way after the file being copied; what was
+/// done of that entry is taken away again.
+#[tauri::command]
+pub fn org_cancel(organizer: State<'_, OrganizeState>) {
+    if let Ok(running) = organizer.running.lock() {
+        if let Some(carry) = running.as_ref() {
+            carry.stop.store(true, Ordering::Relaxed);
+        }
+    }
 }
 
 #[tauri::command]

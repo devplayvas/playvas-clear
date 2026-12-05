@@ -134,6 +134,8 @@ pub struct RunResult {
     pub renames: u64,
     #[serde(default, skip_serializing_if = "is_zero")]
     pub folders: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub copies: u64,
     /// What can be taken back; filled in when the history is read.
     #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub revert: Option<revert::Summary>,
@@ -159,6 +161,7 @@ impl RunResult {
             moves: 0,
             renames: 0,
             folders: 0,
+            copies: 0,
             revert: None,
         }
     }

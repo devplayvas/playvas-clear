@@ -1,6 +1,6 @@
 // An in-memory file system standing in for the folder organizer of the
 // application core, used only in a plain browser during development.
-import type { Backend, OrgItem, OrgList, OrgRefused, OrgSummary } from "./api";
+import type { Backend, OrgCarried, OrgItem, OrgList, OrgProgress, OrgRefused, OrgSummary } from "./api";
 
 interface Entry {
   dir: boolean;
@@ -9,8 +9,11 @@ interface Entry {
   kind: number;
 }
 
-type Organizer = Pick<Backend, "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen">;
-type Done = { type: "move" | "rename" | "folder"; from: string; to: string; step: number };
+type Organizer = Pick<
+  Backend,
+  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgMeasure" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
+>;
+type Done = { type: "move" | "rename" | "folder" | "copy" | "transfer"; from: string; to: string; step: number };
 
 const KINDS: Record<string, number> = { mp4: 0, jpg: 1, png: 1, heic: 1, mp3: 2, pdf: 3, hwpx: 3, xlsx: 3, docx: 3, txt: 3, zip: 4, "7z": 4, exe: 5, msi: 5 };
 const parentOf = (path: string) => {
@@ -68,10 +71,23 @@ export function mockOrganizer(): Organizer {
     return join(parentOf(path), next);
   };
 
+  /** Copies an entry and everything below it. */
+  const duplicate = (from: string, to: string) => {
+    for (const path of [...files.keys()]) if (path === from || path.startsWith(`${from}\\`)) files.set(to + path.slice(from.length), { ...files.get(path)! });
+  };
+  const remove = (root: string) => {
+    for (const path of [...files.keys()]) if (path === root || path.startsWith(`${root}\\`)) files.delete(path);
+  };
+  const bytesOf = (root: string) => [...files.entries()].filter(([path]) => path === root || path.startsWith(`${root}\\`)).reduce((sum, [, entry]) => sum + entry.size, 0);
+  const progressHandlers: ((event: OrgProgress) => void)[] = [];
+  const doneHandlers: ((event: OrgCarried) => void)[] = [];
+  let running: { stop: boolean } | null = null;
+
   const done: Done[] = [];
   let steps = 0;
   const summary = (): OrgSummary => ({
-    moves: done.filter((entry) => entry.type === "move").length,
+    moves: done.filter((entry) => entry.type === "move" || entry.type === "transfer").length,
+    copies: done.filter((entry) => entry.type === "copy").length,
     renames: done.filter((entry) => entry.type === "rename").length,
     folders: done.filter((entry) => entry.type === "folder").length,
     steps: new Set(done.map((entry) => entry.step)).size,
@@ -143,7 +159,12 @@ export function mockOrganizer(): Organizer {
       const until = all ? -1 : last();
       while (done.length > 0 && (all || last() === until)) {
         const entry = done.pop()!;
-        if (entry.type === "folder") {
+        if (entry.type === "copy" || (entry.type === "transfer" && !files.has(entry.from))) {
+          if (entry.type === "transfer") duplicate(entry.to, entry.from);
+          remove(entry.to);
+          restored += 1;
+        } else if (entry.type === "transfer") failed.push({ path: entry.to, reason: "exists" });
+        else if (entry.type === "folder") {
           if (children(entry.to).length > 0) failed.push({ path: entry.to, reason: "notEmpty" });
           else {
             files.delete(entry.to);
@@ -159,5 +180,59 @@ export function mockOrganizer(): Organizer {
     },
     orgSummary: async () => summary(),
     orgOpen: async () => {},
+    orgMeasure: async (items, to) => ({
+      files: items.reduce((sum, path) => sum + [...files.entries()].filter(([key, entry]) => (key === path || key.startsWith(`${path}\\`)) && !entry.dir).length, 0),
+      folders: items.filter((path) => files.get(path)?.dir).length,
+      bytes: items.reduce((sum, path) => sum + bytesOf(path), 0),
+      free: to.startsWith("D:") ? 600 * 1024 ** 3 : 64 * 1024 ** 3,
+    }),
+    orgCarry: async (items, to, copy) => {
+      if (running) throw "busy";
+      const job = { stop: false };
+      running = job;
+      // Runs on its own, as in the application.
+      void (async () => {
+        const total = items.reduce((sum, path) => sum + bytesOf(path), 0);
+        const step = (steps += 1);
+        const moved: string[] = [];
+        const refused: OrgRefused[] = [];
+        // As slow as a real copy of a few gigabytes, so that the bar can be seen.
+        for (let index = 0; index < items.length; index += 1) {
+          const from = items[index];
+          for (let tick = 0; tick < 8 && !job.stop; tick += 1) {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            const before = items.slice(0, index).reduce((sum, path) => sum + bytesOf(path), 0);
+            progressHandlers.forEach((handler) => handler({ done: before + (bytesOf(from) * (tick + 1)) / 8, total, index, count: items.length }));
+          }
+          if (job.stop) break;
+          if (!files.has(from)) refused.push({ path: from, reason: "missing" });
+          else if (locked(from)) refused.push({ path: from, reason: "protected" });
+          else if (closed(to)) refused.push({ path: from, reason: "intoProtected" });
+          else if (to === from || to.startsWith(`${from}\\`)) refused.push({ path: from, reason: "intoItself" });
+          else {
+            let target = join(to, nameOf(from));
+            for (let n = 2; files.has(target); n += 1) target = numbered(join(to, nameOf(from)), n);
+            duplicate(from, target);
+            if (!copy) remove(from);
+            done.push({ type: copy ? "copy" : "transfer", from, to: target, step });
+            moved.push(target);
+          }
+        }
+        running = null;
+        const result = { copy, moved, refused, cancelled: job.stop, summary: summary() };
+        setTimeout(() => doneHandlers.forEach((handler) => handler(result)), 0);
+      })();
+    },
+    orgCancel: async () => {
+      if (running) running.stop = true;
+    },
+    onOrgProgress: async (handler) => {
+      progressHandlers.push(handler);
+      return () => void progressHandlers.splice(progressHandlers.indexOf(handler), 1);
+    },
+    onOrgDone: async (handler) => {
+      doneHandlers.push(handler);
+      return () => void doneHandlers.splice(doneHandlers.indexOf(handler), 1);
+    },
   };
 }

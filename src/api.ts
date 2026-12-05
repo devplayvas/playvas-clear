@@ -290,6 +290,7 @@ export interface HistoryEntry extends Omit<RemoveResult, "source"> {
   moves?: number;
   renames?: number;
   folders?: number;
+  copies?: number;
   /** What can be taken back; absent if nothing can. */
   revert?: { open: number; restored: number; given_up: number };
 }
@@ -299,7 +300,7 @@ export type StepStatus = "ready" | "done" | "gone" | "unclear" | "occupied" | "c
 /** A change that may be taken back. */
 export interface RevertStep {
   index: number;
-  kind: "recycled" | "moved" | "renamed" | "folder" | "startup" | "service" | "tune";
+  kind: "recycled" | "moved" | "renamed" | "folder" | "copied" | "startup" | "service" | "tune";
   name: string;
   /** The folder it goes back to. */
   place: string;
@@ -420,9 +421,11 @@ export interface OrgList {
 }
 
 export interface OrgSummary {
+  /** Moves, to another drive as well. */
   moves: number;
   renames: number;
   folders: number;
+  copies: number;
   /** Number of steps that can be undone. */
   steps: number;
 }
@@ -431,6 +434,31 @@ export interface OrgRefused {
   path: string;
   /** A short code, e.g. `protected` or `otherVolume`. */
   reason: string;
+}
+
+/** What entries hold, and the free space where they would go. */
+export interface OrgMeasure {
+  files: number;
+  folders: number;
+  bytes: number;
+  free: number | null;
+}
+
+export interface OrgProgress {
+  done: number;
+  total: number;
+  /** The entry under way, counted from 0, of `count`. */
+  index: number;
+  count: number;
+}
+
+export interface OrgCarried {
+  copy: boolean;
+  /** Where the copies, or the moved entries, are now. */
+  moved: string[];
+  refused: OrgRefused[];
+  cancelled: boolean;
+  summary: OrgSummary;
 }
 
 export interface OrgMove {
@@ -535,6 +563,12 @@ export interface Backend {
   orgSummary(): Promise<OrgSummary>;
   /** Opens a file with its associated program; programs are not started. */
   orgOpen(path: string): Promise<void>;
+  orgMeasure(items: string[], to: string): Promise<OrgMeasure>;
+  /** Copies entries into `to`, or with `copy` false moves them there from another drive; reports with the two events below. */
+  orgCarry(items: string[], to: string, copy: boolean): Promise<void>;
+  orgCancel(): Promise<void>;
+  onOrgProgress(handler: (event: OrgProgress) => void): Promise<() => void>;
+  onOrgDone(handler: (event: OrgCarried) => void): Promise<() => void>;
   /** Saves a list as a new file in the Downloads folder and returns its path; nothing is replaced. */
   exportCsv(name: string, text: string): Promise<string>;
 }
@@ -603,6 +637,11 @@ async function tauriBackend(): Promise<Backend> {
     orgSummary: () => invoke("org_summary"),
     orgOpen: (path) => invoke("org_open", { path }),
     exportCsv: (name, text) => invoke("export_csv", { name, text }),
+    orgMeasure: (items, to) => invoke("org_measure", { items, to }),
+    orgCarry: (items, to, copy) => invoke("org_carry", { items, to, copy }),
+    orgCancel: () => invoke("org_cancel"),
+    onOrgProgress: (handler) => listen<OrgProgress>("org-progress", (event) => handler(event.payload)),
+    onOrgDone: (handler) => listen<OrgCarried>("org-done", (event) => handler(event.payload)),
   };
 }
 

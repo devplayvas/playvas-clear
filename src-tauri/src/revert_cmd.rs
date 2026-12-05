@@ -177,6 +177,8 @@ fn shown(index: usize, step: &Step, status: Status) -> StepDto {
             organize::Action::Move => ("moved", file(&record.from), None),
             organize::Action::Rename => ("renamed", (format!("{} → {}", file(&record.to).0, file(&record.from).0), file(&record.from).1), None),
             organize::Action::NewFolder => ("folder", file(&record.to), None),
+            organize::Action::Copy => ("copied", file(&record.to), None),
+            organize::Action::Transfer => ("moved", file(&record.from), None),
         },
         Step::Startup(change) => ("startup", (change.key.name.clone(), String::new()), None),
         Step::Service { name, .. } => ("service", (name.clone(), String::new()), None),

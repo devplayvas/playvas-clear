@@ -822,3 +822,11 @@ body { font-size: 12.5px; line-height: 1.4; }
 .statusbar b { color: var(--ink); font-weight: 600; }
 .statusbar .link { color: var(--p); font-weight: 600; cursor: pointer; }
 .statusbar .warn { color: var(--warn); }
+
+/* Copies and moves to another drive. */
+.ask.wide { width: 640px; }
+.askrow.path { align-items: center; gap: 6px; font-size: 12.5px; }
+.askrow.path > span:not(.sub) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--sub); }
+.figures .short b { color: var(--danger); }
+.orgfoot.carry > b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
+.orgfoot.carry .bar { width: 260px; flex: none; }
