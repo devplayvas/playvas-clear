@@ -2805,7 +2805,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "playvas-clear"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "drag",
  "playvas-clear-core",
@@ -2818,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "playvas-clear-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "rayon",
@@ -2833,7 +2833,7 @@ dependencies = [
 
 [[package]]
 name = "playvas-clear-probe"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "playvas-clear-core",
  "windows-sys 0.61.2",

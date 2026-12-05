@@ -33,7 +33,7 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 | **Large files** | The largest files below any folder, ranked by size or age and filtered by type |
 | **Duplicate files** | Duplicates found by content. Keep the oldest, the newest or the copies in a preferred folder; at least one always stays |
 | **Cache cleanup** | Browser, Steam and application caches, temporary files and the Recycle Bin, each with what it contains and what changes after removal |
-| **Folder organizer** | Two panes side by side, each with its own tabs: drag and drop, rectangle selection, move, copy, rename, new folders and multi-level undo. Moving to another drive copies first, compares the copy, then sends the original to the Recycle Bin. Files can be dragged in from File Explorer and out to it as copies. Favorite folders, the first nine reached with the number keys, opening the current folder in File Explorer, and thumbnails of pictures and videos |
+| **Folder organizer** | Two panes side by side, each with its own tabs: drag and drop, rectangle selection, move, copy, rename, new folders, removal to the Recycle Bin after a confirmation, and multi-level undo that also brings removed items back. Moving to another drive copies first, compares the copy, then sends the original to the Recycle Bin. Files can be dragged in from File Explorer and out to it as copies. Favorite folders, the first nine reached with the number keys, opening the current folder in File Explorer, thumbnails of pictures and videos, and hidden files and file extensions shown or hidden |
 | **Installed programs** | Search and sort by name, publisher, date or size, then uninstall |
 | **Recommended removals** | Banking and certificate helpers that are installed again when a site needs them, gathered in one list |
 | **Startup programs** | Choose what starts with Windows with a single switch |
@@ -41,7 +41,7 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 | **History** | Every removal and change in one list. Take back files sent to the Recycle Bin, folder operations, startup switches and settings, also after a restart |
 | **Updates** | A mark in the title bar when a newer version is published |
 
-Available in English and Korean, with two themes in light and dark.
+Available in English and Korean, with two themes in light and dark and four zoom levels. Settings choose the first screen, the default view of the folder organizer and how it handles names already in use.
 
 <div align="center">
 
@@ -57,7 +57,7 @@ Available in English and Korean, with two themes in light and dark.
 | Side menu | <kbd>Tab</kbd>, <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Enter</kbd> or <kbd>Space</kbd> |
 | Tabs | <kbd>←</kbd> <kbd>→</kbd> |
 | Lists and tables | <kbd>↑</kbd> <kbd>↓</kbd>, <kbd>Home</kbd> <kbd>End</kbd>, <kbd>Space</kbd> selects, <kbd>Enter</kbd> opens, <kbd>→</kbd> <kbd>←</kbd> expand and collapse, the menu key or <kbd>Shift</kbd>+<kbd>F10</kbd> opens the context menu, <kbd>Delete</kbd> opens the confirmation of the selected items |
-| Folder organizer | <kbd>F2</kbd> rename, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> new folder, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Ctrl</kbd>+<kbd>X</kbd> / <kbd>C</kbd> / <kbd>V</kbd> cut, copy and paste, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Backspace</kbd> parent folder, <kbd>1</kbd>–<kbd>9</kbd> move the selection to a favorite folder, <kbd>Ctrl</kbd>+<kbd>T</kbd> new tab, <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> next and previous tab, middle click opens a folder in a new tab or closes a tab |
+| Folder organizer | <kbd>F2</kbd> rename, <kbd>Delete</kbd> send to the Recycle Bin after a confirmation, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd> new folder, <kbd>Ctrl</kbd>+<kbd>A</kbd> select all, <kbd>Ctrl</kbd>+<kbd>X</kbd> / <kbd>C</kbd> / <kbd>V</kbd> cut, copy and paste, <kbd>Ctrl</kbd>+<kbd>Z</kbd> undo, <kbd>Backspace</kbd> parent folder, <kbd>1</kbd>–<kbd>9</kbd> move the selection to a favorite folder, <kbd>Ctrl</kbd>+<kbd>T</kbd> new tab, <kbd>Ctrl</kbd>+<kbd>W</kbd> close tab, <kbd>Ctrl</kbd>+<kbd>Tab</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Tab</kbd> next and previous tab, middle click opens a folder in a new tab or closes a tab |
 
 Nothing is removed without the confirmation dialog.
 
