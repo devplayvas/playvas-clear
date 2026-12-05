@@ -495,6 +495,32 @@ fn a_temp_folder_too_deep_to_be_seen_through_is_left_alone() {
     assert!(!paths.contains(&hidden_old) && !paths.contains(&shallow_old));
 }
 
+#[cfg(unix)]
+#[test]
+fn a_temp_folder_with_an_unreadable_folder_is_left_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new();
+    let temp = sandbox.local().join("Temp");
+    let readable_old = sandbox.write(&temp.join("job").join("old.dat"), b"old", 60);
+    let closed = temp.join("job").join("closed");
+    sandbox.write(&closed.join("new.dat"), b"new", 1);
+    let finished = sandbox.write(&temp.join("finished-job").join("old.dat"), b"old", 60);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    // Someone who can read anything (root) cannot test this.
+    let readable_anyway = fs::read_dir(&closed).is_ok();
+
+    let (rules, findings) = sandbox.find();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable_anyway {
+        return;
+    }
+
+    let found = finding(&rules, &findings, "temp").unwrap();
+    let paths: Vec<_> = found.locations[0].files.iter().map(|file| file.path.clone()).collect();
+    assert_eq!(paths, vec![finished]);
+    assert!(!paths.contains(&readable_old));
+}
+
 #[test]
 fn old_downloads_never_include_the_folder_settings_file() {
     let sandbox = Sandbox::new();

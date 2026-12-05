@@ -355,7 +355,7 @@ fn contents(dir: &Path, depth: usize, count: &mut u64, bytes: &mut u64, stamp: &
         *count += 1;
         let Ok(metadata) = entry.metadata() else { continue };
         *stamp = stamp.wrapping_add(stamp_of(&entry.file_name(), metadata.modified().ok()));
-        if metadata.is_dir() && !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
+        if metadata.is_dir() && !is_elsewhere(&entry.path(), &metadata) {
             contents(&entry.path(), depth + 1, count, bytes, stamp);
         } else {
             *bytes += metadata.len();
@@ -365,7 +365,7 @@ fn contents(dir: &Path, depth: usize, count: &mut u64, bytes: &mut u64, stamp: &
 
 pub(crate) fn print(path: &Path) -> Option<Print> {
     let metadata = path.symlink_metadata().ok()?;
-    let dir = metadata.is_dir() && !is_reparse_point(&metadata);
+    let dir = metadata.is_dir() && !is_elsewhere(path, &metadata);
     let (mut amount, mut bytes, mut stamp) = (0, metadata.len(), 0);
     if dir {
         bytes = 0;
@@ -383,11 +383,12 @@ pub(crate) fn print(path: &Path) -> Option<Print> {
 
 /// A protected entry below `dir`, if there is one: a location the list
 /// names, or an entry that is protected by its name. At most
-/// [`WALK_LIMIT`] entries are examined; links are not followed.
-fn locked_below(dir: &Path, guard: &Guard) -> Option<Reason> {
-    fn walk(dir: &Path, guard: &Guard, depth: usize, left: &mut u64) -> Option<Reason> {
+/// [`WALK_LIMIT`] entries are examined; links are not followed. A folder
+/// nested too deep to be looked through is refused.
+fn locked_below(dir: &Path, guard: &Guard) -> Option<Refusal> {
+    fn walk(dir: &Path, guard: &Guard, depth: usize, left: &mut u64) -> Option<Refusal> {
         if depth >= MAX_DEPTH {
-            return None;
+            return Some(Refusal::Failed("nested too deep".to_string()));
         }
         for entry in std::fs::read_dir(dir).ok()?.flatten() {
             if *left == 0 {
@@ -396,18 +397,18 @@ fn locked_below(dir: &Path, guard: &Guard) -> Option<Reason> {
             *left -= 1;
             let path = entry.path();
             if let Some(reason) = locked(guard.check(&path)) {
-                return Some(reason);
+                return Some(Refusal::Protected(reason));
             }
             let Ok(metadata) = entry.metadata() else { continue };
-            if metadata.is_dir() && !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
-                if let Some(reason) = walk(&path, guard, depth + 1, left) {
-                    return Some(reason);
+            if metadata.is_dir() && !is_elsewhere(&path, &metadata) {
+                if let Some(refusal) = walk(&path, guard, depth + 1, left) {
+                    return Some(refusal);
                 }
             }
         }
         None
     }
-    guard.protected_below(dir).or_else(|| walk(dir, guard, 0, &mut WALK_LIMIT.clone()))
+    guard.protected_below(dir).map(Refusal::Protected).or_else(|| walk(dir, guard, 0, &mut WALK_LIMIT.clone()))
 }
 
 /// Checks that `from` may go to `to` as far as the protected list is concerned.
@@ -423,7 +424,7 @@ pub(crate) fn permit_for(from: &Path, to: &Path, guard: &Guard, copy: bool) -> R
         return Err(Refusal::Protected(reason));
     }
     let metadata = from.symlink_metadata().map_err(|_| Refusal::Missing)?;
-    if !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
+    if !is_elsewhere(from, &metadata) {
         // The entry by its real, long name, so that a short name such as
         // `PROGRA~1` is judged like the name it stands for.
         if let Some(reason) = std::fs::canonicalize(from).ok().and_then(|real| locked(guard.check(&real))) {
@@ -431,8 +432,8 @@ pub(crate) fn permit_for(from: &Path, to: &Path, guard: &Guard, copy: bool) -> R
         }
         // A folder is moved with everything in it.
         if metadata.is_dir() {
-            if let Some(reason) = locked_below(from, guard) {
-                return Err(Refusal::Protected(reason));
+            if let Some(refusal) = locked_below(from, guard) {
+                return Err(refusal);
             }
         }
     }

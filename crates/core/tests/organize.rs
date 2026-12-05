@@ -394,6 +394,25 @@ fn a_folder_that_holds_something_protected_stays_where_it_is() {
 }
 
 #[test]
+fn a_folder_too_deep_to_be_looked_through_stays_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let mut deep = base.join("Work").join("tower");
+    for _ in 0..200 {
+        deep.push("d");
+    }
+    // Something protected by its name, deeper than the folders are looked through.
+    write(&deep.join("NPKI").join("cert.der"), "key");
+    fs::create_dir_all(base.join("Elsewhere")).unwrap();
+
+    let refused = organize::move_into(&base.join("Work").join("tower"), &base.join("Elsewhere"), OnConflict::KeepBoth, &guard);
+    assert!(matches!(refused, Err(Refusal::Failed(_))), "{refused:?}");
+    assert!(matches!(organize::rename(&base.join("Work").join("tower"), "spire", &guard), Err(Refusal::Failed(_))));
+    assert!(deep.join("NPKI").join("cert.der").exists());
+}
+
+#[test]
 fn undo_leaves_an_entry_that_is_not_what_was_moved() {
     let dir = tempfile::tempdir().unwrap();
     let base = base(&dir);

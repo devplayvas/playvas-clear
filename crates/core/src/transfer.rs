@@ -45,10 +45,13 @@ impl Tally {
 /// be read or folders are nested deeper than [`MAX_DEPTH`]. Links and files
 /// of cloud storage count as links.
 pub fn tally(path: &Path) -> io::Result<Tally> {
-    tally_below(path, 0)
+    tally_below(path, 0, &|| false)
 }
 
-fn tally_below(path: &Path, depth: usize) -> io::Result<Tally> {
+fn tally_below(path: &Path, depth: usize, stopped: &dyn Fn() -> bool) -> io::Result<Tally> {
+    if stopped() {
+        return Err(io::Error::from(io::ErrorKind::Interrupted));
+    }
     let metadata = path.symlink_metadata()?;
     let mut found = Tally::default();
     if is_elsewhere(path, &metadata) {
@@ -59,7 +62,7 @@ fn tally_below(path: &Path, depth: usize) -> io::Result<Tally> {
         }
         found.folders = 1;
         for entry in fs::read_dir(path)? {
-            found.add(tally_below(&entry?.path(), depth + 1)?);
+            found.add(tally_below(&entry?.path(), depth + 1, stopped)?);
         }
     } else {
         found.files = 1;
@@ -71,13 +74,21 @@ fn tally_below(path: &Path, depth: usize) -> io::Result<Tally> {
 /// What the entries hold together, as far as they can be read: for the
 /// confirmation before they are carried.
 pub fn measure(paths: &[PathBuf]) -> Tally {
+    measure_until(paths, &|| false).unwrap_or_default()
+}
+
+/// As [`measure`], until `stopped` says so: then nothing.
+pub fn measure_until(paths: &[PathBuf], stopped: &dyn Fn() -> bool) -> Option<Tally> {
     let mut total = Tally::default();
     for path in paths {
-        if let Ok(found) = tally(path) {
+        if let Ok(found) = tally_below(path, 0, stopped) {
             total.add(found);
         }
+        if stopped() {
+            return None;
+        }
     }
-    total
+    Some(total)
 }
 
 /// Copies `from` into the directory `dir`. A taken name gets a number, as

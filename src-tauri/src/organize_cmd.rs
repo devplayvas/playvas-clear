@@ -378,7 +378,6 @@ struct CarryDone {
 /// `org-done`. Nothing is replaced: a taken name gets a number.
 #[tauri::command(async)]
 pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, to: String, copy: bool) -> Result<(), String> {
-    let advisor = commands::advisor(&state).ok_or_else(|| "failed".to_string())?;
     let dir = PathBuf::from(&to);
     let paths: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
     // Under way from here on, measuring included: a cancel meanwhile counts,
@@ -392,12 +391,18 @@ pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_
         }
         *running = Some(carry.clone());
     }
-    let total = transfer::measure(&paths).bytes;
-    if free_space(&dir).is_some_and(|free| free < total) {
+    let release = |answer: &str| {
         if let Ok(mut running) = organizer.running.lock() {
             *running = None;
         }
-        return Err("noSpace".to_string());
+        Err(answer.to_string())
+    };
+    let Some(advisor) = commands::advisor(&state) else { return release("failed") };
+    // Cancelled while measuring: the work below stops before it begins and
+    // reports so.
+    let total = transfer::measure_until(&paths, &|| carry.stopped()).map_or(0, |found| found.bytes);
+    if !carry.stopped() && free_space(&dir).is_some_and(|free| free < total) {
+        return release("noSpace");
     }
     let count = paths.len();
     let finished = Arc::new(AtomicBool::new(false));

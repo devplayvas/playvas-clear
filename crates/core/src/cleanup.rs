@@ -213,13 +213,20 @@ fn is_hidden(_meta: &fs::Metadata) -> bool {
     false
 }
 
-/// Gathers the files below `dir`. False if a folder lies deeper than can
-/// be looked into, so that what was gathered is not the whole.
+/// Gathers the files below `dir`. False if a folder cannot be read or lies
+/// deeper than can be looked into, so that what was gathered is not the whole.
 fn collect(dir: &Path, recursive: bool, depth: usize, out: &mut Vec<Candidate>) -> bool {
-    let Ok(entries) = fs::read_dir(dir) else { return true };
+    let Ok(entries) = fs::read_dir(dir) else { return false };
     let mut whole = true;
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else { continue };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            whole = false;
+            continue;
+        };
+        let Ok(kind) = entry.file_type() else {
+            whole = false;
+            continue;
+        };
         if kind.is_symlink() {
             continue;
         }
@@ -242,6 +249,8 @@ fn collect(dir: &Path, recursive: bool, depth: usize, out: &mut Vec<Candidate>) 
                     modified,
                 },
             });
+        } else {
+            whole = false;
         }
     }
     whole
@@ -281,8 +290,8 @@ pub fn find(rules: &[Rule], env: &Env, guard: &Guard, now: SystemTime) -> Vec<Fi
                         continue;
                     }
                     let mut unit = Vec::new();
-                    // A folder too deep to be seen through may hold
-                    // something recent: it is left alone.
+                    // A folder that cannot be seen through, being unreadable
+                    // or too deep, may hold something recent: it is left alone.
                     let mut whole = true;
                     if kind.is_dir() {
                         whole = collect(&entry.path(), true, 1, &mut unit);

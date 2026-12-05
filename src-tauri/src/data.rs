@@ -120,10 +120,18 @@ pub async fn update_check() -> Result<Option<NewerDto>, String> {
     if cfg!(feature = "lab") {
         return Err("lab".into());
     }
-    let answer = tauri::async_runtime::spawn_blocking(|| playvas_clear_core::update::fetch(&format!("PlayvasClear/{VERSION}")))
-        .await
-        .map_err(|_| "failed".to_string())?
-        .ok_or("failed")?;
+    // At most half a minute in all, redirects and waiting for the server
+    // included; a request still under way ends by its own time limits.
+    let answer = tauri::async_runtime::spawn_blocking(|| {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(playvas_clear_core::update::fetch(&format!("PlayvasClear/{VERSION}")));
+        });
+        receive.recv_timeout(std::time::Duration::from_secs(30)).ok().flatten()
+    })
+    .await
+    .map_err(|_| "failed".to_string())?
+    .ok_or("failed")?;
     Ok(playvas_clear_core::update::newer_in(VERSION, &answer).map(|newer| NewerDto { version: newer.version, tag: newer.tag }))
 }
 

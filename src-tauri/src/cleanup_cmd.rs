@@ -475,7 +475,13 @@ pub(crate) fn spawn_removal(app: AppHandle, source: &'static str, progress: Arc<
 /// Removes the selected locations of the scan with the given id in the
 /// background. The scan is used up by this call.
 #[tauri::command]
-pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, scan: u64, selection: Vec<Selection>, confirmed: Option<Vec<String>>) -> Result<(), String> {
+pub fn cleanup_run(app: AppHandle, state: State<'_, CleanupState>, organizer: State<'_, crate::organize_cmd::OrganizeState>, scan: u64, selection: Vec<Selection>, confirmed: Option<Vec<String>>) -> Result<(), String> {
+    // Not while a move to another drive is under way: the originals it sends
+    // to the Recycle Bin are not in the history yet, so emptying could not
+    // tell them apart.
+    if organizer.hold().is_none() {
+        return Err("busy".to_string());
+    }
     let progress = Arc::new(RemoveProgress::default());
     let confirmed = confirmed.unwrap_or_default();
     let (rules, findings, binned) = {

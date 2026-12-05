@@ -400,6 +400,21 @@ fn what_entries_hold_is_counted_for_the_confirmation() {
 }
 
 #[test]
+fn measuring_stops_when_cancelled() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let source = album(&base.join("Work"));
+    let asked = std::cell::Cell::new(0);
+    let stopped = || {
+        asked.set(asked.get() + 1);
+        asked.get() > 2
+    };
+    assert_eq!(transfer::measure_until(&[source.clone(), source.clone()], &stopped), None);
+    assert!(asked.get() < 10, "{}", asked.get());
+    assert_eq!(transfer::measure_until(&[source.clone()], &|| false).map(|found| found.files), Some(2));
+}
+
+#[test]
 fn a_folder_nested_thousands_of_levels_deep_is_refused_without_ending_the_program() {
     let dir = tempfile::tempdir().unwrap();
     let base = base(&dir);
@@ -417,11 +432,10 @@ fn a_folder_nested_thousands_of_levels_deep_is_refused_without_ending_the_progra
     assert!(transfer::transfer_into(&top, &base.join("Users/me/Documents"), &guard, &go()).is_err());
     assert!(names(&base.join("Work")).is_empty());
     assert!(deep.join("x.txt").is_file());
-    // Moving it within the drive walks it to the same limit.
+    // Moving it within the drive is refused too: it cannot be looked through.
     let moved = organize::move_into(&top, &base.join("Users/me/Documents"), organize::OnConflict::Refuse, &guard);
-    if let Ok(now) = moved {
-        let _ = fs::remove_dir_all(now);
-    }
+    assert!(matches!(moved, Err(Refusal::Failed(_))), "{moved:?}");
+    assert!(deep.join("x.txt").is_file());
     let _ = fs::remove_dir_all(&top);
 }
 
