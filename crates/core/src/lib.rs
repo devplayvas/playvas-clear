@@ -6,6 +6,7 @@ pub mod dupes;
 pub mod elevated;
 pub mod env;
 pub mod errors;
+pub mod export;
 pub mod history;
 pub mod insight;
 pub mod instance;

@@ -54,6 +54,7 @@ const PATHS = {
   ),
   open: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   up: <path d="M12 19V5M6 11l6-6 6 6" />,
+  save: <path d="M12 4v11M7 10l5 5 5-5M5 20h14" />,
   back: <path d="M19 12H5M11 6l-6 6 6 6" />,
   play: <path d="M8 5l11 7-11 7z" />,
   check: (

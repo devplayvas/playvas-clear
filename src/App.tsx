@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { backend } from "./api";
 import { Boundary } from "./Boundary";
 import { t } from "./i18n";
 import type { TextKey } from "./i18n";
@@ -71,6 +72,13 @@ function App() {
   const analyzeBack = useRef<(() => boolean) | null>(null);
   const organizeBack = useRef<(() => boolean) | null>(null);
   const organizeOpen = useRef<((folder: string, pick: string | null) => void) | null>(null);
+  // A list just saved, shown in the status bar of the disk usage screen for a while; null as path when saving failed.
+  const [exported, setExported] = useState<{ path: string | null } | null>(null);
+  useEffect(() => {
+    if (!exported) return;
+    const timer = setTimeout(() => setExported(null), 30_000);
+    return () => clearTimeout(timer);
+  }, [exported]);
   const go = (next: View) => {
     if (next === "programs" || next === "recommended") setOpened(true);
     if (next !== view) setView(next);
@@ -149,6 +157,7 @@ function App() {
             visible={view === "analyze"}
             onStatus={report.analyze}
             backRef={analyzeBack}
+            onExported={(path) => setExported({ path })}
             onOrganize={(folder, pick) => {
               go("organize");
               organizeOpen.current?.(folder, pick);
@@ -216,9 +225,25 @@ function App() {
       </main>
       </div>
       <footer className="statusbar num">
-        {(status[view] ?? []).map((part) => (
-          <span key={part}>{part}</span>
-        ))}
+        {view === "analyze" && exported ? (
+          exported.path ? (
+            <>
+              <span>
+                <b>{t("exported")}</b>
+              </span>
+              <span title={exported.path}>{exported.path.slice(exported.path.lastIndexOf("\\") + 1)}</span>
+              <span>
+                <a className="link" onClick={() => void backend.then((api) => api.reveal(exported.path!)).catch(() => {})}>
+                  {t("reveal")}
+                </a>
+              </span>
+            </>
+          ) : (
+            <span className="warn">{t("exportFailed")}</span>
+          )
+        ) : (
+          (status[view] ?? []).map((part) => <span key={part}>{part}</span>)
+        )}
       </footer>
     </div>
   );

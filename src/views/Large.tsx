@@ -4,6 +4,8 @@ import type { FoundFile } from "../api";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
+import { fileHeader, fileRow } from "../csv";
+import type { Sheet } from "../csv";
 import { count, day, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -24,6 +26,8 @@ interface Props {
   onStatus: (parts: string[]) => void;
   /** Shows a file on the map, in the folder it lies in. */
   onShowInMap: (id: number) => void;
+  /** Receives a function that gives the list as shown, to be saved. */
+  exportRef?: { current: (() => Sheet | null) | null };
 }
 
 type SortKey = "name" | "folder" | "modified" | "size";
@@ -32,7 +36,7 @@ type SortKey = "name" | "folder" | "modified" | "size";
 export const removable = (file: FoundFile) => !file.protected && file.modified > 0;
 
 /** The largest files at or below a folder of a scanned drive, with selection and removal. */
-export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
+export function Large({ drive, scanId, within, onStatus, onShowInMap, exportRef }: Props) {
   const [kind, setKind] = useState<number | null>(null);
   /** Protected files cannot be removed; they are left out unless asked for. */
   const [hide, setHide] = useState(true);
@@ -101,6 +105,8 @@ export function Large({ drive, scanId, within, onStatus, onShowInMap }: Props) {
     };
     return [...files].sort((a, b) => by[sort.key](a, b) || b.size - a.size);
   }, [files, sort]);
+  if (exportRef)
+    exportRef.current = () => (files ? { title: "bigFiles", drive, header: fileHeader(), rows: shown.map((file) => fileRow(file.path, file.name, file.size, file.modified, file.kind)) } : null);
   /** A column sorts on its first press and turns round on the next. */
   const sortBy = (key: SortKey) => setSort((current) => (current.key === key ? { key, down: !current.down } : { key, down: key !== "name" && key !== "folder" }));
   const heading = (key: SortKey) => `sort${sort.key === key ? (sort.down ? " on" : " on up") : ""}`;

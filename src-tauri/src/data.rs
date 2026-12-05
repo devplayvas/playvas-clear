@@ -83,6 +83,28 @@ pub fn about() -> AboutDto {
     AboutDto { version: VERSION, errors: dir().is_some_and(|dir| errors::path(&dir).is_file()) }
 }
 
+/// Saves a list as a new file in the Downloads folder and returns where.
+/// Nothing that is there already is replaced; the list goes nowhere else.
+#[tauri::command]
+pub fn export_csv(name: String, text: String) -> Result<String, String> {
+    let folder = downloads().ok_or("missing")?;
+    playvas_clear_core::export::write_new(&folder, &name, &text)
+        .map(|path| path.display().to_string())
+        .map_err(|error| if error.kind() == std::io::ErrorKind::InvalidInput { "invalid" } else { "failed" }.to_string())
+}
+
+/// The Downloads folder; a self-test against a made-up profile uses its own.
+fn downloads() -> Option<PathBuf> {
+    #[cfg(feature = "lab")]
+    if let Some(base) = std::env::var_os("PLAYVAS_CLEAR_SANDBOX") {
+        let folder = PathBuf::from(base).join("Downloads");
+        std::fs::create_dir_all(&folder).ok()?;
+        return Some(folder);
+    }
+    use playvas_clear_core::organize::{known_folders, Place};
+    known_folders().into_iter().find(|(place, _)| *place == Place::Downloads).map(|(_, path)| path)
+}
+
 /// Shows the record of errors in File Explorer.
 #[tauri::command]
 pub fn error_open() -> Result<(), String> {

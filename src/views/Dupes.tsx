@@ -5,6 +5,8 @@ import { report } from "../Boundary";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
+import { fileHeader, fileRow } from "../csv";
+import type { Sheet } from "../csv";
 import { count, day, percent, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -51,10 +53,12 @@ interface Props {
   onReclaimable: (bytes: number | null) => void;
   /** Shows a file of a scanned drive on the map, in the folder it lies in. */
   onShowInMap: (drive: string, id: number, path: string) => void;
+  /** Receives a function that gives the groups as shown, to be saved. */
+  exportRef?: { current: (() => Sheet | null) | null };
 }
 
 /** Duplicate files of the scanned drives, with selection and removal. */
-export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }: Props) {
+export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap, exportRef }: Props) {
   const [drives, setDrives] = useState<Drive[]>([]);
   const [scannedDrives, setScannedDrives] = useState<string[]>([]);
   // Drives the user took out of the scope.
@@ -184,6 +188,18 @@ export function Dupes({ visible, onScan, onStatus, onReclaimable, onShowInMap }:
     () => (result ? result.groups.map((group, index) => ({ group, index })).filter(({ group }) => kind === null || group.kind === kind) : []),
     [result, kind],
   );
+  if (exportRef)
+    exportRef.current = () =>
+      result
+        ? {
+            title: "duplicates",
+            drive: result.drives.join(""),
+            header: [t("groups"), t("pickColumn"), ...fileHeader()],
+            rows: groups.flatMap(({ group, index }) =>
+              group.files.map((file, at) => [index + 1, t((picked[index] ?? []).includes(at) ? "check" : "kept"), ...fileRow(file.path, file.name, file.size, file.modified, file.kind)]),
+            ),
+          }
+        : null;
 
   const toggle = (group: number, file: number) => {
     if (!result) return;

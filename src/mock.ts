@@ -437,5 +437,10 @@ export function mockBackend(): Backend {
     },
     onScanChanged: async () => () => {},
     reveal: async () => {},
+    // Kept for the page to look at; nothing is written.
+    exportCsv: async (name, text) => {
+      (window as unknown as { exported?: { name: string; text: string } }).exported = { name, text };
+      return `C:\\Users\\user\\Downloads\\${name}`;
+    },
   };
 }

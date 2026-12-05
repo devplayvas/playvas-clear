@@ -535,6 +535,8 @@ export interface Backend {
   orgSummary(): Promise<OrgSummary>;
   /** Opens a file with its associated program; programs are not started. */
   orgOpen(path: string): Promise<void>;
+  /** Saves a list as a new file in the Downloads folder and returns its path; nothing is replaced. */
+  exportCsv(name: string, text: string): Promise<string>;
 }
 
 export const insideApp = "__TAURI_INTERNALS__" in window;
@@ -600,6 +602,7 @@ async function tauriBackend(): Promise<Backend> {
     orgUndo: (all) => invoke("org_undo", { all }),
     orgSummary: () => invoke("org_summary"),
     orgOpen: (path) => invoke("org_open", { path }),
+    exportCsv: (name, text) => invoke("export_csv", { name, text }),
   };
 }
 

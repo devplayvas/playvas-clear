@@ -816,3 +816,9 @@ body { font-size: 12.5px; line-height: 1.4; }
 .cmenu div.key { background: var(--p-soft); }
 :is(.side a, .seg > span, .bigtabs > span, .tabs > span, .lrow, .frow, .crow, .it, .oit, .btn, .chk):focus-visible { outline: 2px solid var(--p); outline-offset: -2px; border-radius: 5px; }
 .chk:focus-visible, .btn:focus-visible { outline-offset: 1px; }
+
+/* A list saved from the disk usage screen. */
+.crumbrow > .exportbtn { flex: none; margin-left: 4px; }
+.statusbar b { color: var(--ink); font-weight: 600; }
+.statusbar .link { color: var(--p); font-weight: 600; cursor: pointer; }
+.statusbar .warn { color: var(--warn); }

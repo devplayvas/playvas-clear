@@ -6,6 +6,8 @@ import { report } from "../Boundary";
 import type { Advice, Children, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
 import { Dupes } from "./Dupes";
 import { Large } from "./Large";
+import { csv, exportName, fileHeader, fileRow } from "../csv";
+import type { Sheet } from "../csv";
 import { count, parentOf, percent, size } from "../format";
 import { localized, t } from "../i18n";
 import type { TextKey } from "../i18n";
@@ -116,11 +118,16 @@ interface Props {
   backRef: { current: (() => boolean) | null };
   /** Shows `folder` on the folder screen, with `pick` selected in it if given. */
   onOrganize?: (folder: string, pick: string | null) => void;
+  /** Reports a list saved to the Downloads folder, or null when saving failed. */
+  onExported?: (path: string | null) => void;
 }
 
 type Tab = "map" | "large" | "dupes";
 
-export function Analyze({ visible, onStatus, backRef, onOrganize }: Props) {
+export function Analyze({ visible, onStatus, backRef, onOrganize, onExported }: Props) {
+  const [exporting, setExporting] = useState(false);
+  const largeExport = useRef<(() => Sheet | null) | null>(null);
+  const dupesExport = useRef<(() => Sheet | null) | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
@@ -403,6 +410,36 @@ export function Analyze({ visible, onStatus, backRef, onOrganize }: Props) {
   };
   const select = (id: number | null) => update({ selected: id !== null && id === selected ? null : id });
 
+  /** Saves the list of the tab shown to the Downloads folder: the entries of the folder on the map, or the large or duplicate files as listed. */
+  const exportList = async () => {
+    if (!root || (tab === "map" && !info)) return;
+    setExporting(true);
+    try {
+      const api = await backend;
+      let sheet: Sheet | null;
+      if (tab === "map" && info) {
+        const found = await api.children(root, dir, 2000);
+        const base = info.path.endsWith("\\") ? info.path : `${info.path}\\`;
+        sheet = {
+          title: "tabMap",
+          drive: root,
+          header: fileHeader(),
+          rows: found.entries.map((entry) => {
+            const row = fileRow(base + entry.name, entry.name, entry.size, entry.modified, entry.kind);
+            if (entry.dir) row[5] = t("folders");
+            return row;
+          }),
+        };
+      } else sheet = (tab === "large" ? largeExport : dupesExport).current?.() ?? null;
+      if (!sheet) return;
+      onExported?.(await api.exportCsv(exportName(sheet.title, sheet.drive), csv(sheet.header, sheet.rows)));
+    } catch {
+      onExported?.(null);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   /** The menu of an entry of the map, the table or the list beside them. Nothing on it removes. */
   const ask = async (id: number, x: number, y: number) => {
     if (!root) return;
@@ -652,8 +689,12 @@ export function Analyze({ visible, onStatus, backRef, onOrganize }: Props) {
                   {t("unread")} {count(view.done.errors)}
                 </span>
               )}
+              <button className="btn exportbtn" disabled={exporting || !onExported || (tab === "dupes" && dupesBytes === null)} onClick={() => void exportList()}>
+                <Icon name="save" />
+                {t("exportList")}
+              </button>
             </div>
-            {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} onShowInMap={(id) => void showInMap(root, id, null)} />}
+            {tab === "large" && root && <Large drive={root} scanId={scanId} within={dir} onStatus={setLargeStatus} onShowInMap={(id) => void showInMap(root, id, null)} exportRef={largeExport} />}
             {tab === "map" && (
             <div className="split">
               <div className="card stage">
@@ -845,6 +886,7 @@ export function Analyze({ visible, onStatus, backRef, onOrganize }: Props) {
             onStatus={setDupesStatus}
             onReclaimable={setDupesBytes}
             onShowInMap={(target, id, path) => void showInMap(target, id, path)}
+            exportRef={dupesExport}
           />
         </div>
       </div>
