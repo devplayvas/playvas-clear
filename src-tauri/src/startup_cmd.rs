@@ -403,6 +403,46 @@ fn code(refusal: Refusal) -> String {
     }
 }
 
+/// The id the list shows for the entry a change is of.
+fn id_of_done(done: &Done) -> String {
+    match done {
+        Done::Record(change) => id_of(&change.key),
+        Done::Service { name, .. } => format!("machine/service/{name}"),
+    }
+}
+
+/// What turning the entry with the given id on or off changes. An entry of
+/// the user is written right away; one of all users or a service is only
+/// planned, to be made by the helper with administrator rights.
+fn change_of<R: Registry>(registry: &R, context: &Context, id: &str, enabled: bool) -> Result<Option<Done>, String> {
+    if let Some(name) = id.strip_prefix("machine/service/") {
+        let service = services::find(registry, &context.services, name).ok_or("missing")?;
+        let after = if enabled { services::AUTOMATIC } else { services::ON_DEMAND };
+        return Ok((service.start != after).then_some(Done::Service { name: service.name, before: service.start, after }));
+    }
+    // The entry as it is registered right now, not as the list showed it.
+    let entry = context.entries(registry).into_iter().find(|entry| id_of(&entry.key) == id).ok_or("missing")?;
+    let (lock, shown) = context.lock_of(&entry);
+    if lock.is_none() && shown.is_some() {
+        return Err("unknownRecord".to_string());
+    }
+    Ok(if entry.key.scope == Scope::User || lock.is_some() {
+        startup::set_enabled(registry, &context.places, &entry.key, lock, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
+    } else {
+        startup::plan(registry, &context.places, &entry.key, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
+    })
+}
+
+/// Records a change that was made, in the history and to be taken back.
+fn keep(state: &StartupState, done: Done) {
+    let (step, name) = match &done {
+        Done::Record(change) => (Step::Startup(change.clone()), change.key.name.clone()),
+        Done::Service { name, before, after } => (Step::Service { name: name.to_string(), before: *before, after: *after }, name.to_string()),
+    };
+    crate::revert_cmd::note("startup", vec![step], |entry| crate::revert_cmd::name(entry, &name));
+    undo::remember(&mut *state.changes(), done);
+}
+
 /// Turns the entry with the given id on or off and returns the list as it
 /// is afterwards. Rejects with a short code if the entry is locked, gone or
 /// cannot be written.
@@ -413,24 +453,7 @@ pub fn startup_set(state: State<'_, StartupState>, id: String, enabled: bool) ->
     }
     let _working = state.working.try_lock().map_err(|_| "busy")?;
     let (registry, context) = (registry(), Context::new());
-    let done = if let Some(name) = id.strip_prefix("machine/service/") {
-        let service = services::find(&registry, &context.services, name).ok_or("missing")?;
-        let after = if enabled { services::AUTOMATIC } else { services::ON_DEMAND };
-        (service.start != after).then_some(Done::Service { name: service.name, before: service.start, after })
-    } else {
-        // The entry as it is registered right now, not as the list showed it.
-        let entry = context.entries(&registry).into_iter().find(|entry| id_of(&entry.key) == id).ok_or("missing")?;
-        let (lock, shown) = context.lock_of(&entry);
-        if lock.is_none() && shown.is_some() {
-            return Err("unknownRecord".to_string());
-        }
-        if entry.key.scope == Scope::User || lock.is_some() {
-            startup::set_enabled(&registry, &context.places, &entry.key, lock, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
-        } else {
-            startup::plan(&registry, &context.places, &entry.key, enabled, SystemTime::now()).map_err(code)?.map(Done::Record)
-        }
-    };
-    if let Some(done) = done {
+    if let Some(done) = change_of(&registry, &context, &id, enabled)? {
         if let Some(job) = done.job(false) {
             with_rights(&[job])?;
             // What cannot be read right now may have been made: it is kept,
@@ -439,15 +462,88 @@ pub fn startup_set(state: State<'_, StartupState>, id: String, enabled: bool) ->
                 return Err("failed".to_string());
             }
         }
-        let (step, name) = match &done {
-            Done::Record(change) => (Step::Startup(change.clone()), change.key.name.clone()),
-            Done::Service { name, before, after } => (Step::Service { name: name.to_string(), before: *before, after: *after }, name.to_string()),
-        };
-        crate::revert_cmd::note("startup", vec![step], |entry| crate::revert_cmd::name(entry, &name));
-        undo::remember(&mut *state.changes(), done);
+        keep(&state, done);
     }
     let changes = state.changes().clone();
     Ok(listing(&registry, &context, &changes))
+}
+
+#[derive(Serialize)]
+pub struct ManyDto {
+    list: ListDto,
+    /// Off now, including those that were off already.
+    done: Vec<String>,
+    /// Those of them this call turned off, which can be taken back.
+    changed: Vec<String>,
+    failed: Vec<String>,
+    /// Left as they were because the request for rights was declined.
+    declined: Vec<String>,
+}
+
+/// Turns several entries off: those of the user right away, those of all
+/// users and services together with one request for administrator rights.
+#[tauri::command(async)]
+pub fn startup_off_many(state: State<'_, StartupState>, ids: Vec<String>) -> Result<ManyDto, String> {
+    set_many(&state, ids, false)
+}
+
+/// Turns several entries on, as `startup_off_many` turns them off. The
+/// optimization takes back what it turned off with it: each entry is
+/// turned on again, as it was just before, whatever was changed earlier.
+#[tauri::command(async)]
+pub fn startup_on_many(state: State<'_, StartupState>, ids: Vec<String>) -> Result<ManyDto, String> {
+    set_many(&state, ids, true)
+}
+
+fn set_many(state: &StartupState, ids: Vec<String>, enabled: bool) -> Result<ManyDto, String> {
+    if selftest_on_real_settings() {
+        return Err("locked".to_string());
+    }
+    let _working = state.working.try_lock().map_err(|_| "busy")?;
+    let (registry, context) = (registry(), Context::new());
+    let (mut done, mut changed, mut failed, mut declined, mut waiting) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for id in ids {
+        match change_of(&registry, &context, &id, enabled) {
+            Ok(None) => done.push(id),
+            Ok(Some(change)) if change.job(false).is_none() => {
+                keep(state, change);
+                changed.push(id.clone());
+                done.push(id);
+            }
+            Ok(Some(change)) => waiting.push((id, change)),
+            Err(_) => failed.push(id),
+        }
+    }
+    if !waiting.is_empty() {
+        let jobs: Vec<Job> = waiting.iter().filter_map(|(_, change)| change.job(false)).collect();
+        let refused = with_rights(&jobs).err();
+        for (id, change) in waiting {
+            match change.now(&registry, &context) {
+                Now::After => {
+                    keep(state, change);
+                    changed.push(id.clone());
+                    done.push(id);
+                    continue;
+                }
+                // What cannot be read right now may have been made: it is
+                // kept, to be taken back, but not shown as done.
+                Now::Unknown => {
+                    keep(state, change);
+                    changed.push(id.clone());
+                    failed.push(id);
+                    continue;
+                }
+                _ => {}
+            }
+            if refused.as_deref() == Some("declined") {
+                declined.push(id);
+            } else {
+                failed.push(id);
+            }
+        }
+    }
+    let changes = state.changes().clone();
+    Ok(ManyDto { list: listing(&registry, &context, &changes), done, changed, failed, declined })
 }
 
 /// The change a kept step stands for; `None` for a service that is not
@@ -515,6 +611,24 @@ pub struct UndoDto {
     /// Not taken back because the record could not be written; these can
     /// be tried again.
     failed: usize,
+    /// The ids of those, as the list shows them.
+    left: Vec<String>,
+}
+
+/// Restores the open changes: those of the user directly, the others
+/// together with one request for rights.
+fn restore_open<R: Registry>(registry: &R, context: &Context, open: &[Done]) {
+    for change in open {
+        if let Done::Record(record) = change
+            && record.key.scope == Scope::User
+        {
+            let _ = startup::restore(registry, &context.places, record);
+        }
+    }
+    let jobs: Vec<Job> = open.iter().filter_map(|change| change.job(true)).collect();
+    if !jobs.is_empty() {
+        let _ = with_rights(&jobs);
+    }
 }
 
 /// Takes back every change made since the application started.
@@ -527,21 +641,9 @@ pub fn startup_undo(state: State<'_, StartupState>) -> Result<UndoDto, String> {
     let (registry, context) = (registry(), Context::new());
     // A copy: what is shown meanwhile stays as it is.
     let changes = state.changes().clone();
-    let outcome = undo::restore_all(changes, &|change: &Done| change.now(&registry, &context), |open| {
-        for change in open {
-            if let Done::Record(record) = change
-                && record.key.scope == Scope::User
-            {
-                let _ = startup::restore(&registry, &context.places, record);
-            }
-        }
-        // The others together, with one request for rights.
-        let jobs: Vec<Job> = open.iter().filter_map(|change| change.job(true)).collect();
-        if !jobs.is_empty() {
-            let _ = with_rights(&jobs);
-        }
-    });
+    let outcome = undo::restore_all(changes, &|change: &Done| change.now(&registry, &context), |open| restore_open(&registry, &context, open));
     let (restored, kept, failed) = (outcome.restored, outcome.given_up, outcome.left.len());
+    let left = outcome.left.iter().map(id_of_done).collect();
     *state.changes() = outcome.left;
     let remaining = state.changes().clone();
     Ok(UndoDto {
@@ -549,5 +651,6 @@ pub fn startup_undo(state: State<'_, StartupState>) -> Result<UndoDto, String> {
         restored,
         kept,
         failed,
+        left,
     })
 }

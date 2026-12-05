@@ -100,6 +100,8 @@ const PATHS = {
   shield: <path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" />,
   info: <path d="M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 11v6M12 7.5v.5" />,
   down: <path d="M12 5v14M6 13l6 6 6-6" />,
+  chev: <path d="M9 6l6 6-6 6" />,
+  chevDown: <path d="M6 9l6 6 6-6" />,
   lab: <path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3M8 15h8" />,
 };
 
@@ -110,5 +112,89 @@ export function Icon({ name }: { name: IconName }) {
     <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
       {PATHS[name]}
     </svg>
+  );
+}
+
+/** The darker part of the drawings of the menu, over their white shapes. */
+const DIM = "rgba(0,0,0,.28)";
+
+/**
+ * Filled drawings of the menu, centred in a 20 by 20 box so that nothing
+ * touches its edge at small sizes.
+ */
+const MENU_SHAPES = {
+  map: (
+    <>
+      <rect x="3" y="3" width="7.6" height="14" rx="1.7" fill="#fff" />
+      <rect x="11.6" y="3" width="5.4" height="6.6" rx="1.7" fill="#fff" fillOpacity=".78" />
+      <rect x="11.6" y="10.6" width="5.4" height="6.4" rx="1.7" fill="#fff" fillOpacity=".5" />
+    </>
+  ),
+  clean: (
+    <>
+      <rect x="8.6" y="2.4" width="2.8" height="7.2" rx="1.4" fill="#fff" fillOpacity=".72" />
+      <path d="M5.1 9.8h9.8a1.1 1.1 0 0 1 1.1 1.2l-.6 5.4a1.2 1.2 0 0 1-1.2 1H5.8a1.2 1.2 0 0 1-1.2-1L4 11a1.1 1.1 0 0 1 1.1-1.2z" fill="#fff" />
+      <path d="M7.8 13v2.6M10 13v2.6M12.2 13v2.6" stroke={DIM} strokeWidth="1.3" strokeLinecap="round" />
+    </>
+  ),
+  star: <path d="M10 2.4l2.3 4.7 5.1.7-3.7 3.6.9 5.1L10 14.1l-4.6 2.4.9-5.1-3.7-3.6 5.1-.7z" fill="#fff" />,
+  folder: (
+    <>
+      <path d="M2.6 5.6A1.6 1.6 0 0 1 4.2 4h3.9l1.7 1.9h6a1.6 1.6 0 0 1 1.6 1.6v7.9a1.6 1.6 0 0 1-1.6 1.6H4.2a1.6 1.6 0 0 1-1.6-1.6z" fill="#fff" />
+      <path d="M7 11.4h5.6M10.8 9.4l2 2-2 2" stroke={DIM} strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  app: (
+    <>
+      <rect x="3" y="3" width="6.2" height="6.2" rx="1.7" fill="#fff" />
+      <rect x="10.8" y="3" width="6.2" height="6.2" rx="1.7" fill="#fff" fillOpacity=".55" />
+      <rect x="3" y="10.8" width="6.2" height="6.2" rx="1.7" fill="#fff" />
+      <rect x="10.8" y="10.8" width="6.2" height="6.2" rx="1.7" fill="#fff" />
+    </>
+  ),
+  boot: <path d="M11.4 2.2L4.6 11h4.5l-.8 6.8 7.1-9.2h-4.6z" fill="#fff" stroke="#fff" strokeWidth=".6" strokeLinejoin="round" />,
+  gauge: (
+    <>
+      <path d="M2.6 13.4a7.4 7.4 0 0 1 14.8 0h-2.6a4.8 4.8 0 0 0-9.6 0z" fill="#fff" fillOpacity=".55" />
+      <path d="M2.6 13.4a7.4 7.4 0 0 1 4.1-6.6l1.2 2.3a4.8 4.8 0 0 0-2.7 4.3z" fill="#fff" />
+      <path d="M10 13.4l3.3-4.4" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="10" cy="13.4" r="1.9" fill="#fff" />
+      <rect x="5" y="15.6" width="10" height="1.8" rx=".9" fill="#fff" fillOpacity=".55" />
+    </>
+  ),
+  log: (
+    <>
+      <circle cx="10" cy="10" r="7.4" fill="#fff" />
+      <path d="M10 5.8v4.4l2.9 1.8" stroke={DIM} strokeWidth="1.8" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    </>
+  ),
+  set: (
+    <>
+      {[0, 45, 90, 135, 180, 225, 270, 315].map((angle) => (
+        <rect key={angle} x="8.4" y="1.8" width="3.2" height="4" rx=".9" fill="#fff" transform={`rotate(${angle} 10 10)`} />
+      ))}
+      <circle cx="10" cy="10" r="5.7" fill="#fff" />
+      <circle cx="10" cy="10" r="2.2" fill={DIM} />
+    </>
+  ),
+  lab: (
+    <>
+      <path d="M7.4 2.6h5.2" stroke="#fff" strokeWidth="1.6" strokeLinecap="round" />
+      <path d="M8.3 3v4.6L4 15.3a1.6 1.6 0 0 0 1.4 2.3h9.2a1.6 1.6 0 0 0 1.4-2.3L11.7 7.6V3z" fill="#fff" fillOpacity=".6" />
+      <path d="M5.6 12.6h8.8l1.6 2.7a1.6 1.6 0 0 1-1.4 2.3H5.4A1.6 1.6 0 0 1 4 15.3z" fill="#fff" />
+    </>
+  ),
+};
+
+export type MenuIconName = keyof typeof MENU_SHAPES;
+
+/** An icon of the menu: a filled drawing on a box of two colours. */
+export function MenuIcon({ name, from, to }: { name: MenuIconName; from: string; to: string }) {
+  return (
+    <i className="mi" style={{ background: `linear-gradient(150deg, ${from}, ${to})` }}>
+      <svg className="mic" viewBox="0 0 20 20" aria-hidden="true">
+        {MENU_SHAPES[name]}
+      </svg>
+    </i>
   );
 }

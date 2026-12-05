@@ -21,7 +21,7 @@ const ROWS: Row[] = [
   ["Intel® Graphics Software", "Intel Corporation", "C:\\Program Files\\Intel\\IntelGraphicsSoftware.exe", "machine", "run32", false, null],
 ];
 
-export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "startupUndo"> {
+export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "startupUndo" | "startupOffMany" | "startupOnMany"> {
   const entries: StartupEntry[] = ROWS.map(([name, publisher, command, scope, source, enabled, lock], index) => ({
     id: `${scope}/${source}/${index}`,
     name,
@@ -41,29 +41,51 @@ export function mockStartup(): Pick<Backend, "startupList" | "startupSet" | "sta
     const shown = entries.map((entry) => ({ ...entry, changed: changes.find((change) => change.id === entry.id)?.enabled === !entry.enabled }));
     return { entries: shown, changes: shown.filter((entry) => entry.changed).length, undoable: changes.length > 0 };
   };
+  const set = async (id: string, enabled: boolean) => {
+    const entry = entries.find((other) => other.id === id);
+    if (!entry) throw "missing";
+    if (entry.lock) throw "locked";
+    if (entry.admin) await new Promise((done) => setTimeout(done, 400));
+    // Stands for a declined request for administrator rights.
+    if (entry.name.startsWith("Intel")) throw "declined";
+    if (entry.enabled !== enabled) {
+      changes.push({ id, enabled: entry.enabled });
+      entry.enabled = enabled;
+    }
+  };
+  const many = async (ids: string[], enabled: boolean) => {
+    const outcome = { done: [] as string[], changed: [] as string[], failed: [] as string[], declined: [] as string[] };
+    for (const id of ids) {
+      const was = entries.find((entry) => entry.id === id)?.enabled;
+      await set(id, enabled).then(
+        () => {
+          outcome.done.push(id);
+          if (was !== enabled) outcome.changed.push(id);
+        },
+        (why) => (why === "declined" ? outcome.declined : outcome.failed).push(id),
+      );
+    }
+    return { list: list(), ...outcome };
+  };
+  const undo = (ids: string[] | null) => {
+    const picked = changes.filter((change) => ids === null || ids.includes(change.id));
+    for (const change of [...picked].reverse()) {
+      const entry = entries.find((other) => other.id === change.id);
+      if (entry) entry.enabled = change.enabled;
+    }
+    const left = changes.filter((change) => !picked.includes(change));
+    changes.length = 0;
+    changes.push(...left);
+    return { list: list(), restored: picked.length, kept: 0, failed: 0, left: [] };
+  };
   return {
     startupList: async () => list(),
+    startupOffMany: async (ids) => many(ids, false),
+    startupOnMany: async (ids) => many(ids, true),
     startupSet: async (id, enabled) => {
-      const entry = entries.find((other) => other.id === id);
-      if (!entry) throw "missing";
-      if (entry.lock) throw "locked";
-      if (entry.admin) await new Promise((done) => setTimeout(done, 400));
-      // Stands for a declined request for administrator rights.
-      if (entry.name.startsWith("Intel")) throw "declined";
-      if (entry.enabled !== enabled) {
-        changes.push({ id, enabled: entry.enabled });
-        entry.enabled = enabled;
-      }
+      await set(id, enabled);
       return list();
     },
-    startupUndo: async () => {
-      const restored = changes.length;
-      for (const change of changes.reverse()) {
-        const entry = entries.find((other) => other.id === change.id);
-        if (entry) entry.enabled = change.enabled;
-      }
-      changes.length = 0;
-      return { list: list(), restored, kept: 0, failed: 0 };
-    },
+    startupUndo: async () => undo(null),
   };
 }

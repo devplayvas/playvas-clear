@@ -1,6 +1,6 @@
 // The folder organizer of 0.4.1: undoing from the tool bar, removing to the
 // Recycle Bin after a confirmation, and the settings it follows.
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
 
@@ -231,26 +231,34 @@ describe("settings the organizer follows", () => {
 });
 
 describe("the settings screen", () => {
-  it("shows one page at a time and keeps each choice", async () => {
+  it("shows every group on one screen, moves to one from the list, and keeps each choice", async () => {
     api.about = async () => ({ version: "0.4.1", errors: false });
     const zooms: number[] = [];
     api.zoomSet = async (zoom: number) => void zooms.push(zoom);
     api.protectedList = async () => ({ readable: true, folders: [] });
     render(<Settings />);
     await settle();
+    // Every group is there at once, in two columns.
+    expect(document.querySelectorAll(".setcol").length).toBe(2);
+    expect(document.querySelectorAll(".sgroup").length).toBe(6);
     expect(screen.getByText(t("language"))).toBeTruthy();
-    expect(screen.queryByText(t("hiddenFiles"))).toBeNull();
+    expect(screen.getByText(t("hiddenFiles"))).toBeTruthy();
+    expect(screen.getByText(t("mapColor"))).toBeTruthy();
+    // The list on the left marks the group it moved to.
     fireEvent.click(screen.getByText(t("organize"), { selector: ".setnav span" }));
-    fireEvent.click(screen.getByText(t("showValue"), { selector: ".option:nth-child(5) .seg span" }));
+    expect(screen.getByText(t("organize"), { selector: ".setnav span" }).closest("a")?.classList.contains("on")).toBe(true);
+    expect(document.querySelector('.sgroup[data-page="organize"]')?.classList.contains("flash")).toBe(true);
+    const hidden = screen.getByText(t("hiddenFiles")).closest(".option") as HTMLElement;
+    fireEvent.click(within(hidden).getByText(t("showValue")));
     expect(localStorage.getItem("playvas-clear.org-hidden")).toBe("show");
-    fireEvent.click(screen.getByText(t("setDisplay")));
     fireEvent.click(screen.getByText("110%"));
     await settle();
     expect(zooms).toEqual([1.1]);
     expect(localStorage.getItem("playvas-clear.zoom")).toBe("1.1");
-    fireEvent.click(screen.getByText(t("setProtection")));
-    expect(screen.getByText(t("builtInProtection"))).toBeTruthy();
-    expect(document.querySelectorAll(".builtin .prow.fixed").length).toBe(7);
+    // The built-in protection is one line until it is opened.
+    expect(document.querySelectorAll(".sgroup .prow.fixed").length).toBe(0);
+    fireEvent.click(screen.getByText(t("builtInProtection")));
+    expect(document.querySelectorAll(".sgroup .prow.fixed").length).toBe(7);
   });
 
   it("puts every setting back after a confirmation, keeping the favorites", async () => {
@@ -264,7 +272,6 @@ describe("the settings screen", () => {
     localStorage.setItem("playvas-clear.favorites", '["C:\\\\Work"]');
     render(<Settings />);
     await settle();
-    fireEvent.click(screen.getByText(t("setAbout")));
     fireEvent.click(screen.getByText(t("reset"), { selector: ".option .btn" }));
     await settle();
     expect(localStorage.getItem("playvas-clear.org-hidden")).toBe("show");

@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
-import type { StartupEntry, StartupList } from "../api";
+import type { FileFacts, Program, StartupEntry, StartupList } from "../api";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
-import { count } from "../format";
+import { count, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
+import { programOf } from "../links";
 
 type SortKey = "name" | "publisher" | "place" | "state";
 type Shown = "all" | "on" | "off";
@@ -25,12 +26,24 @@ function place(entry: StartupEntry): string {
   return `${t(entry.source === "folder" ? "placeFolder" : entry.source === "service" ? "placeService" : "placeRegistry")} · ${t(entry.scope === "user" ? "scopeUser" : "scopeMachine")}`;
 }
 
+const RUN = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+/** Where Windows keeps the registration of an entry. */
+function registration(entry: StartupEntry): string {
+  if (entry.source === "run") return `${entry.scope === "user" ? "HKCU" : "HKLM"}\\${RUN}`;
+  if (entry.source === "run32") return "HKLM\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run";
+  if (entry.source === "service") return `HKLM\\SYSTEM\\CurrentControlSet\\Services\\${entry.id.split("/").slice(2).join("/")}`;
+  return place(entry);
+}
+
+const SIGNATURES: Record<NonNullable<FileFacts["signature"]>, [TextKey, string]> = { valid: ["sigValid", "safe"], unsigned: ["sigUnsigned", "lock"], invalid: ["sigInvalid", "warn"] };
+
 /**
  * The programs that start with Windows, each with a switch. Switching
  * changes what Task Manager changes; nothing is removed, and what was
  * changed since the application started can be reverted at once.
  */
-export function Startup() {
+export function Startup({ onPrograms }: { onPrograms?: () => void }) {
   const [list, setList] = useState<StartupList | null>(null);
   /** The list could not be read; that is not the same as an empty list. */
   const [unread, setUnread] = useState(false);
@@ -44,6 +57,11 @@ export function Startup() {
   const [busy, setBusy] = useState<string | null>(null);
   const [refused, setRefused] = useState<{ id: string; text: TextKey } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /** The entry shown on the right; the first of the list when none was picked. */
+  const [focus, setFocus] = useState<string | null>(null);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  /** Size and signature of the files looked at, by path. */
+  const [facts, setFacts] = useState<Record<string, FileFacts>>({});
 
   const working = useRef(false);
   const round = useRef(0);
@@ -61,6 +79,7 @@ export function Startup() {
     };
     const onFocus = () => void read();
     void read();
+    void backend.then((api) => api.programsList()).then((found) => active && setPrograms(found.programs), () => {});
     window.addEventListener("focus", onFocus);
     return () => {
       active = false;
@@ -85,6 +104,18 @@ export function Startup() {
       .filter((entry) => filtered === null || filtered.has(entry.id))
       .sort((a, b) => value[sort.key](a).localeCompare(value[sort.key](b)) * turn || a.name.localeCompare(b.name));
   }, [entries, filtered, sort]);
+  const chosen = rows.find((entry) => entry.id === focus) ?? rows[0] ?? null;
+  const file = chosen?.path ?? null;
+  useEffect(() => {
+    if (!file || facts[file]) return;
+    let active = true;
+    void backend
+      .then((api) => api.fileFacts(file))
+      .then((found) => active && setFacts((known) => ({ ...known, [file]: found })), () => {});
+    return () => {
+      active = false;
+    };
+  }, [file, facts]);
   const choose = (option: Shown) => {
     setShown(option);
     setFiltered(option === "all" ? null : new Set(entries.filter((entry) => entry.enabled === (option === "on")).map((entry) => entry.id)));
@@ -141,6 +172,62 @@ export function Startup() {
     });
   };
 
+  const detail = (entry: StartupEntry) => {
+    const known = entry.path ? facts[entry.path] : undefined;
+    const owner = programOf(entry, programs);
+    return (
+      <aside className="card dpanel" aria-label={entry.name}>
+        <div className="dtop">
+          <i className="fi big" style={{ background: badge(entry.name) }}>
+            {entry.name.slice(0, 1).toUpperCase()}
+          </i>
+          <div>
+            <b title={entry.name}>{entry.name}</b>
+          </div>
+        </div>
+        <dl className="dl">
+          <dt>{t("command")}</dt>
+          <dd className="dpath">{entry.command}</dd>
+          <dt>{t("registeredAt")}</dt>
+          <dd className="dpath">{registration(entry)}</dd>
+          {known?.signature && (
+            <>
+              <dt>{t("signature")}</dt>
+              <dd>
+                <span className={`tag ${SIGNATURES[known.signature][1]}`}>{t(SIGNATURES[known.signature][0])}</span>
+              </dd>
+            </>
+          )}
+          {known?.size != null && (
+            <>
+              <dt>{t("fileSize")}</dt>
+              <dd className="num">{size(known.size)}</dd>
+            </>
+          )}
+        </dl>
+        {owner && (
+          <>
+            <h4>{t("linkedProgram")}</h4>
+            <div className="linkrow go" role="button" onClick={() => onPrograms?.()}>
+              <span className="fit" title={owner.name}>
+                {owner.name}
+              </span>
+              <span className="sp" />
+              {owner.size !== null && <span className="sub num">{size(owner.size)}</span>}
+              <Icon name="chev" />
+            </div>
+          </>
+        )}
+        <div className="acts">
+          <button className="btn" disabled={!entry.path} onClick={() => entry.path && void backend.then((api) => api.reveal(entry.path as string))}>
+            <Icon name="open" />
+            {t("fileLocation")}
+          </button>
+        </div>
+      </aside>
+    );
+  };
+
   return (
     <>
       <div className="head">
@@ -171,6 +258,7 @@ export function Startup() {
       <div className="cont">
         {unread && <div className="card empty sub">{t("unread")}</div>}
         {list && (
+          <div className="dsplit">
           <div className="card found">
             <div className="lhead start">
               <span />
@@ -191,7 +279,7 @@ export function Startup() {
             <div className="lbody">
               {rows.length === 0 && <div className="sub none">{t("noStartup")}</div>}
               {rows.map((entry) => (
-                <div key={entry.id} className={`lrow start${entry.lock ? " locked" : ""}`} onContextMenu={(event) => openMenu(event, entry)}>
+                <div key={entry.id} className={`lrow start${entry.lock ? " locked" : ""}${chosen?.id === entry.id ? " sel" : ""}`} onClick={() => setFocus(entry.id)} onContextMenu={(event) => openMenu(event, entry)}>
                   <i className="fi" style={{ background: badge(entry.name) }}>
                     {entry.name.slice(0, 1).toUpperCase()}
                   </i>
@@ -214,11 +302,16 @@ export function Startup() {
                     aria-checked={entry.enabled}
                     title={t(entry.enabled ? "switchOn" : "switchOff")}
                     disabled={entry.lock !== null || busy !== null}
-                    onClick={() => void flip(entry)}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void flip(entry);
+                    }}
                   />
                 </div>
               ))}
             </div>
+          </div>
+          {chosen && detail(chosen)}
           </div>
         )}
       </div>

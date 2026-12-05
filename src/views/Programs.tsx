@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
-import type { Program, ProgramList } from "../api";
+import type { CatalogItem, Program, ProgramList, StartupEntry } from "../api";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
@@ -8,6 +8,7 @@ import { count, size } from "../format";
 import { t } from "../i18n";
 import { Icon } from "../icons";
 import type { TextKey } from "../i18n";
+import { entriesOf } from "../links";
 
 type SortKey = "name" | "publisher" | "installed" | "size";
 
@@ -27,7 +28,7 @@ function badge(name: string): string {
  * registered, after a confirmation that shows what will run; nothing is
  * removed by this application itself.
  */
-export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "recommended" }) {
+export function Programs({ visible, mode, onStartup }: { visible: boolean; mode: "all" | "recommended"; onStartup?: () => void }) {
   const [list, setList] = useState<ProgramList | null>(null);
   /** The list could not be read; that is not the same as an empty list. */
   const [unread, setUnread] = useState(false);
@@ -54,6 +55,15 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
   /** Programs whose window was closed before they were gone. */
   const [waiting, setWaiting] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  /** The program shown on the right; the first of the list when none was picked. */
+  const [focus, setFocus] = useState<string | null>(null);
+  /** Recommended programs checked for removal. */
+  const [chosen, setChosen] = useState<string[]>([]);
+  /** The startup entries, to show those of a program. */
+  const [entries, setEntries] = useState<StartupEntry[]>([]);
+  const [catalog, setCatalog] = useState<CatalogItem[]>([]);
+  /** Checked programs still to be asked about, one after the other. */
+  const queue = useRef<string[]>([]);
 
   const all = useMemo(() => list?.programs ?? [], [list]);
   const plain = useMemo(() => all.filter((program) => program.lock !== "system"), [all]);
@@ -119,25 +129,34 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
   useEffect(() => {
     if (!visible) return;
     void again.current();
-    return () => setFinished([]);
+    void backend.then((api) => api.startupList()).then((found) => setEntries(found.entries), () => setEntries([]));
+    if (mode === "recommended") void backend.then((api) => api.programsCatalog()).then(setCatalog, () => setCatalog([]));
+    return () => {
+      setFinished([]);
+      // The checked ones left are not asked about on another screen.
+      queue.current = [];
+    };
   }, [visible, mode]);
 
   const asking = useRef(false);
-  const ask = async (program: Program) => {
-    if (open.current || asking.current) return;
+  /** Opens the confirmation; says whether it did, or why not. */
+  const ask = async (program: Program, fresh?: ProgramList): Promise<"opened" | "busy" | "gone" | "away"> => {
+    if (open.current || asking.current) return "busy";
     asking.current = true;
     try {
       // While the list is being read, what it will show is asked about.
-      let now = list;
-      while (reading.current) now = await reading.current;
+      let now = fresh ?? list;
+      while (!fresh && reading.current) now = await reading.current;
+      if (!shown.current || shownMode.current !== mode) return "away";
       const found = now?.programs.find((other) => other.id === program.id);
-      if (!now || !found || found.lock !== null || !shown.current || shownMode.current !== mode) return;
+      if (!now || !found || found.lock !== null) return "gone";
       askedIn.current = now.revision;
       open.current = true;
       setConfirmed([]);
       setMark(null);
       setStage("ask");
       setAsked(found);
+      return "opened";
     } finally {
       asking.current = false;
     }
@@ -148,13 +167,38 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
     setStage("ask");
   };
 
-  /** Closes the window. An uninstaller that still runs goes on by itself. */
+  /** Asks about the next checked program, if any is left. */
+  const latest = useRef({ list, ask });
+  const next = () => {
+    const id = queue.current.shift();
+    if (!id) return;
+    // What is installed now: an uninstaller may have taken others with it.
+    void read().then((fresh) => {
+      if (!fresh) {
+        queue.current = [];
+        return;
+      }
+      const program = fresh.programs.find((other) => other.id === id && other.lock === null);
+      if (!program) return next();
+      void latest.current.ask(program, fresh).then((outcome) => {
+        // Removed with another one, or locked now: the next one.
+        if (outcome === "gone") next();
+        // Another window is open: asked about when it closes.
+        else if (outcome === "busy") queue.current.unshift(id);
+        else if (outcome === "away") queue.current = [];
+      });
+    });
+  };
+  /** Closes the window. An uninstaller that still runs goes on by itself. Cancelling stops the checked ones that are left. */
   const close = () => {
     if (stage === "starting") return;
     if (asked && stage === "running") setWaiting((current) => [...current.filter((id) => id !== asked.id), asked.id]);
     const done = stage === "done";
+    const onward = stage === "running" || done;
     leave();
     if (done) void again.current();
+    if (onward) next();
+    else queue.current = [];
   };
   // Registered once and reading the latest state; see `ContextMenu`.
   const shut = useRef(close);
@@ -201,7 +245,10 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
         setWaiting((ids) => ids.filter((other) => other !== id));
         if (now.programs.some((program) => program.name === known.name && program.publisher === known.publisher)) {
           // Still installed, registered under another key.
-          if (inWindow) leave();
+          if (inWindow) {
+            leave();
+            next();
+          }
         } else if (inWindow) setStage("done");
         else setFinished((done) => [...done, known.name]);
       }
@@ -223,6 +270,7 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
       setStage("running");
     } catch (reason) {
       const texts: Record<string, TextKey> = { busy: "startBusy", changed: "startChanged" };
+      queue.current = [];
       // Declining the request of Windows is a choice, not a failure.
       if (reason !== "declined") setMark({ id: asked.id, text: texts[String(reason)] ?? "notStarted" });
       leave();
@@ -244,10 +292,110 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
     });
   };
 
+  latest.current = { list, ask };
+  const shownProgram = rows.find((program) => program.id === focus) ?? rows[0] ?? null;
+  const total = rows.reduce((sum, program) => sum + (program.size ?? 0), 0);
+  const removable = rows.filter((program) => program.lock === null);
+  const picked = removable.filter((program) => chosen.includes(program.id));
+  const absent = catalog.filter((item) => !advised.some((program) => program.name.trim().toLowerCase().startsWith(item.label.toLowerCase())));
+  const pickAll = (on: boolean) => setChosen(on ? removable.map((program) => program.id) : []);
+  const removeChosen = () => {
+    if (picked.length === 0 || open.current) return;
+    queue.current = picked.map((program) => program.id);
+    setChosen([]);
+    next();
+  };
+
+  const detail = (program: Program) => {
+    const own = entriesOf(program, entries);
+    const share = program.size !== null && total > 0 ? Math.round((program.size / total) * 100) : null;
+    return (
+      <aside className="card dpanel" aria-label={program.name}>
+        <div className="dtop">
+          <i className="fi big" style={{ background: badge(program.name) }}>
+            {program.name.slice(0, 1).toUpperCase()}
+          </i>
+          <div>
+            <b title={program.name}>{program.name}</b>
+            {mode === "recommended" && <span className="sub num">{[program.version, program.publisher].filter(Boolean).join(" · ")}</span>}
+          </div>
+        </div>
+        {mode === "all" && share !== null && (
+          <div className="share">
+            <div className="srow">
+              <span>{t("shareOfAll")}</span>
+              <b className="num">{share === 0 && program.size ? "<1" : share}%</b>
+            </div>
+            <div className="bar">
+              <i style={{ width: `${Math.max(share, 1)}%`, background: badge(program.name) }} />
+            </div>
+          </div>
+        )}
+        <dl className="dl">
+          {mode === "recommended" && program.recommended && (
+            <>
+              <dt>{t("neededWhen")}</dt>
+              <dd>{t(program.recommended === "certificate" ? "againCertificate" : "againBank")}</dd>
+              {program.installed && (
+                <>
+                  <dt>{t("installedOn")}</dt>
+                  <dd className="num">{program.installed}</dd>
+                </>
+              )}
+            </>
+          )}
+          {mode === "all" && program.location && (
+            <>
+              <dt>{t("installPlace")}</dt>
+              <dd className="dpath">{program.location}</dd>
+            </>
+          )}
+          {mode === "all" && program.command && (
+            <>
+              <dt>{t("removeBy")}</dt>
+              <dd>{t(/msiexec/i.test(program.command) ? "byMsi" : "byUninstaller")}</dd>
+            </>
+          )}
+        </dl>
+        {(own.length > 0 || (mode === "all" && program.personal)) && (
+          <>
+            <h4>{t(mode === "recommended" ? "runsAlong" : "alongside")}</h4>
+            {own.map((entry) => (
+              <div key={entry.id} className="linkrow go" role="button" onClick={() => onStartup?.()}>
+                <span className="fit" title={entry.name}>
+                  {t("startup")} · {entry.name}
+                </span>
+                <span className="sp" />
+                <span className={`tag ${entry.enabled ? "p" : "lock"}`}>{t(entry.enabled ? "switchOn" : "switchOff")}</span>
+                <Icon name="chev" />
+              </div>
+            ))}
+            {mode === "all" && program.personal && (
+              <div className="linkrow">
+                <span className="tag warn">{t("keepsPersonal")}</span>
+              </div>
+            )}
+          </>
+        )}
+        {mode === "all" && (
+          <div className="acts">
+            <button className="btn" disabled={!program.location} onClick={() => program.location && void backend.then((api) => api.reveal(program.location as string))}>
+              <Icon name="open" />
+              {t("installFolder")}
+            </button>
+            <button className="btn pri" disabled={program.lock !== null} onClick={() => void ask(program)}>
+              {t("uninstall")}
+            </button>
+          </div>
+        )}
+      </aside>
+    );
+  };
+
   return (
     <>
-      <div className="head" hidden={mode === "recommended" && finished.length === 0} inert={asked !== null}>
-        {mode === "all" && (
+      <div className="head" inert={asked !== null}>
+        {mode === "all" ? (
           <>
         <div className="seg">
           <span className={everything ? "" : "on"} onClick={() => setEverything(false)}>
@@ -261,6 +409,16 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
         </div>
         <input className="findbox" value={query} placeholder={t("findName")} spellCheck={false} onChange={(event) => setQuery(event.target.value)} />
           </>
+        ) : (
+          <span className="headsum">
+            {t("installedNum")} <b className="num">{count(advised.length)}</b>
+            {catalog.length > 0 && (
+              <>
+                <i />
+                {t("lookedFor")} <b className="num">{count(catalog.length)}</b>
+              </>
+            )}
+          </span>
         )}
         <span className="sp" />
         {finished.length > 0 && (
@@ -269,62 +427,58 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
             {t("uninstalled")} <b>{finished.join(" · ")}</b>
           </span>
         )}
+        {mode === "all" && total > 0 && (
+          <span className="headsum">
+            {t("sum")} <b className="num">{size(total)}</b>
+          </span>
+        )}
+        {mode === "recommended" && (
+          <button className="btn pri" disabled={picked.length === 0} onClick={removeChosen}>
+            {t("uninstall")}
+            {picked.length > 0 && <b className="num">{count(picked.length)}</b>}
+          </button>
+        )}
       </div>
       <div className="cont" inert={asked !== null}>
         {unread && <div className="card empty sub">{t("unread")}</div>}
         {list && (
+          <div className="dsplit">
           <div className="card found">
-            <div className={`lhead prog${mode === "recommended" ? " rec" : ""}`}>
+            {mode === "recommended" ? (
+              <div className="lhead prog rec">
+                <Check state={picked.length === 0 ? false : picked.length === removable.length ? true : "some"} disabled={removable.length === 0} onChange={pickAll} />
+                <span />
+                <span className={heading("name")} onClick={() => sortBy("name")}>
+                  {t("name")}
+                </span>
+                <span>{t("purpose")}</span>
+                <span className={`r ${heading("size")}`} onClick={() => sortBy("size")}>
+                  {t("size")}
+                </span>
+                <span />
+              </div>
+            ) : (
+            <div className="lhead prog">
               <span />
               <span className={heading("name")} onClick={() => sortBy("name")}>
                 {t("name")}
               </span>
-              {mode === "recommended" ? (
-                <>
-                  <span>{t("purpose")}</span>
-                  <span>{t("neededWhen")}</span>
-                </>
-              ) : (
-                <>
               <span className={heading("publisher")} onClick={() => sortBy("publisher")}>
                 {t("publisher")}
               </span>
               <span className={heading("installed")} onClick={() => sortBy("installed")}>
                 {t("installedOn")}
               </span>
-                </>
-              )}
               <span className={`r ${heading("size")}`} onClick={() => sortBy("size")}>
                 {t("size")}
               </span>
               <span />
-              <span />
             </div>
+            )}
             <div className="lbody">
               {rows.length === 0 && <div className="sub none">{t(mode === "recommended" ? "nothingRecommended" : "noPrograms")}</div>}
-              {rows.map((program) => (
-                <div key={program.id} className={`lrow prog${mode === "recommended" ? " rec" : ""}${program.lock ? " locked" : ""}`} onContextMenu={(event) => openMenu(event, program)}>
-                  <i className="fi" style={{ background: badge(program.name) }}>
-                    {program.name.slice(0, 1).toUpperCase()}
-                  </i>
-                  <span className="nm">
-                    <span title={program.name}>{program.name}</span>
-                    {program.version && !program.name.includes(program.version) && <span className="ver num">{program.version}</span>}
-                  </span>
-                  {mode === "recommended" && program.recommended ? (
-                    <>
-                      <span className="pt">{t(PURPOSES[program.recommended])}</span>
-                      <span className="pt">{t(program.recommended === "certificate" ? "againCertificate" : "againBank")}</span>
-                    </>
-                  ) : (
-                    <>
-                  <span className="pt" title={program.publisher}>
-                    {program.publisher}
-                  </span>
-                  <span className="pt num">{program.installed ?? ""}</span>
-                    </>
-                  )}
-                  <b className="num r">{program.size === null ? "" : size(program.size)}</b>
+              {rows.map((program) => {
+                const marks = (
                   <span className="marks">
                     {mode === "recommended" && program.running && <span className="tag warn">{t("runningNow")}</span>}
                     {program.lock && <span className="tag lock">{t(LOCKS[program.lock])}</span>}
@@ -332,12 +486,65 @@ export function Programs({ visible, mode }: { visible: boolean; mode: "all" | "r
                     {waiting.includes(program.id) && mark?.id !== program.id && <span className="tag warn">{t("notUninstalled")}</span>}
                     {mark?.id === program.id && <span className="tag warn">{t(mark.text)}</span>}
                   </span>
-                  <button className="btn unbtn" disabled={program.lock !== null} onClick={() => void ask(program)}>
-                    {t("uninstall")}
-                  </button>
+                );
+                const letter = (
+                  <i className="fi" style={{ background: badge(program.name) }}>
+                    {program.name.slice(0, 1).toUpperCase()}
+                  </i>
+                );
+                const name = (
+                  <span className="nm">
+                    <span title={program.name}>{program.name}</span>
+                    {program.version && !program.name.includes(program.version) && <span className="ver num">{program.version}</span>}
+                  </span>
+                );
+                const on = chosen.includes(program.id);
+                const classes = `lrow prog${mode === "recommended" ? " rec" : ""}${program.lock ? " locked" : ""}${shownProgram?.id === program.id ? " sel" : ""}`;
+                return mode === "recommended" ? (
+                  <div key={program.id} className={classes} onClick={() => setFocus(program.id)} onContextMenu={(event) => openMenu(event, program)}>
+                    <Check state={on} disabled={program.lock !== null} onChange={(checked) => setChosen((current) => (checked ? [...current, program.id] : current.filter((id) => id !== program.id)))} />
+                    {letter}
+                    {name}
+                    <span className="pt">{program.recommended ? t(PURPOSES[program.recommended]) : ""}</span>
+                    <b className="num r">{program.size === null ? "" : size(program.size)}</b>
+                    {marks}
+                  </div>
+                ) : (
+                  <div key={program.id} className={classes} onClick={() => setFocus(program.id)} onContextMenu={(event) => openMenu(event, program)}>
+                    {letter}
+                    {name}
+                  <span className="pt" title={program.publisher}>
+                    {program.publisher}
+                  </span>
+                  <span className="pt num">{program.installed ?? ""}</span>
+                  <b className="num r">{program.size === null ? "" : size(program.size)}</b>
+                    {marks}
                 </div>
-              ))}
+                );
+              })}
+              {mode === "recommended" && absent.length > 0 && (
+                <>
+                  <div className="lgroup">
+                    {t("notInstalled")}
+                    <span className="num">{count(absent.length)}</span>
+                  </div>
+                  {absent.map((item) => (
+                    <div key={item.label} className="lrow prog rec absent">
+                      <span />
+                      <i className="fi">{item.label.slice(0, 1).toUpperCase()}</i>
+                      <span className="nm">
+                        <span>{item.label}</span>
+                      </span>
+                      <span className="pt">{t(PURPOSES[item.purpose])}</span>
+                      <span />
+                      <span />
+                    </div>
+                  ))}
+                </>
+              )}
             </div>
+          </div>
+          {shownProgram && detail(shownProgram)}
           </div>
         )}
       </div>

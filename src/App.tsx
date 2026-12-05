@@ -3,10 +3,10 @@ import { backend } from "./api";
 import { Boundary } from "./Boundary";
 import { t } from "./i18n";
 import type { TextKey } from "./i18n";
-import { Icon } from "./icons";
+import { MenuIcon } from "./icons";
 import { keyboard } from "./keys";
 import { lastView, pref, setLastView } from "./settings";
-import type { IconName } from "./icons";
+import type { MenuIconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
 import { Clean } from "./views/Clean";
@@ -29,34 +29,34 @@ interface Item {
   key: TextKey;
   /** The name shown under the icon when the menu is a narrow rail. */
   short: TextKey;
-  icon: IconName;
-  /** Background of the icon. */
-  color: string;
+  icon: MenuIconName;
+  /** The two colours of the box of the icon, top to bottom. */
+  color: [string, string];
   view?: View;
 }
 
 const MENU: { group?: TextKey; items: Item[] }[] = [
   {
     items: [
-      { key: "analyze", short: "navUsage", icon: "map", color: "#3b82f6", view: "analyze" },
-      { key: "diskClean", short: "navClean", icon: "clean", color: "#10b981", view: "clean" },
-      { key: "recommended", short: "navRecommended", icon: "star", color: "#ef4444", view: "recommended" },
-      { key: "organize", short: "navOrganize", icon: "folder", color: "#f59f00", view: "organize" },
+      { key: "analyze", short: "navUsage", icon: "map", color: ["#5b9bff", "#2f6bff"], view: "analyze" },
+      { key: "diskClean", short: "navClean", icon: "clean", color: ["#34d7a0", "#0ea371"], view: "clean" },
+      { key: "recommended", short: "navRecommended", icon: "star", color: ["#ff7b7b", "#e23b3b"], view: "recommended" },
+      { key: "organize", short: "navOrganize", icon: "folder", color: ["#ffc23d", "#f08c00"], view: "organize" },
     ],
   },
   {
     group: "groupManage",
     items: [
-      { key: "programs", short: "navPrograms", icon: "app", color: "#8b5cf6", view: "programs" },
-      { key: "startup", short: "navStartup", icon: "boot", color: "#f97316", view: "startup" },
-      { key: "optimize", short: "navOptimize", icon: "gauge", color: "#06b6d4", view: "optimize" },
+      { key: "programs", short: "navPrograms", icon: "app", color: ["#a98bff", "#7247f0"], view: "programs" },
+      { key: "startup", short: "navStartup", icon: "boot", color: ["#ff9d4d", "#ee6a0c"], view: "startup" },
+      { key: "optimize", short: "navOptimize", icon: "gauge", color: ["#3fd6ee", "#0898b5"], view: "optimize" },
     ],
   },
 ];
 
 const FOOT: Item[] = [
-  { key: "history", short: "navHistory", icon: "log", color: "#64748b", view: "history" },
-  { key: "settings", short: "navSettings", icon: "set", color: "#64748b", view: "settings" },
+  { key: "history", short: "navHistory", icon: "log", color: ["#8f9db2", "#56647a"], view: "history" },
+  { key: "settings", short: "navSettings", icon: "set", color: ["#8f9db2", "#56647a"], view: "settings" },
 ];
 
 function App() {
@@ -69,6 +69,8 @@ function App() {
   });
   useEffect(() => setLastView(view), [view]);
   const [opened, setOpened] = useState(false);
+  // The optimization stays mounted once opened: a run goes on while another screen is shown.
+  const [optimizeOpened, setOptimizeOpened] = useState(view === "optimize");
   // What the status bar shows; set by the screen that is visible.
   const [status, setStatus] = useState<Partial<Record<View, string[]>>>({});
   // One setter per screen, each of them stable, so that a hidden screen
@@ -91,6 +93,7 @@ function App() {
   }, [exported]);
   const go = (next: View) => {
     if (next === "programs" || next === "recommended") setOpened(true);
+    if (next === "optimize") setOptimizeOpened(true);
     if (next !== view) setView(next);
   };
   const win = useRef<HTMLDivElement>(null);
@@ -136,9 +139,7 @@ function App() {
       className={item.view === view ? "on" : item.view ? "" : "off"}
       onClick={() => item.view && go(item.view)}
     >
-      <i className="mi" style={{ background: item.color }}>
-        <Icon name={item.icon} />
-      </i>
+      <MenuIcon name={item.icon} from={item.color[0]} to={item.color[1]} />
       <span className="long">{t(item.key)}</span>
       <span className="short">{t(item.short)}</span>
     </a>
@@ -156,7 +157,7 @@ function App() {
           </div>
         ))}
         <div className="fill" />
-        {LAB && entry({ key: "lab", short: "navLab", icon: "lab", color: "#64748b", view: "lab" })}
+        {LAB && entry({ key: "lab", short: "navLab", icon: "lab", color: ["#8f9db2", "#56647a"], view: "lab" })}
         {FOOT.map(entry)}
       </nav>
       <main className="main">
@@ -191,21 +192,21 @@ function App() {
         {opened && (
           <div className="screen" hidden={view !== "programs" && view !== "recommended"}>
             <Boundary name="programs">
-            <Programs visible={view === "programs" || view === "recommended"} mode={view === "recommended" ? "recommended" : "all"} />
+            <Programs visible={view === "programs" || view === "recommended"} mode={view === "recommended" ? "recommended" : "all"} onStartup={() => go("startup")} />
             </Boundary>
           </div>
         )}
-        {view === "optimize" && (
-          <div className="screen">
+        {optimizeOpened && (
+          <div className="screen" hidden={view !== "optimize"}>
             <Boundary name="optimize">
-            <Optimize onStartup={() => go("startup")} />
+            <Optimize visible={view === "optimize"} onClean={() => go("clean")} />
             </Boundary>
           </div>
         )}
         {view === "startup" && (
           <div className="screen">
             <Boundary name="startup">
-            <Startup />
+            <Startup onPrograms={() => go("programs")} />
             </Boundary>
           </div>
         )}

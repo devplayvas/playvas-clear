@@ -358,6 +358,22 @@ export async function runCommandSelftest(): Promise<boolean> {
         };
         const reverted = await api.startupUndo();
         report.startupAdminReverted = reverted.list.entries.map((entry) => `${entry.id}:${entry.enabled}`).sort().join("|") === before && reverted.failed === 0 && reverted.kept === 0;
+        // Several entries at once, as the optimization does it: those of all
+        // users with one request for rights, then turned on again.
+        const many = await api.startupOffMany([idOf("Sample Chat"), idOf("Sample Updater"), certId, serviceId, idOf("Sample Guard")]);
+        const manyBack = await api.startupOnMany(many.changed);
+        report.startupMany = {
+          done: [...many.done].sort(),
+          changed: [...many.changed].sort(),
+          failed: [...many.failed].sort(),
+          declined: many.declined,
+          offAfter: many.list.entries.filter((entry) => !entry.enabled).map((entry) => entry.id).sort(),
+          back: [...manyBack.done].sort(),
+          backFailed: manyBack.failed,
+          backDeclined: manyBack.declined,
+          sameAsBefore: manyBack.list.entries.map((entry) => `${entry.id}:${entry.enabled}`).sort().join("|") === before,
+          undoable: manyBack.list.undoable,
+        };
         report.startup = {
           seeded: shownAs(seeded),
           ids: seeded.entries.map((entry) => entry.id).sort(),
@@ -885,8 +901,11 @@ export async function runUiSelftest(): Promise<void> {
       press(shown()?.querySelectorAll(".head .seg span")[1] ?? null);
       await pause(200);
       const programRows = rowsOf();
-      const enabled = programRows.map((row) => row.querySelector(".unbtn") as HTMLButtonElement).filter((button) => !button.disabled);
+      // Picked in the list, removed from the side panel.
+      const enabled = programRows.filter((row) => !row.classList.contains("locked"));
       press(enabled[0] ?? null);
+      await pause(200);
+      press(shown()?.querySelector(".dpanel .acts .btn.pri") ?? null);
       await pause(200);
       const askShown = document.querySelector(".veil .unask") !== null;
       const focus = flat(document.activeElement);
@@ -911,14 +930,29 @@ export async function runUiSelftest(): Promise<void> {
       press(menu("추천 정리", "Recommended"));
       await pause(800);
       const tuneBefore = JSON.stringify((await (await backend).tuneList()).settings);
-      const helpers = rowsOf();
-      report.recommendedScreen = { rows: helpers.map(flat), enabled: helpers.filter((row) => !(row.querySelector(".unbtn") as HTMLButtonElement).disabled).length, overflowing: helpers.some((row) => row.scrollWidth > row.clientWidth + 1) };
-      press(menu("PC 최적화", "PC optimization"));
-      await waitFor(".screen:not([hidden]) .lrow.tune", 5_000);
-      const tuneRows = [...(shown()?.querySelectorAll(".lrow.tune") ?? [])];
+      const helpers = rowsOf().filter((row) => !row.classList.contains("absent"));
+      report.recommendedScreen = {
+        rows: helpers.map(flat),
+        enabled: helpers.filter((row) => !(row.querySelector(".chk") as HTMLInputElement | null)?.disabled).length,
+        absent: shown()?.querySelectorAll(".lrow.prog.rec.absent").length ?? 0,
+        catalog: (await (await backend).programsCatalog()).length,
+        overflowing: helpers.some((row) => row.scrollWidth > row.clientWidth + 1),
+      };
+      press(menu("최적화", "Optimize"));
+      await waitFor(".screen:not([hidden]) .lrow.trow", 8_000);
+      const tuneRows = [...(shown()?.querySelectorAll(".lrow.trow") ?? [])];
+      const scan = await (await backend).tuneScan();
+      const signed = (await (await backend).startupList()).entries.find((entry) => entry.path);
       report.tuneScreen = {
         rows: tuneRows.map(flat),
-        switches: tuneRows.map((row) => row.querySelector(".sw")?.getAttribute("aria-checked")).filter(Boolean),
+        checked: tuneRows.filter((row) => (row.querySelector(".chk") as HTMLInputElement | null)?.checked).length,
+        tiles: [...(shown()?.querySelectorAll(".ttile") ?? [])].map(flat),
+        drives: scan.drives.map((drive) => `${drive.letter}${drive.system ? "*" : ""} ${drive.last === null ? "none" : "seen"}`),
+        unread: scan.unread,
+        battery: scan.battery,
+        memory: scan.memory !== null,
+        facts: signed?.path ? await (await backend).fileFacts(signed.path).then((facts) => `${facts.size === null ? "none" : "size"} ${facts.signature}`) : "none",
+        overflowing: tuneRows.some((row) => row.scrollWidth > row.clientWidth + 1),
         changeRefused: await rejected((await backend).tuneSet("windowAnimation", "off")),
         rightsRefused: await rejected((await backend).startupSet("machine/service/nossvc", false)),
         unchanged: JSON.stringify((await (await backend).tuneList()).settings) === tuneBefore,

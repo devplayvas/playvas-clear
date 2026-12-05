@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PROTECTED_CHANGED, backend, protectFolder } from "../api";
 import type { ProtectedFolders } from "../api";
 import { Icon } from "../icons";
@@ -46,14 +46,14 @@ function Protected() {
   };
   const remove = (path: string) => void backend.then((api) => api.protectedRemove(path)).then(done, failed);
   return (
-    <div className="card protect">
+    <>
       <div className="ophead">
         <b>{t("protectedFolders")}</b>
         {list?.readable && <span className="sub num">{list.folders.length}</span>}
         {list && !list.readable && <span className="tag warn">{t("cannotRead")}</span>}
         {note && <span className="tag warn">{t(note)}</span>}
         <span className="sp" />
-        <button className="btn" disabled={!list?.readable} onClick={() => void add()}>
+        <button className="btn sm" disabled={!list?.readable} onClick={() => void add()}>
           <Icon name="open" />
           {t("addFolder")}
         </button>
@@ -70,7 +70,7 @@ function Protected() {
           </button>
         </div>
       ))}
-    </div>
+    </>
   );
 }
 
@@ -144,8 +144,37 @@ function ThemeCard({ value, on, onPick }: { value: settings.Style; on: boolean; 
   );
 }
 
+/** A group of settings, with its name and icon. */
+function Group({ page, label, icon, at, children }: { page: Page; label: TextKey; icon: IconName; at: (page: Page, element: HTMLDivElement | null) => void; children: React.ReactNode }) {
+  return (
+    <div className="card sgroup" data-page={page} ref={(element) => at(page, element)}>
+      <h3>
+        <Icon name={icon} />
+        {t(label)}
+      </h3>
+      {children}
+    </div>
+  );
+}
+
 export function Settings() {
   const [page, setPage] = useState<Page>("general");
+  const groups = useRef(new Map<Page, HTMLDivElement>());
+  const at = (key: Page, element: HTMLDivElement | null) => {
+    if (element) groups.current.set(key, element);
+    else groups.current.delete(key);
+  };
+  /** Moves to a group and marks it for a moment. */
+  const go = (key: Page) => {
+    setPage(key);
+    const element = groups.current.get(key);
+    if (!element) return;
+    element.scrollIntoView?.({ block: "nearest" });
+    element.classList.remove("flash");
+    void element.offsetWidth;
+    element.classList.add("flash");
+  };
+  const [builtIn, setBuiltIn] = useState(false);
   const [language, setLanguage] = useState(settings.language());
   const [theme, setTheme] = useState(settings.theme());
   const [style, setStyle] = useState(settings.style());
@@ -162,9 +191,9 @@ export function Settings() {
   }, []);
   // The answer known so far, without asking.
   useEffect(() => {
-    if (page !== "about" || !about || newer !== undefined) return;
+    if (!about || newer !== undefined) return;
     void update.newerVersion(about.version).then((found) => setNewer((current) => (current === undefined ? found : current)));
-  }, [page, about, newer]);
+  }, [about, newer]);
   const open = (which: "repo" | "notices") => void backend.then((api) => api.siteOpen(which)).catch(() => {});
   return (
     <>
@@ -172,16 +201,15 @@ export function Settings() {
         <div className="setwrap">
           <div className="card setnav" role="tablist">
             {PAGES.map(([key, label, icon]) => (
-              <a key={key} role="tab" aria-selected={page === key} className={page === key ? "on" : ""} onClick={() => setPage(key)}>
+              <a key={key} role="tab" aria-selected={page === key} className={page === key ? "on" : ""} onClick={() => go(key)}>
                 <Icon name={icon} />
                 <span>{t(label)}</span>
               </a>
             ))}
           </div>
           <div className="setpage">
-            {page === "general" && (
-              <div className="card">
-                <h3>{t("setGeneral")}</h3>
+            <div className="setcol">
+              <Group page="general" label="setGeneral" icon="set" at={at}>
                 <Row name="language">
                   <Choice
                     value={language}
@@ -221,46 +249,8 @@ export function Settings() {
                     }}
                   />
                 </Row>
-              </div>
-            )}
-            {page === "display" && (
-              <div className="card">
-                <h3>{t("setDisplay")}</h3>
-                <div className="themes" role="radiogroup" aria-label={t("theme")}>
-                  {(["ocean", "graphite"] as const).map((value) => (
-                    <ThemeCard
-                      key={value}
-                      value={value}
-                      on={style === value}
-                      onPick={() => {
-                        settings.setStyle(value);
-                        setStyle(value);
-                      }}
-                    />
-                  ))}
-                </div>
-                <Row name="mode">
-                  <Choice
-                    value={theme}
-                    options={[
-                      ["system", "system"],
-                      ["light", "light"],
-                      ["dark", "dark"],
-                    ]}
-                    onChange={(value) => {
-                      settings.setTheme(value);
-                      setTheme(value);
-                    }}
-                  />
-                </Row>
-                <Row name="zoom">
-                  <ZoomChoice />
-                </Row>
-              </div>
-            )}
-            {page === "organize" && (
-              <div className="card">
-                <h3>{t("organize")}</h3>
+              </Group>
+              <Group page="organize" label="organize" icon="folder" at={at}>
                 <Row name="orgStart">
                   <Pref
                     name="orgStart"
@@ -325,11 +315,8 @@ export function Settings() {
                     ]}
                   />
                 </Row>
-              </div>
-            )}
-            {page === "analyze" && (
-              <div className="card">
-                <h3>{t("analyze")}</h3>
+              </Group>
+              <Group page="analyze" label="analyze" icon="map" at={at}>
                 <Row name="mapColor">
                   <Pref
                     name="mapColor"
@@ -348,17 +335,50 @@ export function Settings() {
                     ]}
                   />
                 </Row>
-              </div>
-            )}
-            {page === "protection" && (
-              <>
+              </Group>
+            </div>
+            <div className="setcol">
+              <Group page="display" label="setDisplay" icon="sun" at={at}>
+                <div className="themes" role="radiogroup" aria-label={t("theme")}>
+                  {(["ocean", "graphite"] as const).map((value) => (
+                    <ThemeCard
+                      key={value}
+                      value={value}
+                      on={style === value}
+                      onPick={() => {
+                        settings.setStyle(value);
+                        setStyle(value);
+                      }}
+                    />
+                  ))}
+                </div>
+                <Row name="mode">
+                  <Choice
+                    value={theme}
+                    options={[
+                      ["system", "system"],
+                      ["light", "light"],
+                      ["dark", "dark"],
+                    ]}
+                    onChange={(value) => {
+                      settings.setTheme(value);
+                      setTheme(value);
+                    }}
+                  />
+                </Row>
+                <Row name="zoom">
+                  <ZoomChoice />
+                </Row>
+              </Group>
+              <Group page="protection" label="setProtection" icon="shield" at={at}>
                 <Protected />
-                <div className="card builtin">
-                  <div className="ophead">
-                    <b>{t("builtInProtection")}</b>
-                    <span className="sub num">{BUILT_IN.length}</span>
-                  </div>
-                  {BUILT_IN.map(([label, where]) => (
+                <div className="ophead toggle" role="button" aria-expanded={builtIn} onClick={() => setBuiltIn((open) => !open)}>
+                  <Icon name={builtIn ? "chevDown" : "chev"} />
+                  <b>{t("builtInProtection")}</b>
+                  <span className="sub num">{BUILT_IN.length}</span>
+                </div>
+                {builtIn &&
+                  BUILT_IN.map(([label, where]) => (
                     <div key={label} className="prow fixed">
                       <Icon name="lock" />
                       <span className="fit">{t(label)}</span>
@@ -367,11 +387,8 @@ export function Settings() {
                       </span>
                     </div>
                   ))}
-                </div>
-              </>
-            )}
-            {page === "about" && (
-              <div className="card">
+              </Group>
+              <Group page="about" label="setAbout" icon="info" at={at}>
                 <div className="about">
                   <i className="logo big" />
                   <div>
@@ -420,8 +437,8 @@ export function Settings() {
                     {t("reset")}
                   </button>
                 </Row>
-              </div>
-            )}
+              </Group>
+            </div>
           </div>
         </div>
       </div>

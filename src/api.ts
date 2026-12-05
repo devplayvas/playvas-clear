@@ -346,6 +346,8 @@ export interface Program {
   /** Bytes as the program states it, if it does. */
   size: number | null;
   location: string | null;
+  /** The folder of its uninstaller; only used to tell which startup entries belong to it. */
+  folder: string | null;
   /** What removing it runs. */
   command: string | null;
   scope: "user" | "machine";
@@ -360,6 +362,15 @@ export interface Program {
   lock: "system" | "security" | "none" | "unclear" | "protected" | null;
 }
 
+/** What taking startup changes back did; `left` are the ids that can be tried again. */
+export interface StartupUndo {
+  list: StartupList;
+  restored: number;
+  kept: number;
+  failed: number;
+  left: string[];
+}
+
 /** A setting of Windows that makes it respond faster. */
 export interface TuneSetting {
   key: string;
@@ -372,6 +383,38 @@ export interface TuneSetting {
 export interface TuneList {
   settings: TuneSetting[];
   undoable: boolean;
+}
+
+/** A fixed drive the optimizer of Windows can work on. */
+export interface TuneDrive {
+  letter: string;
+  label: string;
+  total: number;
+  free: number;
+  /** Windows is installed on it. */
+  system: boolean;
+  /** Seconds since 1970 of the last finished optimization, if Windows recorded one. */
+  last: number | null;
+}
+
+/** What the optimization screen reads about the computer. */
+export interface TuneScan {
+  memory: { used: number; total: number } | null;
+  battery: boolean | null;
+  drives: TuneDrive[];
+  /** The record of drive optimizations could not be read. */
+  unread: boolean;
+}
+
+export interface FileFacts {
+  size: number | null;
+  signature: "valid" | "unsigned" | "invalid" | null;
+}
+
+/** A product the recommended cleanup looks for. */
+export interface CatalogItem {
+  label: string;
+  purpose: NonNullable<Program["recommended"]>;
 }
 
 export interface ProgramList {
@@ -569,13 +612,28 @@ export interface Backend {
   tuneUndo(): Promise<{ list: TuneList; left: number }>;
   /** Opens a page of the settings of Windows. */
   tuneOpen(page: string): Promise<void>;
+  tuneScan(): Promise<TuneScan>;
+  /**
+   * Runs the drive optimizer of Windows on drives, with one request for
+   * administrator rights, and waits for it. `declined` says that request was declined.
+   */
+  tuneOptimize(letters: string[]): Promise<{ done: string[]; failed: string[]; declined: boolean }>;
+  /** Size and signature of a program file. Read-only. */
+  fileFacts(path: string): Promise<FileFacts>;
+  /** The products the recommended cleanup looks for. */
+  programsCatalog(): Promise<CatalogItem[]>;
   /** The programs that start with Windows. Read-only. */
   startupList(): Promise<StartupList>;
   /** Turns a startup program on or off; rejects with a short code such as `locked`. */
   startupSet(id: string, enabled: boolean): Promise<StartupList>;
   /** Takes back every change made since the application started. */
   /** `kept` were changed by something else and given up; `failed` can be tried again. */
-  startupUndo(): Promise<{ list: StartupList; restored: number; kept: number; failed: number }>;
+  startupUndo(): Promise<StartupUndo>;
+  /** Turns several startup programs off, those that need administrator rights with one request for them. */
+  /** `changed` are those this call turned off, which can be taken back; `done` also holds those that were off already. */
+  startupOffMany(ids: string[]): Promise<{ list: StartupList; done: string[]; changed: string[]; failed: string[]; declined: string[] }>;
+  /** Turns several startup programs on, as `startupOffMany` turns them off. */
+  startupOnMany(ids: string[]): Promise<{ list: StartupList; done: string[]; changed: string[]; failed: string[]; declined: string[] }>;
   orgPlaces(): Promise<OrgPlace[]>;
   /** Rejects with a short code if the folder cannot be read. */
   /** The contents of a folder; hidden entries only with `hidden`, system entries never. */
@@ -678,7 +736,13 @@ async function tauriBackend(): Promise<Backend> {
     tuneSet: (key, value) => invoke("tune_set", { key, value }),
     tuneUndo: () => invoke("tune_undo"),
     tuneOpen: (page) => invoke("tune_open", { page }),
+    tuneScan: () => invoke("tune_scan"),
+    tuneOptimize: (letters) => invoke("tune_optimize", { letters }),
+    fileFacts: (path) => invoke("file_facts", { path }),
+    programsCatalog: () => invoke("programs_catalog"),
     startupUndo: () => invoke("startup_undo"),
+    startupOffMany: (ids) => invoke("startup_off_many", { ids }),
+    startupOnMany: (ids) => invoke("startup_on_many", { ids }),
     orgPlaces: () => invoke("org_places"),
     orgList: (path, hidden) => invoke("org_list", { path, hidden: hidden ?? false }),
     orgSteps: () => invoke("org_steps"),

@@ -34,10 +34,10 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 | **Duplicate files** | Duplicates found by content. Keep the oldest, the newest or the copies in a preferred folder; at least one always stays |
 | **Cache cleanup** | Browser, Steam and application caches, temporary files and the Recycle Bin, each with what it contains and what changes after removal |
 | **Folder organizer** | Two panes side by side, each with its own tabs: drag and drop, rectangle selection, move, copy, rename, new folders, removal to the Recycle Bin after a confirmation, and multi-level undo that also brings removed items back. Moving to another drive copies first, compares the copy, then sends the original to the Recycle Bin. Files can be dragged in from File Explorer and out to it as copies. Favorite folders, the first nine reached with the number keys, opening the current folder in File Explorer, thumbnails of pictures and videos, and hidden files and file extensions shown or hidden |
-| **Installed programs** | Search and sort by name, publisher, date or size, then uninstall |
-| **Recommended removals** | Banking and certificate helpers that are installed again when a site needs them, gathered in one list |
-| **Startup programs** | Choose what starts with Windows with a single switch |
-| **PC optimization** | Animation and power settings in one place, with direct access to the related Windows settings |
+| **Installed programs** | Search and sort by name, publisher, date or size. A side panel shows the share of the total, the install folder, how the program is removed and the startup entries that come with it |
+| **Recommended removals** | Banking and certificate helpers that are installed again when a site needs them, gathered in one list with what each is for. Check several and remove them one after another |
+| **Startup programs** | Choose what starts with Windows with a single switch. A side panel shows the command, where it is registered, the digital signature of the file and the program it belongs to |
+| **PC optimization** | One scan lists what slows the computer down: startup programs, animations, the power plan and drives not optimized for a week. Safe changes are checked in advance and applied in one run, and the whole run can be taken back. Memory, free space and cache at a glance |
 | **History** | Every removal and change in one list. Take back files sent to the Recycle Bin, folder operations, startup switches and settings, also after a restart |
 | **Updates** | A mark in the title bar when a newer version is published |
 
@@ -46,6 +46,7 @@ Available in English and Korean, with two themes in light and dark and four zoom
 <div align="center">
 
 <img src="docs/images/caches.png" width="410" alt="Cache cleanup"> <img src="docs/images/startup.png" width="410" alt="Startup programs">
+<img src="docs/images/optimize.png" width="410" alt="PC optimization"> <img src="docs/images/programs.png" width="410" alt="Installed programs with the side panel">
 
 </div>
 

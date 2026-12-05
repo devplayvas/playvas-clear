@@ -155,9 +155,12 @@ if [ "$sandboxed" = 1 ]; then
     if jq -e '.startupAdmin.admin == ["machine/run/Sample Driver/system", "machine/run32/SmartCert/-", "machine/service/nossvc/-"]
       and .startupAdmin.certOff == false and .startupAdmin.serviceOff == false and .startupAdmin.serviceOn == true and .startupAdmin.serviceOffAgain == false
       and .startupAdmin.unknownService == "missing" and .startupAdminReverted
+      and (.startupMany | (.changed | length) == 3 and (.done | length) == 4 and (.failed | length) == 1 and (.failed[0] | test("Sample Guard"))
+        and .declined == [] and (.changed - .offAfter) == [] and (.done | any(test("Sample Updater"))) and (.changed | any(test("Sample Updater")) | not)
+        and .back == .changed and .backFailed == [] and .backDeclined == [] and .sameAsBefore)
       and .tune == {off: "off*", high: "high*", unsuitable: "unsuitable", unknown: "missing", openRefused: "locked", reverted: "on balanced 0"}
       and .programs.recommended == ["AnySign4PC Sample/certificate/-"] and .programs.recommendedGone' "$run_dir/report.json" > /dev/null; then
-      echo "ok    entries of all users, services, settings and recommended programs"
+      echo "ok    entries of all users, services, several at once, settings and recommended programs"
     else
       echo "WRONG outcome for entries of all users, services, settings or recommended programs"; status=1
     fi
@@ -193,6 +196,13 @@ if [ "${mode[0]:-}" = --selftest-ui ]; then
     echo "ok    changes to the real computer were refused"
   else
     echo "WRONG changes to the real computer were not refused"; status=1
+  fi
+  # What the optimization reads of the computer: memory, the fixed drives,
+  # and the size of a startup program's file. Nothing is run.
+  if jq -e '.recommendedScreen.catalog == 6 and .tuneScreen.memory and (.tuneScreen.drives | length) > 0 and (.tuneScreen.facts | startswith("size ")) and (.tuneScreen.rows | length) > 0 and (.tuneScreen.overflowing | not) and (.recommendedScreen.overflowing | not)' "$run_dir/report.json" > /dev/null; then
+    echo "ok    the optimization read the computer"
+  else
+    echo "WRONG the optimization did not read the computer"; jq -c '{recommendedScreen, tuneScreen}' "$run_dir/report.json"; status=1
   fi
 fi
 rm -rf "$run_dir"

@@ -40,6 +40,7 @@ export function mockPrograms(): Pick<Backend, "programsList" | "programsUninstal
     installed,
     size: megabytes === null ? null : megabytes * 1048576,
     location: /"([A-Z]:\\[^"]+)\\[^\\"]+"/.exec(command ?? "")?.[1] ?? null,
+    folder: /^"?([A-Z]:\\[^"]*?)\\[^\\"]+\.exe/i.exec(command ?? "")?.[1] ?? null,
     command,
     scope,
     synced: name === "Git" || name.startsWith("Telegram"),

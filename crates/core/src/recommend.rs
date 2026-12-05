@@ -21,19 +21,26 @@ pub enum Purpose {
 pub struct Item {
     /// Beginning of the registered name, in lower case.
     name: &'static str,
+    /// How the product names itself.
+    pub label: &'static str,
     pub purpose: Purpose,
     /// File names of its processes, as far as they were seen.
     pub processes: &'static [&'static str],
 }
 
 const ITEMS: [Item; 6] = [
-    Item { name: "anysign4pc", purpose: Purpose::Certificate, processes: &["AnySign4PC.exe", "AnySign4PCLauncher.exe"] },
-    Item { name: "스마트공동인증", purpose: Purpose::Certificate, processes: &["SmartCert.exe"] },
-    Item { name: "nprotect online security", purpose: Purpose::Keyboard, processes: &["nossvc.exe"] },
-    Item { name: "touchen nxkey", purpose: Purpose::Keyboard, processes: &[] },
-    Item { name: "ipinside lws", purpose: Purpose::Device, processes: &[] },
-    Item { name: "veraport", purpose: Purpose::Installer, processes: &[] },
+    Item { name: "anysign4pc", label: "AnySign4PC", purpose: Purpose::Certificate, processes: &["AnySign4PC.exe", "AnySign4PCLauncher.exe"] },
+    Item { name: "스마트공동인증", label: "스마트공동인증", purpose: Purpose::Certificate, processes: &["SmartCert.exe"] },
+    Item { name: "nprotect online security", label: "nProtect Online Security", purpose: Purpose::Keyboard, processes: &["nossvc.exe"] },
+    Item { name: "touchen nxkey", label: "TouchEn nxKey", purpose: Purpose::Keyboard, processes: &[] },
+    Item { name: "ipinside lws", label: "IPinside LWS", purpose: Purpose::Device, processes: &[] },
+    Item { name: "veraport", label: "Veraport", purpose: Purpose::Installer, processes: &[] },
 ];
+
+/// The products that are looked for.
+pub fn catalog() -> &'static [Item] {
+    &ITEMS
+}
 
 /// The listed product the program is, if it is one.
 pub fn item_of(program: &Program) -> Option<&'static Item> {

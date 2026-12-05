@@ -2,6 +2,7 @@ mod cleanup_cmd;
 mod commands;
 mod data;
 mod find_cmd;
+mod health_cmd;
 mod organize_cmd;
 mod programs_cmd;
 mod protected_cmd;
@@ -113,10 +114,16 @@ pub fn run() {
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,
+        startup_cmd::startup_on_many,
+        startup_cmd::startup_off_many,
         tune_cmd::tune_list,
         tune_cmd::tune_set,
         tune_cmd::tune_undo,
         tune_cmd::tune_open,
+        health_cmd::tune_scan,
+        health_cmd::tune_optimize,
+        health_cmd::file_facts,
+        health_cmd::programs_catalog,
     ]);
     #[cfg(feature = "lab")]
     let builder = builder.invoke_handler(tauri::generate_handler![
@@ -178,10 +185,16 @@ pub fn run() {
         startup_cmd::startup_list,
         startup_cmd::startup_set,
         startup_cmd::startup_undo,
+        startup_cmd::startup_on_many,
+        startup_cmd::startup_off_many,
         tune_cmd::tune_list,
         tune_cmd::tune_set,
         tune_cmd::tune_undo,
         tune_cmd::tune_open,
+        health_cmd::tune_scan,
+        health_cmd::tune_optimize,
+        health_cmd::file_facts,
+        health_cmd::programs_catalog,
         lab::lab_drag_out,
         lab::selftest_config,
         lab::selftest_done,

@@ -94,6 +94,10 @@ pub struct ProgramDto {
     /// Bytes, as the program states it.
     size: Option<u64>,
     location: Option<String>,
+    /// The folder of its uninstaller, on a local drive and outside Windows.
+    /// Many programs register no location; their files are often here.
+    /// Used only to tell which startup entries belong to the program.
+    folder: Option<String>,
     /// What removing it runs, for display.
     command: Option<String>,
     /// `user` or `machine`.
@@ -137,6 +141,12 @@ fn touches_protected(guard: &Guard, program: &Program, env: &Env) -> bool {
     })
 }
 
+/// Whether a folder lies outside the Windows folder; `false` if that is not known.
+fn outside_windows(folder: &Path, env: &Env) -> bool {
+    let lower = |path: &Path| path.to_string_lossy().to_lowercase();
+    variable(env)("SystemRoot").is_some_and(|root| !lower(folder).starts_with(&lower(Path::new(&root))))
+}
+
 fn variable(env: &Env) -> impl Fn(&str) -> Option<String> + '_ {
     |name| env.get(name).map(str::to_string)
 }
@@ -168,6 +178,12 @@ pub fn programs_list(state: State<'_, ProgramsState>) -> Result<ListDto, String>
                 personal: programs::keeps_personal_data(program, &variable(&env)),
                 synced: launch.as_ref().is_ok_and(|launch| is_synced(&guard, program, launch, &variable(&env))),
                 command: launch.as_ref().ok().map(Launch::shown),
+                folder: launch
+                    .as_ref()
+                    .ok()
+                    .and_then(|launch| Path::new(&launch.file).parent().map(Path::to_path_buf))
+                    .filter(|folder| crate::startup_cmd::local_file(folder) && outside_windows(folder, &env))
+                    .map(|folder| display_path(&folder)),
                 lock: match launch {
                     Err(lock) => Some(match lock {
                         Lock::System => "system",

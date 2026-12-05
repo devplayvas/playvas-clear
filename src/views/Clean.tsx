@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
+import { setCacheTotal } from "../cacheTotal";
 import type { CleanItem, CleanLocation, CleanScan } from "../api";
 import { Check } from "../Check";
 import { ContextMenu } from "../ContextMenu";
@@ -151,6 +152,7 @@ export function Clean({ visible, onStatus }: Props) {
       if (mine !== round.current) return;
       found.items.sort((a, b) => b.bytes - a.bytes || a.id.localeCompare(b.id));
       setScan(found);
+      setCacheTotal(found.items.reduce((sum, item) => sum + item.bytes, 0));
       setScannedAt(Date.now());
       // Only what is regenerated automatically starts out selected, and
       // nothing a running program still uses. What the user decided about
