@@ -5,6 +5,7 @@ import { Icon } from "../icons";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import * as settings from "../settings";
+import * as update from "../update";
 
 function Choice<T extends string>({ value, options, onChange }: { value: T; options: [T, TextKey][]; onChange: (value: T) => void }) {
   return (
@@ -76,6 +77,7 @@ export function Settings() {
   const [language, setLanguage] = useState(settings.language());
   const [theme, setTheme] = useState(settings.theme());
   const [style, setStyle] = useState(settings.style());
+  const [checking, setChecking] = useState(update.checking() ? "on" : "off");
   const [about, setAbout] = useState<{ version: string; errors: boolean } | null>(null);
   useEffect(() => {
     let active = true;
@@ -139,6 +141,20 @@ export function Settings() {
             <button className="btn" disabled={!about?.errors} onClick={() => void backend.then((api) => api.errorOpen()).catch(() => {})}>
               {t("reveal")}
             </button>
+          </div>
+          <div className="option">
+            <b>{t("updateCheck")}</b>
+            <Choice
+              value={checking}
+              options={[
+                ["on", "switchOn"],
+                ["off", "switchOff"],
+              ]}
+              onChange={(value) => {
+                update.setChecking(value === "on");
+                setChecking(value);
+              }}
+            />
           </div>
           <div className="option">
             <b>{t("version")}</b>

@@ -49,6 +49,8 @@ body {
 .tbar .wb svg { width: 11px; height: 11px; stroke: currentColor; fill: none; stroke-width: 1.2; }
 .tbar .wb:hover { background: var(--hover); color: var(--ink); }
 .tbar .wb.close:hover { background: #e5484d; color: #fff; }
+.tbar .newver { border: 0; border-radius: 999px; padding: 2px 9px; margin-right: 8px; background: var(--p); color: var(--p-ink); font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.tbar .newver:hover { filter: brightness(1.08); }
 .body { display: grid; grid-template-columns: 212px 1fr; min-height: 0; }
 .side { background: var(--side); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; }
 .side .sec { display: flex; flex-direction: column; gap: 2px; }

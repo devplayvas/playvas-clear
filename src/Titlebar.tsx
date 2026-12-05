@@ -1,7 +1,33 @@
 import { useEffect, useState } from "react";
-import { insideApp } from "./api";
+import { backend, insideApp } from "./api";
+import { t } from "./i18n";
+import { UPDATE_CHANGED, newerVersion } from "./update";
+import type { Newer } from "./update";
 
 type WindowApi = Awaited<typeof import("@tauri-apps/api/window")>;
+
+/** A newer published version while checking is on, followed when the setting changes. */
+function useNewer() {
+  const [newer, setNewer] = useState<Newer | null>(null);
+  useEffect(() => {
+    let active = true;
+    const look = () =>
+      void backend
+        .then((api) => api.about())
+        .then((about) => newerVersion(about.version))
+        .then(
+          (found) => active && setNewer(found),
+          () => active && setNewer(null),
+        );
+    look();
+    window.addEventListener(UPDATE_CHANGED, look);
+    return () => {
+      active = false;
+      window.removeEventListener(UPDATE_CHANGED, look);
+    };
+  }, []);
+  return newer;
+}
 
 /** Custom title bar: drag area and the minimise, maximise and close buttons. */
 export function Titlebar() {
@@ -27,6 +53,7 @@ export function Titlebar() {
     };
   }, []);
 
+  const newer = useNewer();
   const current = () => api?.getCurrentWindow();
 
   return (
@@ -34,6 +61,11 @@ export function Titlebar() {
       <i className="logo" data-tauri-drag-region />
       <b data-tauri-drag-region>PlayvasClear</b>
       <span className="sp" data-tauri-drag-region />
+      {newer && (
+        <button className="newver" title={newer.tag} onClick={() => void backend.then((api) => api.updateOpen(newer.tag)).catch(() => {})}>
+          {t("newVersion")} <span className="num">{newer.version}</span>
+        </button>
+      )}
       <button className="wb" aria-label="Minimize" onClick={() => void current()?.minimize()}>
         <svg viewBox="0 0 12 12">
           <path d="M1 6h10" />

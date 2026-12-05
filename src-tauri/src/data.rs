@@ -105,6 +105,36 @@ fn downloads() -> Option<PathBuf> {
     known_folders().into_iter().find(|(place, _)| *place == Place::Downloads).map(|(_, path)| path)
 }
 
+#[derive(Serialize)]
+pub struct NewerDto {
+    version: String,
+    tag: String,
+}
+
+/// Asks GitHub whether a version newer than this one is published: the
+/// version and its tag, or nothing. "lab" when this run does not ask (test
+/// builds, so that a self-test reaches nothing outside the computer),
+/// "failed" when there was no answer.
+#[tauri::command]
+pub async fn update_check() -> Result<Option<NewerDto>, String> {
+    if cfg!(feature = "lab") {
+        return Err("lab".into());
+    }
+    let answer = tauri::async_runtime::spawn_blocking(|| playvas_clear_core::update::fetch(&format!("PlayvasClear/{VERSION}")))
+        .await
+        .map_err(|_| "failed".to_string())?
+        .ok_or("failed")?;
+    Ok(playvas_clear_core::update::newer_in(VERSION, &answer).map(|newer| NewerDto { version: newer.version, tag: newer.tag }))
+}
+
+/// Opens the release page of a version in the browser. Only the page of a
+/// plain version tag on the project's own release list can be opened.
+#[tauri::command]
+pub fn update_open(tag: String) -> Result<(), String> {
+    let page = playvas_clear_core::update::page_of(&tag).ok_or("invalid")?;
+    tauri_plugin_opener::open_url(page, None::<&str>).map_err(|_| "failed".to_string())
+}
+
 /// Shows the record of errors in File Explorer.
 #[tauri::command]
 pub fn error_open() -> Result<(), String> {

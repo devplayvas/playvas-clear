@@ -573,6 +573,10 @@ export interface Backend {
   onOrgDone(handler: (event: OrgCarried) => void): Promise<() => void>;
   /** Saves a list as a new file in the Downloads folder and returns its path; nothing is replaced. */
   exportCsv(name: string, text: string): Promise<string>;
+  /** A published version newer than this one, or null; rejects with "lab" when this build does not ask, "failed" without an answer. */
+  updateCheck(): Promise<{ version: string; tag: string } | null>;
+  /** Opens the release page of a version in the browser. */
+  updateOpen(tag: string): Promise<void>;
 }
 
 export const insideApp = "__TAURI_INTERNALS__" in window;
@@ -639,6 +643,8 @@ async function tauriBackend(): Promise<Backend> {
     orgSummary: () => invoke("org_summary"),
     orgOpen: (path) => invoke("org_open", { path }),
     exportCsv: (name, text) => invoke("export_csv", { name, text }),
+    updateCheck: () => invoke("update_check"),
+    updateOpen: (tag) => invoke("update_open", { tag }),
     orgMeasure: (items, to) => invoke("org_measure", { items, to }),
     orgThumb: (path, size) => invoke("org_thumb", { path, size }),
     orgCarry: (items, to, copy) => invoke("org_carry", { items, to, copy }),

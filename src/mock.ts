@@ -442,5 +442,9 @@ export function mockBackend(): Backend {
       (window as unknown as { exported?: { name: string; text: string } }).exported = { name, text };
       return `C:\\Users\\user\\Downloads\\${name}`;
     },
+    updateCheck: async () => ({ version: "0.3.1", tag: "v0.3.1" }),
+    updateOpen: async (tag) => {
+      (window as unknown as { opened?: string }).opened = tag;
+    },
   };
 }

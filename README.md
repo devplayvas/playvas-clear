@@ -23,7 +23,7 @@ A free and open-source disk analyzer and PC cleanup tool for Windows 10 and 11.
 - **Everything in view.** A drive becomes a map: large folders are large, and every kind of file has its own colour.
 - **Every decision is yours.** Findings are listed down to individual files. Only what you select and confirm is removed.
 - **One tool for the whole PC.** Disk usage, caches, folders, programs, startup entries and performance settings in one window.
-- **Free and private.** No advertising, no account, no telemetry. File names and scan results stay on your PC.
+- **Free and private.** No advertising, no account, no telemetry. File names and scan results stay on your PC. The only connection it makes is a check on GitHub for a newer version number, once a day, which can be turned off in Settings.
 
 ## Features
 

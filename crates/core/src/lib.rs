@@ -26,6 +26,7 @@ pub mod services;
 pub mod startup;
 pub mod sync_roots;
 pub mod thumb;
+pub mod update;
 pub mod treemap;
 pub mod transfer;
 pub mod tune;
