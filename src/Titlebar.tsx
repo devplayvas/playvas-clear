@@ -6,23 +6,32 @@ import type { Newer } from "./update";
 
 type WindowApi = Awaited<typeof import("@tauri-apps/api/window")>;
 
+/** Looked at again this often, so that a window left open asks once a day too. */
+const AGAIN = 60 * 60 * 1000;
+
 /** A newer published version while checking is on, followed when the setting changes. */
 function useNewer() {
   const [newer, setNewer] = useState<Newer | null>(null);
   useEffect(() => {
-    let active = true;
-    const look = () =>
+    // Only the latest look counts: an answer that arrives after the setting
+    // was turned off is not shown.
+    let latest = 0;
+    const look = () => {
+      const mine = ++latest;
       void backend
         .then((api) => api.about())
         .then((about) => newerVersion(about.version))
         .then(
-          (found) => active && setNewer(found),
-          () => active && setNewer(null),
+          (found) => mine === latest && setNewer(found),
+          () => mine === latest && setNewer(null),
         );
+    };
     look();
+    const timer = window.setInterval(look, AGAIN);
     window.addEventListener(UPDATE_CHANGED, look);
     return () => {
-      active = false;
+      latest = -1;
+      window.clearInterval(timer);
       window.removeEventListener(UPDATE_CHANGED, look);
     };
   }, []);

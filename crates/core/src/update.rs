@@ -32,7 +32,7 @@ impl Version {
         let mut parts = core.split('.');
         for number in &mut numbers {
             let part = parts.next()?;
-            if part.is_empty() || part.len() > 9 || !part.bytes().all(|byte| byte.is_ascii_digit()) {
+            if part.is_empty() || part.len() > 9 || !part.bytes().all(|byte| byte.is_ascii_digit()) || (part.len() > 1 && part.starts_with('0')) {
                 return None;
             }
             *number = part.parse().ok()?;
@@ -43,7 +43,9 @@ impl Version {
         let pre = match pre {
             Some(pre) => {
                 let pre: Vec<String> = pre.split('.').map(str::to_string).collect();
-                if pre.iter().any(|part| part.is_empty() || part.len() > 20 || !part.bytes().all(|byte| byte.is_ascii_alphanumeric())) {
+                // As semantic versioning has it: no leading zeros in numbers.
+                let leading_zero = |part: &String| part.len() > 1 && part.starts_with('0') && part.bytes().all(|byte| byte.is_ascii_digit());
+                if pre.iter().any(|part| part.is_empty() || part.len() > 20 || !part.bytes().all(|byte| byte.is_ascii_alphanumeric()) || leading_zero(part)) {
                     return None;
                 }
                 pre
@@ -125,9 +127,13 @@ pub fn newer_in(current: &str, answer: &str) -> Option<Newer> {
 #[cfg(windows)]
 pub fn fetch(agent: &str) -> Option<String> {
     use windows::Win32::Networking::WinHttp::{
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE, WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen,
-        WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_ADDREQ_FLAG_ADD, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpAddRequestHeaders, WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts,
     };
+    use std::time::{Duration, Instant};
+    /// The whole answer, however slowly it comes, is waited for this long at most.
+    const ALL_IN: Duration = Duration::from_secs(30);
+    let started = Instant::now();
     use windows::core::{HSTRING, PCWSTR};
 
     /// Closes a handle when it goes out of use.
@@ -151,6 +157,10 @@ pub fn fetch(agent: &str) -> Option<String> {
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 10_000, 15_000).ok()?;
         let connection = open(WinHttpConnect(session.0, &HSTRING::from(HOST), 443, 0))?;
         let request = open(WinHttpOpenRequest(connection.0, &HSTRING::from("GET"), &HSTRING::from(LIST), PCWSTR::null(), PCWSTR::null(), std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        // The headers of the answer are waited for apart from the timeouts
+        // above (90 seconds unless set), and each redirect starts the wait anew.
+        WinHttpSetOption(Some(request.0), WINHTTP_OPTION_RECEIVE_RESPONSE_TIMEOUT, Some(&15_000u32.to_ne_bytes())).ok()?;
+        WinHttpSetOption(Some(request.0), WINHTTP_OPTION_MAX_HTTP_AUTOMATIC_REDIRECTS, Some(&3u32.to_ne_bytes())).ok()?;
         let headers: Vec<u16> = "Accept: application/vnd.github+json\r\n".encode_utf16().collect();
         WinHttpAddRequestHeaders(request.0, &headers, WINHTTP_ADDREQ_FLAG_ADD).ok()?;
         WinHttpSendRequest(request.0, None, None, 0, 0, 0).ok()?;
@@ -170,7 +180,7 @@ pub fn fetch(agent: &str) -> Option<String> {
                 break;
             }
             answer.extend_from_slice(chunk.get(..read as usize)?);
-            if answer.len() > MAX_ANSWER {
+            if answer.len() > MAX_ANSWER || started.elapsed() > ALL_IN {
                 return None;
             }
         }
@@ -201,11 +211,12 @@ mod tests {
         assert!(v("1.0.0-alpha") < v("1.0.0-alpha.1"));
         assert!(v("1.0.0-1") < v("1.0.0-alpha"));
         assert_eq!(v("v0.3.0"), v("0.3.0"));
+        assert_eq!(v("0.0.0-0.alpha0"), v("0.0.0-0.alpha0"));
     }
 
     #[test]
     fn refuses_what_is_not_a_version_number() {
-        for text in ["", "v", "1", "1.2", "1.2.3.4", "1.2.x", "1.2.3-", "1.2.3-a..b", "1.2.3-a b", "1.2.3/../x", "１.2.3", "1.2.3-ß", "1234567890.0.0"] {
+        for text in ["", "v", "1", "1.2", "1.2.3.4", "1.2.x", "1.2.3-", "1.2.3-a..b", "1.2.3-a b", "1.2.3/../x", "１.2.3", "1.2.3-ß", "1234567890.0.0", "000.3.0", "0.03.0", "1.0.0-01"] {
             assert_eq!(Version::parse(text), None, "{text}");
         }
     }
