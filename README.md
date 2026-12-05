@@ -99,6 +99,7 @@ The current builds are pre-releases. The installer is not digitally signed, so W
 | User interface (React) | Standard user | Presentation only; has no direct file system access |
 | Core (Rust) | Standard user | Scanning, rule evaluation, protected-path enforcement, removal engine, operation log |
 | Elevated helper (Rust) | Administrator, on demand | The same executable, started for a single change of startup entries or services of all users; exits when the change is made |
+| Windows Drive Optimizer | Administrator, on demand | Started by PC optimization for the checked drives after the Windows permission prompt; completion is confirmed from the Windows event log |
 
 All removal requests pass through a single engine that validates every path against the protected list.
 
