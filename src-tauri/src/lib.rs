@@ -91,6 +91,8 @@ pub fn run() {
         organize_cmd::org_undo,
         organize_cmd::org_summary,
         organize_cmd::org_open,
+        organize_cmd::org_open_folder,
+        organize_cmd::org_drag_out,
         organize_cmd::org_measure,
         organize_cmd::org_carry,
         organize_cmd::org_cancel,
@@ -149,6 +151,8 @@ pub fn run() {
         organize_cmd::org_undo,
         organize_cmd::org_summary,
         organize_cmd::org_open,
+        organize_cmd::org_open_folder,
+        organize_cmd::org_drag_out,
         organize_cmd::org_measure,
         organize_cmd::org_carry,
         organize_cmd::org_cancel,
@@ -191,6 +195,10 @@ pub fn run() {
             let hidden = lab::start_selftest_watchdog();
             #[cfg(not(feature = "lab"))]
             let hidden = false;
+            if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+                // Everything a tenth smaller than laid out, the self-test included.
+                let _ = window.set_zoom(data::ZOOM);
+            }
             if !hidden && let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 data::restore_window(&window);
                 let _ = window.show();

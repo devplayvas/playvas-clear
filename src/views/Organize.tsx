@@ -7,7 +7,7 @@ import { count, day, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
-import { QUICK_LIMIT, quickFolders, setQuickFolders } from "../settings";
+import { FAVORITE_KEYS, FAVORITE_LIMIT, TAB_LIMIT, favoriteFolders, oldQuickFolders, savedTabs, setFavoriteFolders, setSavedTabs } from "../settings";
 import { thumbnail } from "../thumbs";
 import { KIND_COLORS } from "./Treemap";
 
@@ -68,8 +68,8 @@ function FileIcon({ item, extension, thumbs }: { item: OrgItem; extension: strin
   );
 }
 
-/** Where folders are dropped to add them to quick move. */
-const QUICK = "::quick";
+/** Where folders are dropped to add them to the favorites. */
+const FAVORITES = "::favorites";
 
 /** The drive of a path, as `c:`; paths on different drives are moved by copying. */
 const driveOf = (path: string) => path.slice(0, 2).toLowerCase();
@@ -89,6 +89,17 @@ interface PaneState {
   anchor: string | null;
 }
 
+/** A tab of a pane. The tab in use lives in the pane itself; the others keep where they were. */
+interface Tab {
+  path: string;
+  history: string[];
+}
+interface Tabs {
+  list: Tab[];
+  /** The tab in use. */
+  at: number;
+}
+
 type Ask =
   | { type: "failed"; items: OrgRefused[] }
   | { type: "bulk"; items: string[]; to: string }
@@ -102,6 +113,8 @@ interface Drag {
   y: number;
   /** The folder under the pointer, if entries may be dropped there. */
   over: string | null;
+  /** Dragged in from another program. */
+  outside?: boolean;
 }
 
 interface Props {
@@ -161,18 +174,31 @@ export function Organize({ visible, backRef, openRef }: Props) {
   const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
   const [tree, setTree] = useState<Record<string, OrgItem[]>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
-  // Folders reached with the keys 1 to 9.
-  const [quick, setQuickState] = useState<string[]>(quickFolders);
-  const setQuick = (paths: string[]) => {
-    setQuickState(paths);
-    setQuickFolders(paths);
+  // Favorite folders; the first nine are reached with the keys 1 to 9.
+  const [favorites, setFavoritesState] = useState<string[]>(() => favoriteFolders() ?? []);
+  const setFavorites = (paths: string[]) => {
+    const next = [...new Set(paths)].slice(0, FAVORITE_LIMIT);
+    setFavoritesState(next);
+    setFavoriteFolders(next);
   };
-  const addQuick = (paths: string[]) => setQuick([...now.current.quick, ...paths.filter((path) => !now.current.quick.includes(path))].slice(0, QUICK_LIMIT));
+  const addFavorites = (paths: string[]) => setFavorites([...now.current.favorites, ...paths.filter((path) => !now.current.favorites.includes(path))]);
+  /** Moves a favorite one place up or down. */
+  const shiftFavorite = (path: string, by: -1 | 1) => {
+    const list = [...now.current.favorites];
+    const at = list.indexOf(path);
+    if (at < 0 || at + by < 0 || at + by >= list.length) return;
+    [list[at], list[at + by]] = [list[at + by], list[at]];
+    setFavorites(list);
+  };
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
+  const [tabs, setTabs] = useState<[Tabs, Tabs]>([
+    { list: [], at: 0 },
+    { list: [], at: 0 },
+  ]);
 
   // The latest state, for handlers that are registered once.
-  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, quick });
-  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, quick };
+  const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, favorites, tabs, menu });
+  now.current = { panes, active, renaming, ask, drag, addressing, cut, sort, two, carrying, favorites, tabs, menu };
   const press = useRef<{ x: number; y: number; item: OrgItem; pane: 0 | 1 } | null>(null);
   // The path whose name is being edited; cleared the moment the edit ends.
   const editing = useRef<string | null>(null);
@@ -185,6 +211,15 @@ export function Organize({ visible, backRef, openRef }: Props) {
     setRenaming(null);
   };
   const dragged = useRef(false);
+  // A rectangle drawn from the empty part of a pane to select what it touches; in the pane's own coordinates, scrolling included.
+  const banding = useRef<{ pane: 0 | 1; box: HTMLElement; x: number; y: number; px: number; py: number; base: string[]; moved: boolean; timer: number } | null>(null);
+  const [band, setBand] = useState<{ pane: 0 | 1; left: number; top: number; width: number; height: number } | null>(null);
+  // While entries are dragged out of the window; what comes back meanwhile is not taken in.
+  const leaving = useRef(false);
+  const shownNow = useRef(visible);
+  shownNow.current = visible;
+  // The tab under what is being dragged, which is brought up after a moment.
+  const hovering = useRef<{ tab: string; timer: number } | null>(null);
 
   const say = useCallback((text: string) => {
     if (text) setNotice(text);
@@ -198,12 +233,16 @@ export function Organize({ visible, backRef, openRef }: Props) {
   const patch = (index: 0 | 1, change: (pane: PaneState) => PaneState) =>
     setPanes((current) => (index === 0 ? [change(current[0]), current[1]] : [current[0], change(current[1])]));
 
+  // The latest request of each pane; an answer to an older one is dropped.
+  const asked = useRef([0, 0]);
   /** Shows a folder in a pane. `remember` puts the folder shown so far on its trail. */
   const show = useCallback(
     async (index: 0 | 1, path: string, remember = true) => {
+      const ticket = ++asked.current[index];
       const api = await backend;
       try {
         const list = await api.orgList(path);
+        if (ticket !== asked.current[index]) return false;
         patch(index, (pane) => ({
           list,
           history: remember && pane.list && pane.list.path !== list.path ? [...pane.history, pane.list.path].slice(-50) : pane.history,
@@ -212,15 +251,77 @@ export function Organize({ visible, backRef, openRef }: Props) {
         }));
         return true;
       } catch (reason) {
-        say(t(REASONS[String(reason)] ?? "refFailed"));
+        if (ticket === asked.current[index]) say(t(REASONS[String(reason)] ?? "refFailed"));
         return false;
       }
     },
     [say],
   );
 
+  // The tabs as they are now, ahead of the next drawing; tab changes run one after another.
+  const tabsNow = useRef(tabs);
+  const tabQueue = useRef<Promise<unknown>>(Promise.resolve());
+  const patchTabs = (index: 0 | 1, change: (set: Tabs) => Tabs) => {
+    const next: [Tabs, Tabs] = index === 0 ? [change(tabsNow.current[0]), tabsNow.current[1]] : [tabsNow.current[0], change(tabsNow.current[1])];
+    tabsNow.current = next;
+    setTabs(next);
+  };
+  const queueTab = (step: () => Promise<unknown> | void) => {
+    tabQueue.current = tabQueue.current.then(step).catch(() => {});
+  };
+  /** The tabs of a pane, with the one in use brought up to date. */
+  const currentTabs = (index: 0 | 1): Tabs => {
+    const set = tabsNow.current[index];
+    const pane = now.current.panes[index];
+    if (!pane.list) return set;
+    const path = pane.list.path;
+    return { ...set, list: set.list.map((tab, at) => (at === set.at ? { path, history: pane.history } : tab)) };
+  };
+  /** Shows the tab `to` of `set`; the tabs change only once its folder is shown. */
+  const goTab = async (index: 0 | 1, set: Tabs, to: number) => {
+    const tab = set.list[to];
+    setActive(index);
+    if (!(await show(index, tab.path, false))) return;
+    patchTabs(index, () => ({ ...set, at: to }));
+    patch(index, (pane) => ({ ...pane, history: tab.history }));
+  };
+  const switchTab = (index: 0 | 1, to: number) =>
+    queueTab(() => {
+      const set = currentTabs(index);
+      if (to !== set.at && set.list[to]) return goTab(index, set, to);
+    });
+  /** Opens a tab after the others, with `path` or the folder shown. */
+  const newTab = (index: 0 | 1, path?: string) =>
+    queueTab(() => {
+      const set = currentTabs(index);
+      const where = path ?? now.current.panes[index].list?.path;
+      if (!where || set.list.length >= TAB_LIMIT) return;
+      const list = [...set.list, { path: where, history: [] }];
+      return goTab(index, { ...set, list }, list.length - 1);
+    });
+  /** Closes a tab; -1 is the one in use when it is closed. */
+  const closeTab = (index: 0 | 1, chosen: number) =>
+    queueTab(() => {
+      const set = currentTabs(index);
+      const which = chosen < 0 ? set.at : chosen;
+      if (set.list.length <= 1 || !set.list[which]) return;
+      const list = set.list.filter((_, at) => at !== which);
+      if (which !== set.at) patchTabs(index, () => ({ list, at: set.at - (which < set.at ? 1 : 0) }));
+      else return goTab(index, { list, at: -1 }, Math.min(which, list.length - 1));
+    });
+  const cycleTab = (index: 0 | 1, by: 1 | -1) =>
+    queueTab(() => {
+      const set = currentTabs(index);
+      if (set.list.length > 1) {
+        const to = (set.at + by + set.list.length) % set.list.length;
+        return goTab(index, set, to);
+      }
+    });
+
   /** Reads both panes again, keeping what is still there selected. */
   const refresh = useCallback(async (select?: { pane: 0 | 1; paths: string[] }) => {
+    // A pane that has been asked for another folder meanwhile keeps that one.
+    const tickets = [...asked.current];
     const api = await backend;
     const lists = await Promise.all(
       now.current.panes.map(async (pane) => {
@@ -233,6 +334,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
     );
     setPanes((current) => {
       const next = current.map((pane, index) => {
+        if (asked.current[index] !== tickets[index]) return pane;
         const list = lists[index];
         const names = new Set(list?.items.map((item) => item.path));
         const wanted = select && select.pane === index ? select.paths : pane.selected;
@@ -301,17 +403,32 @@ export function Organize({ visible, backRef, openRef }: Props) {
     void backend.then(async (api) => {
       const found = await api.orgPlaces();
       setPlaces(found);
+      // The first time: the quick move folders of version 0.3 keep their keys, the personal folders follow.
+      if (favoriteFolders() === null) setFavorites([...oldQuickFolders(), ...found.filter((place) => place.key !== "drive").map((place) => place.path)]);
       setSummary(await api.orgSummary());
       const at = (key: string) => found.find((place) => place.key === key)?.path;
       const first = at("downloads") ?? at("desktop") ?? found[0]?.path;
       const second = at("documents") ?? found.find((place) => place.path !== first)?.path ?? first;
-      if (first) await show(0, first, false);
-      if (second) await show(1, second, false);
+      // The tabs left last time, or one tab each.
+      const saved = savedTabs();
+      for (const [index, fallback] of [[0, first], [1, second]] as const) {
+        const kept = saved?.[index];
+        const start = kept ? kept.paths[kept.at] : fallback;
+        if (!start) continue;
+        if (!(await show(index, start, false)) && kept && fallback) await show(index, fallback, false);
+        patchTabs(index, () => (kept ? { list: kept.paths.map((path) => ({ path, history: [] })), at: kept.at } : { list: [{ path: start, history: [] }], at: 0 }));
+      }
       const asked = wanted.current;
       wanted.current = null;
       if (asked) await reveal(asked.folder, asked.pick);
     });
   }, [visible, show]);
+  // The tabs are kept for the next start.
+  const [shown0, shown1] = [panes[0].list?.path, panes[1].list?.path];
+  useEffect(() => {
+    const sets = tabs.map((set, index) => ({ paths: set.list.map((tab, at) => (at === set.at && [shown0, shown1][index]) || tab.path), at: set.at }));
+    if (sets.every((set) => set.paths.length > 0)) setSavedTabs([sets[0], sets[1]]);
+  }, [tabs, shown0, shown1]);
   // Later visits: other screens or programs may have changed the folders.
   useEffect(() => {
     if (visible && started.current && now.current.panes[0].list) void refresh();
@@ -381,6 +498,24 @@ export function Organize({ visible, backRef, openRef }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [refresh],
   );
+
+  /** Takes in what was dragged from another program: moved within a drive, copied from another. */
+  const bringIn = async (items: string[], to: string) => {
+    const sources = items.filter((path) => parentOf(path) !== to && path !== to);
+    if (sources.length === 0) return;
+    if (now.current.carrying) return say(t("refBusy"));
+    const near = sources.filter((path) => driveOf(path) === driveOf(to));
+    const far = sources.filter((path) => driveOf(path) !== driveOf(to));
+    if (near.length > 0) {
+      // Whether folders are among them decides whether to ask first; unless each is known to be a file, it asks.
+      const api = await backend;
+      const parents = [...new Map(near.map((path) => [parentOf(path).toLowerCase(), parentOf(path)])).values()];
+      const lists = parents.length > 20 ? [] : await Promise.all(parents.map((parent) => api.orgList(parent).catch(() => null)));
+      const files = new Set(lists.flatMap((list) => list?.items.filter((item) => !item.dir).map((item) => item.path.toLowerCase()) ?? []));
+      await move(near, to, false, !near.every((path) => files.has(path.toLowerCase())));
+    }
+    if (far.length > 0) void carry(far, to, true);
+  };
 
   const keepBoth = async (items: string[], to: string, step: number) => {
     const api = await backend;
@@ -485,6 +620,10 @@ export function Organize({ visible, backRef, openRef }: Props) {
     });
   };
 
+  /** Shows a folder in the file manager of Windows. */
+  const openFolder = (path: string) => void backend.then((api) => api.orgOpenFolder(path)).catch((reason) => say(t(REASONS[String(reason)] ?? "refFailed")));
+  const copyText = (text: string) => void navigator.clipboard?.writeText(text).catch(() => {});
+
   const open = (index: 0 | 1, item: OrgItem) => {
     if (item.dir) void show(index, item.path);
     else void backend.then((api) => api.orgOpen(item.path)).catch(() => {});
@@ -505,8 +644,15 @@ export function Organize({ visible, backRef, openRef }: Props) {
         x: event.clientX,
         y: event.clientY,
         items: [
-          { icon: "check", label: t("paste"), disabled: !canPaste, run: () => pasteInto(here.path) },
-          { icon: "folder", label: t("newFolder"), disabled: here.closed, run: () => void newFolder() },
+          { icon: "folder", label: t("newFolder"), keys: "Ctrl+Shift+N", disabled: here.closed, run: () => void newFolder() },
+          { icon: "paste", label: t("paste"), keys: "Ctrl+V", disabled: !canPaste, run: () => pasteInto(here.path) },
+          "line",
+          { icon: "sort", label: t("sort"), sub: SORTS.map(([key, label]) => ({ icon: now.current.sort === key ? ("check" as const) : undefined, label: t(label), run: () => setSort(key) })) },
+          "line",
+          { icon: "ext", label: t("openInExplorer"), run: () => openFolder(here.path) },
+          { icon: "tab", label: t("openInNewTab"), keys: "Ctrl+T", disabled: now.current.tabs[index].list.length >= TAB_LIMIT, run: () => newTab(index, here.path) },
+          { icon: "star", label: t("addFavorite"), disabled: now.current.favorites.includes(here.path) || now.current.favorites.length >= FAVORITE_LIMIT, run: () => addFavorites([here.path]) },
+          { icon: "dup", label: t("copyPath"), run: () => copyText(here.path) },
         ],
       });
       return;
@@ -521,15 +667,16 @@ export function Organize({ visible, backRef, openRef }: Props) {
       y: event.clientY,
       items: [
         { icon: "play", label: t("open"), run: () => open(index, item) },
+        ...(item.dir ? [{ icon: "tab" as const, label: t("openInNewTab"), disabled: now.current.tabs[index].list.length >= TAB_LIMIT, run: () => newTab(index, item.path) }] : []),
         { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(item.path)) },
-        { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(item.path).catch(() => {}) },
+        { icon: "dup", label: t("copyPath"), run: () => copyText(item.path) },
         "line",
         { icon: "x", label: t("cut"), disabled: movable.length === 0, run: () => setCut(movable) },
         { icon: "dup", label: t("copy"), disabled: movable.length === 0, run: () => setCut(movable, true) },
         { icon: "check", label: t("paste"), disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
         { icon: "set", label: t("rename"), disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
         "line",
-        ...(item.dir ? [{ icon: "star" as const, label: t("addQuick"), disabled: now.current.quick.includes(item.path) || now.current.quick.length >= QUICK_LIMIT, run: () => addQuick([item.path]) }] : []),
+        ...(item.dir ? [{ icon: "star" as const, label: t("addFavorite"), disabled: now.current.favorites.includes(item.path) || now.current.favorites.length >= FAVORITE_LIMIT, run: () => addFavorites([item.path]) }] : []),
         { icon: "open", label: t("protectFolder"), disabled: item.locked || (!item.dir && here.closed), run: () => void protectFolder(item.dir ? item.path : here.path).catch(() => {}) },
       ],
     });
@@ -538,6 +685,67 @@ export function Organize({ visible, backRef, openRef }: Props) {
   /** The folders shown in either pane. */
   const folderPaths = () => new Set(now.current.panes.flatMap((pane) => pane.list?.items.filter((item) => item.dir).map((item) => item.path) ?? []));
 
+  /** Draws the rectangle where the pointer is now and selects what it touches. */
+  const drawBand = () => {
+    const current = banding.current;
+    if (!current) return;
+    const { box } = current;
+    const frame = box.getBoundingClientRect();
+    const x = Math.min(Math.max(current.px - frame.left + box.scrollLeft, 0), box.scrollWidth);
+    const y = Math.min(Math.max(current.py - frame.top + box.scrollTop, 0), box.scrollHeight);
+    if (!current.moved && Math.hypot(x - current.x, y - current.y) < 5) return;
+    current.moved = true;
+    dragged.current = true;
+    const [left, top, right, bottom] = [Math.min(x, current.x), Math.min(y, current.y), Math.max(x, current.x), Math.max(y, current.y)];
+    setBand({ pane: current.pane, left, top, width: right - left, height: bottom - top });
+    const hits = [...box.querySelectorAll<HTMLElement>(".oit")]
+      .filter((element) => {
+        const rect = element.getBoundingClientRect();
+        const [l, t] = [rect.left - frame.left + box.scrollLeft, rect.top - frame.top + box.scrollTop];
+        return l < right && l + rect.width > left && t < bottom && t + rect.height > top;
+      })
+      .map((element) => element.dataset.path!);
+    patch(current.pane, (pane) => ({ ...pane, selected: [...new Set([...current.base, ...hits])], anchor: hits[0] ?? pane.anchor }));
+  };
+  const endBand = (cancel = false) => {
+    const current = banding.current;
+    if (!current) return;
+    banding.current = null;
+    clearInterval(current.timer);
+    setBand(null);
+    if (cancel && current.moved) patch(current.pane, (pane) => ({ ...pane, selected: current.base }));
+    // The click that follows the release must not clear the selection.
+    if (current.moved) setTimeout(() => (dragged.current = false), 0);
+  };
+  const startBand = (event: React.PointerEvent<HTMLElement>, index: 0 | 1) => {
+    if (event.button !== 0 || event.target !== event.currentTarget) return;
+    const box = event.currentTarget;
+    const frame = box.getBoundingClientRect();
+    // Not on the scroll bar.
+    if (event.clientX - frame.left >= box.clientWidth || event.clientY - frame.top >= box.clientHeight) return;
+    endBand();
+    banding.current = {
+      pane: index,
+      box,
+      x: event.clientX - frame.left + box.scrollLeft,
+      y: event.clientY - frame.top + box.scrollTop,
+      px: event.clientX,
+      py: event.clientY,
+      base: event.ctrlKey || event.shiftKey ? now.current.panes[index].selected : [],
+      moved: false,
+      // Held near the top or bottom edge, the pane scrolls on.
+      timer: window.setInterval(() => {
+        const current = banding.current;
+        if (!current?.moved) return;
+        const edge = current.box.getBoundingClientRect();
+        const by = current.py < edge.top + 24 ? -16 : current.py > edge.bottom - 24 ? 16 : 0;
+        if (by === 0) return;
+        current.box.scrollTop += by;
+        drawBand();
+      }, 30),
+    };
+  };
+
   // Dragging inside the window, with pointer events.
   useEffect(() => {
     /** The folder under a point that takes what is being dragged. */
@@ -545,19 +753,46 @@ export function Organize({ visible, backRef, openRef }: Props) {
       const element = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>("[data-drop]");
       const path = element?.dataset.drop;
       if (!element || !path || element.dataset.closed === "1") return null;
-      if (path === QUICK) return items.some((item) => folderPaths().has(item)) ? QUICK : null;
+      if (path === FAVORITES) return items.some((item) => folderPaths().has(item) && !now.current.favorites.includes(item)) ? FAVORITES : null;
       if (items.some((item) => item === path || path.startsWith(`${item}\\`))) return null;
       if (items.every((item) => parentOf(item) === path)) return null;
       return path;
     };
+    /** Brings up a tab of a pane after the pointer has rested on it for a moment. */
+    const restOn = (x: number, y: number) => {
+      const tab = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>(".otab:not(.on)")?.dataset.tab ?? null;
+      if (tab === (hovering.current?.tab ?? null)) return;
+      if (hovering.current) clearTimeout(hovering.current.timer);
+      hovering.current = tab
+        ? {
+            tab,
+            timer: window.setTimeout(() => {
+              hovering.current = null;
+              const [pane, at] = tab.split(":").map(Number);
+              switchTab(pane as 0 | 1, at);
+            }, 600),
+          }
+        : null;
+    };
     const stop = () => {
       press.current = null;
+      if (hovering.current) clearTimeout(hovering.current.timer);
+      hovering.current = null;
       if (!now.current.drag) return;
       setDrag(null);
       // The click that follows the release must not change the selection.
       setTimeout(() => (dragged.current = false), 0);
     };
     const onMove = (event: PointerEvent) => {
+      if (banding.current) {
+        if (event.buttons === 0) endBand();
+        else {
+          banding.current.px = event.clientX;
+          banding.current.py = event.clientY;
+          drawBand();
+        }
+        return;
+      }
       const pressed = press.current;
       const current = now.current.drag;
       // The button was released somewhere the release could not be seen.
@@ -574,34 +809,85 @@ export function Organize({ visible, backRef, openRef }: Props) {
         dragged.current = true;
         setDrag({ items: chosen, x: event.clientX, y: event.clientY, over: target(event.clientX, event.clientY, chosen) });
       } else if (current) {
+        // At the edge of the window the entries leave it, as copies, for File Explorer or another program.
+        if (event.clientX <= 2 || event.clientY <= 2 || event.clientX >= window.innerWidth - 3 || event.clientY >= window.innerHeight - 3) {
+          stop();
+          leaving.current = true;
+          void backend
+            .then((api) => api.orgDragOut(current.items))
+            .catch(() => {})
+            .finally(() => setTimeout(() => (leaving.current = false), 400));
+          return;
+        }
         setDrag({ ...current, x: event.clientX, y: event.clientY, over: target(event.clientX, event.clientY, current.items) });
+        restOn(event.clientX, event.clientY);
       }
     };
+    // Files dragged in from File Explorer or another program.
+    const offDrop = backend.then((api) =>
+      api.onFileDrop((event) => {
+        if (!shownNow.current || leaving.current) return;
+        if (event.type === "leave") {
+          if (now.current.drag?.outside) stop();
+          return;
+        }
+        const over = target(event.x, event.y, event.paths);
+        const into = over === FAVORITES ? null : over;
+        if (event.type === "over") {
+          setDrag({ items: event.paths, x: event.x, y: event.y, over: into, outside: true });
+          restOn(event.x, event.y);
+          return;
+        }
+        stop();
+        if (into) void bringIn(event.paths, into);
+      }),
+    );
     const onUp = (event: PointerEvent) => {
+      if (banding.current) {
+        endBand();
+        return;
+      }
       const current = now.current.drag;
       stop();
       // Judged again where the button is released: the view may have
       // scrolled under the pointer since it last moved.
+      // What comes from another program is taken in with its own drop event.
+      if (current?.outside) return;
       const over = current && target(event.clientX, event.clientY, current.items);
-      if (current && over === QUICK) addQuick(current.items.filter((item) => folderPaths().has(item)));
+      if (current && over === FAVORITES) addFavorites(current.items.filter((item) => folderPaths().has(item)));
       else if (current && over) void move(current.items, over);
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && (now.current.drag || press.current)) stop();
+      if (event.key === "Escape" && banding.current) {
+        endBand(true);
+        event.stopPropagation();
+      }
+      if (event.key === "Escape" && (now.current.drag || press.current)) {
+        // Only the drag ends; the selection and what was cut stay.
+        if (now.current.drag) event.stopPropagation();
+        stop();
+      }
     };
     const onScroll = () => {
+      if (banding.current) drawBand();
       const current = now.current.drag;
       if (current) setDrag({ ...current, over: target(current.x, current.y, current.items) });
     };
     window.addEventListener("pointermove", onMove);
     window.addEventListener("pointerup", onUp);
-    window.addEventListener("pointercancel", stop);
+    const cancel = () => {
+      endBand(true);
+      stop();
+    };
+    window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("scroll", onScroll, true);
     return () => {
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerup", onUp);
-      window.removeEventListener("pointercancel", stop);
+      window.removeEventListener("pointercancel", cancel);
+      endBand();
+      void offDrop.then((off) => off());
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("scroll", onScroll, true);
     };
@@ -612,7 +898,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
     if (!visible) return;
     const onKey = (event: KeyboardEvent) => {
       const state = now.current;
-      if (state.renaming || state.addressing || (event.target as HTMLElement | null)?.tagName === "INPUT") return;
+      if (state.renaming || state.addressing || state.menu || (event.target as HTMLElement | null)?.tagName === "INPUT") return;
       if (state.ask) {
         if (event.key === "Escape") setAsk(null);
         return;
@@ -622,11 +908,14 @@ export function Organize({ visible, backRef, openRef }: Props) {
       const digit = !event.ctrlKey && !event.altKey && !event.metaKey && /^[1-9]$/.test(event.key) ? Number(event.key) : 0;
       if (digit > 0) {
         // The selection goes to the folder of that key; to another drive after a confirmation.
-        const to = state.quick[digit - 1];
+        const to = digit <= FAVORITE_KEYS ? state.favorites[digit - 1] : undefined;
         const chosen = current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked).map((item) => item.path) ?? [];
         if (!to || chosen.length === 0 || state.carrying) return;
         void move(chosen, to);
       } else if (event.key === "F2") startRename();
+      else if (event.ctrlKey && event.key === "Tab") cycleTab(state.active, event.shiftKey ? -1 : 1);
+      else if (event.ctrlKey && !event.shiftKey && key === "t") newTab(state.active);
+      else if (event.ctrlKey && !event.shiftKey && key === "w") closeTab(state.active, -1);
       else if (event.ctrlKey && event.shiftKey && key === "n") void newFolder();
       else if (event.ctrlKey && key === "a") patch(state.active, (pane) => ({ ...pane, selected: pane.list?.items.map((item) => item.path) ?? [] }));
       else if (event.ctrlKey && key === "x") setCut(current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked) ?? []);
@@ -689,8 +978,44 @@ export function Organize({ visible, backRef, openRef }: Props) {
     const drawn = shown.slice(0, SHOWN_LIMIT);
     const total = shown.reduce((sum, item) => sum + item.size, 0);
     const picked = shown.filter((item) => state.selected.includes(item.path));
+    const set = tabs[index];
     return (
       <div key={index} className={`card opane${index === active ? " on" : ""}`} onPointerDown={() => setActive(index)}>
+        <div className="otabs">
+          {set.list.map((tab, at) => {
+            const path = (at === set.at && list?.path) || tab.path;
+            return (
+              <div
+                key={at}
+                className={`otab${at === set.at ? " on" : ""}${drag?.over === path && at !== set.at ? " drop" : ""}`}
+                title={path}
+                data-tab={`${index}:${at}`}
+                {...(at !== set.at ? { "data-drop": path, "data-closed": "0" } : {})}
+                onClick={() => switchTab(index, at)}
+                onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+                onAuxClick={(event) => event.button === 1 && closeTab(index, at)}
+              >
+                <i className="fold small" />
+                <span>{placeName(path)}</span>
+                {set.list.length > 1 && (
+                  <i
+                    className="tx"
+                    title={t("closeTab")}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      closeTab(index, at);
+                    }}
+                  >
+                    <Icon name="x" />
+                  </i>
+                )}
+              </div>
+            );
+          })}
+          <button className="tadd" title={t("newTab")} disabled={!list || set.list.length >= TAB_LIMIT} onClick={() => newTab(index)}>
+            <Icon name="plus" />
+          </button>
+        </div>
         <div className="obar">
           <button className="btn icon" disabled={state.history.length === 0} title={t("back")} onClick={() => back(index)}>
             <Icon name="back" />
@@ -732,6 +1057,9 @@ export function Organize({ visible, backRef, openRef }: Props) {
               ))}
             </div>
           )}
+          <button className="btn icon ext" disabled={!list} title={t("openInExplorer")} onClick={() => list && openFolder(list.path)}>
+            <Icon name="ext" />
+          </button>
         </div>
         <div
           className={`oitems ${layout}${drag?.over === list?.path ? " drop" : ""}`}
@@ -741,7 +1069,9 @@ export function Organize({ visible, backRef, openRef }: Props) {
             if (event.target === event.currentTarget && !dragged.current) patch(index, (current) => ({ ...current, selected: [], anchor: null }));
           }}
           onContextMenu={(event) => event.target === event.currentTarget && openMenu(event, index, null)}
+          onPointerDown={(event) => startBand(event, index)}
         >
+          {band?.pane === index && <div className="band" style={{ left: band.left, top: band.top, width: band.width, height: band.height }} />}
           {list && shown.length === 0 && <div className="sub none">{t("emptyFolder")}</div>}
           {drawn.map((item) => {
             const edited = renaming?.path === item.path && renaming.pane === index;
@@ -758,6 +1088,8 @@ export function Organize({ visible, backRef, openRef }: Props) {
                 }}
                 onClick={(event) => click(index, item, event, shown)}
                 onDoubleClick={() => !edited && open(index, item)}
+                onMouseDown={(event) => event.button === 1 && event.preventDefault()}
+                onAuxClick={(event) => event.button === 1 && item.dir && newTab(index, item.path)}
                 onContextMenu={(event) => !edited && openMenu(event, index, item)}
               >
                 {item.dir ? (
@@ -819,9 +1151,13 @@ export function Organize({ visible, backRef, openRef }: Props) {
     );
   };
 
-  const favorites = places.filter((place) => place.key !== "drive");
   const drives = places.filter((place) => place.key === "drive");
   const nameOf = (path: string) => path.slice(path.lastIndexOf("\\") + 1) || path;
+  /** A personal folder by its name in this language, any other folder by its own. */
+  function placeName(path: string) {
+    const place = places.find((one) => one.path === path && one.key !== "drive");
+    return place ? t(PLACE_NAMES[place.key] ?? "folders") : nameOf(path);
+  }
 
   return (
     <>
@@ -878,46 +1214,43 @@ export function Organize({ visible, backRef, openRef }: Props) {
         </div>
         <div className={`orgbody${two ? "" : " one"}`}>
           <div className="card otree">
-            <div className="tgrp">{t("favorites")}</div>
-            {favorites.map((place) => (
-              <div
-                key={place.path}
-                className={`tnode${pane.list?.path === place.path ? " on" : ""}${drag?.over === place.path ? " drop" : ""}`}
-                data-drop={place.path}
-                data-closed="0"
-                onClick={() => void show(active, place.path)}
-              >
-                <i className="fold small" />
-                <span>{t(PLACE_NAMES[place.key] ?? "folders")}</span>
-              </div>
-            ))}
-            <div className={`tgrp${drag?.over === QUICK ? " drop" : ""}`} data-drop={QUICK} data-closed="0">
-              {t("quickMove")}
+            <div className={`tgrp${drag?.over === FAVORITES ? " drop" : ""}`} data-drop={FAVORITES} data-closed="0">
+              {t("favorites")}
             </div>
-            {quick.map((path, index) => (
-              <div
-                key={path}
-                className={`tnode quick${pane.list?.path === path ? " on" : ""}${drag?.over === path ? " drop" : ""}`}
-                data-drop={path}
-                data-closed="0"
-                title={path}
-                onClick={() => void show(active, path)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-                  setMenu({
-                    x: event.clientX,
-                    y: event.clientY,
-                    items: [
-                      { icon: "play", label: t("open"), run: () => void show(now.current.active, path) },
-                      { icon: "x", label: t("removeQuick"), run: () => setQuick(now.current.quick.filter((other) => other !== path)) },
-                    ],
-                  });
-                }}
-              >
-                <b className="qn num">{index + 1}</b>
-                <span>{path}</span>
-              </div>
-            ))}
+            {favorites.map((path, index) => {
+              return (
+                <div
+                  key={path}
+                  className={`tnode fav${pane.list?.path === path ? " on" : ""}${drag?.over === path ? " drop" : ""}`}
+                  data-drop={path}
+                  data-closed="0"
+                  title={path}
+                  onClick={() => void show(active, path)}
+                  onContextMenu={(event) => {
+                    event.preventDefault();
+                    const at = now.current.favorites.indexOf(path);
+                    setMenu({
+                      x: event.clientX,
+                      y: event.clientY,
+                      items: [
+                        { icon: "play", label: t("open"), run: () => void show(now.current.active, path) },
+                        { icon: "tab", label: t("openInNewTab"), disabled: now.current.tabs[now.current.active].list.length >= TAB_LIMIT, run: () => newTab(now.current.active, path) },
+                        { icon: "ext", label: t("openInExplorer"), run: () => openFolder(path) },
+                        { icon: "dup", label: t("copyPath"), run: () => copyText(path) },
+                        "line",
+                        { icon: "up", label: t("moveUp"), disabled: at <= 0, run: () => shiftFavorite(path, -1) },
+                        { icon: "down", label: t("moveDown"), disabled: at >= now.current.favorites.length - 1, run: () => shiftFavorite(path, 1) },
+                        { icon: "x", label: t("removeFavorite"), run: () => setFavorites(now.current.favorites.filter((other) => other !== path)) },
+                      ],
+                    });
+                  }}
+                >
+                  <i className="fold small" />
+                  <span>{placeName(path)}</span>
+                  {index < FAVORITE_KEYS && <kbd className="num">{index + 1}</kbd>}
+                </div>
+              );
+            })}
             <div className="tgrp">{t("thisPc")}</div>
             {drives.map((place) => branch(place.path, `${place.label || t("localDisk")} (${place.path.replace(/\\$/, "")})`, false, 0))}
           </div>
@@ -972,7 +1305,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       {drag && (
         <div className={`dragchip${drag.over ? " ok" : ""}`} style={{ left: drag.x + 14, top: drag.y + 12 }}>
           <b className="num">{count(drag.items.length)}</b>
-          {drag.over && <span>{drag.over === QUICK ? t("addQuick") : `${nameOf(drag.over)} · ${t("moved")}`}</span>}
+          {drag.over && <span>{drag.over === FAVORITES ? t("addFavorite") : `${placeName(drag.over)} · ${t(drag.outside && drag.items.some((path) => driveOf(path) !== driveOf(drag.over!)) ? "copy" : "moved")}`}</span>}
         </div>
       )}
 

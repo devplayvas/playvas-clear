@@ -563,6 +563,12 @@ export interface Backend {
   orgSummary(): Promise<OrgSummary>;
   /** Opens a file with its associated program; programs are not started. */
   orgOpen(path: string): Promise<void>;
+  /** Shows a folder in the file manager of Windows. */
+  orgOpenFolder(path: string): Promise<void>;
+  /** Drags entries out of the window as copies; settles when the drag is over. */
+  orgDragOut(paths: string[]): Promise<void>;
+  /** Files dragged onto the window from another program; the point is in the page's own pixels. */
+  onFileDrop(handler: (event: FileDrop) => void): Promise<() => void>;
   orgMeasure(items: string[], to: string): Promise<OrgMeasure>;
   /** The thumbnail of a picture or video: width and height as little-endian 32-bit numbers, then RGBA pixels; empty if there is none. */
   orgThumb(path: string, size: number): Promise<ArrayBuffer>;
@@ -578,6 +584,8 @@ export interface Backend {
   /** Opens the release page of a version in the browser. */
   updateOpen(tag: string): Promise<void>;
 }
+
+export type FileDrop = { type: "over" | "drop"; x: number; y: number; paths: string[] } | { type: "leave" };
 
 export const insideApp = "__TAURI_INTERNALS__" in window;
 
@@ -642,6 +650,20 @@ async function tauriBackend(): Promise<Backend> {
     orgUndo: (all) => invoke("org_undo", { all }),
     orgSummary: () => invoke("org_summary"),
     orgOpen: (path) => invoke("org_open", { path }),
+    orgOpenFolder: (path) => invoke("org_open_folder", { path }),
+    orgDragOut: (paths) => invoke("org_drag_out", { paths }),
+    onFileDrop: async (handler) => {
+      const { getCurrentWebview } = await import("@tauri-apps/api/webview");
+      // Only the first event of a drag names the files.
+      let paths: string[] = [];
+      return getCurrentWebview().onDragDropEvent(({ payload }) => {
+        if (payload.type === "leave") return handler({ type: "leave" });
+        if (payload.type !== "over") paths = payload.paths;
+        // The position is in physical pixels; the page's own include the zoom.
+        const scale = window.devicePixelRatio || 1;
+        handler({ type: payload.type === "drop" ? "drop" : "over", x: payload.position.x / scale, y: payload.position.y / scale, paths });
+      });
+    },
     exportCsv: (name, text) => invoke("export_csv", { name, text }),
     updateCheck: () => invoke("update_check"),
     updateOpen: (tag) => invoke("update_open", { tag }),

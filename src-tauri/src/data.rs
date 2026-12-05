@@ -160,9 +160,20 @@ pub(crate) fn handle(window: &WebviewWindow) -> Option<isize> {
     }
 }
 
+/// How large the page is drawn: the layout in CSS pixels is shown at 90%.
+pub const ZOOM: f64 = 0.9;
+
+/// Where the size and place of the window are kept. The name changed in
+/// 0.4.0 with the smaller default window, so that the larger size kept by
+/// earlier versions is not taken over.
+const PLACEMENT: &str = "placement.json";
+
 /// Gives the window, which is still hidden, the size and place it had.
 pub fn restore_window(shown: &WebviewWindow) {
-    let saved = own().and_then(|dir| std::fs::read(dir.join("window.json")).ok()).and_then(|text| serde_json::from_slice::<Placement>(&text).ok());
+    if let Some(dir) = own() {
+        let _ = std::fs::remove_file(dir.join("window.json"));
+    }
+    let saved = own().and_then(|dir| std::fs::read(dir.join(PLACEMENT)).ok()).and_then(|text| serde_json::from_slice::<Placement>(&text).ok());
     if let (Some(saved), Some(handle)) = (saved, handle(shown))
         && window::place(handle, &saved)
         && saved.maximized
@@ -175,6 +186,6 @@ pub fn save_window(shown: &WebviewWindow) {
     if let (Some(dir), Some(placement)) = (own(), handle(shown).and_then(window::placement))
         && let Ok(text) = serde_json::to_vec(&placement)
     {
-        let _ = std::fs::write(dir.join("window.json"), text);
+        let _ = std::fs::write(dir.join(PLACEMENT), text);
     }
 }

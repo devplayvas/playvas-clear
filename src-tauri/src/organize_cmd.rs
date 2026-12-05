@@ -537,3 +537,44 @@ pub fn org_open(path: String) -> Result<(), String> {
     }
     tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|_| "failed".to_string())
 }
+
+/// Drags entries out of the window, to File Explorer or another program.
+/// Windows is told they may only be copied, so the originals stay where
+/// they are whatever takes them. Returns when the drag is over.
+#[tauri::command]
+pub async fn org_drag_out(app: tauri::AppHandle, window: tauri::Window, paths: Vec<String>) -> Result<(), String> {
+    let files: Vec<PathBuf> = paths
+        .iter()
+        .take(1000)
+        .map(PathBuf::from)
+        .filter(|path| matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_))) && path.is_absolute() && path.exists())
+        .collect();
+    if files.is_empty() {
+        return Err("missing".to_string());
+    }
+    let (sender, receiver) = std::sync::mpsc::channel();
+    // The drag runs the message loop of the window, so it starts on the main thread.
+    app.run_on_main_thread(move || {
+        let options = drag::Options { mode: drag::DragMode::Copy, ..drag::Options::default() };
+        let result = drag::start_drag(&window, drag::DragItem::Files(files), drag::Image::Raw(Vec::new()), |_, _| {}, options);
+        let _ = sender.send(result.map(|_| ()).map_err(|_| "failed".to_string()));
+    })
+    .map_err(|_| "failed".to_string())?;
+    tauri::async_runtime::spawn_blocking(move || receiver.recv().unwrap_or_else(|_| Err("failed".to_string()))).await.map_err(|_| "failed".to_string())?
+}
+
+/// Shows a folder in the file manager of Windows. Only a folder on a drive
+/// letter that is there is opened; nothing is run. Off the main thread: a
+/// sleeping or disconnected drive may take long to answer.
+#[tauri::command(async)]
+pub fn org_open_folder(path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    let local = matches!(path.components().next(), Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(), std::path::Prefix::Disk(_)));
+    if !local || !path.is_absolute() {
+        return Err("protected".to_string());
+    }
+    if !path.is_dir() {
+        return Err("missing".to_string());
+    }
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|_| "failed".to_string())
+}

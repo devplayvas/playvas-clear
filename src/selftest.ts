@@ -912,6 +912,11 @@ export async function runUiSelftest(): Promise<void> {
       await pause(800);
       report.organizerPanes = [...(shown()?.querySelectorAll(".opane .crumb") ?? [])].map((element) => [...element.querySelectorAll("span")].map((part) => part.textContent ?? "").join(" > "));
       report.organizerTree = [...(shown()?.querySelectorAll(".otree .tnode") ?? [])].map((element) => element.textContent ?? "").length;
+      // The window is 1120 x 700 at a zoom of 90 %: about 1244 x 778 of the page's own pixels at a scale of 100 %.
+      report.viewport = [window.innerWidth, window.innerHeight, window.devicePixelRatio];
+      report.organizerTabs = shown()?.querySelectorAll(".opane .otab").length ?? 0;
+      report.organizerFavorites = shown()?.querySelectorAll(".otree .tnode.fav").length ?? 0;
+      report.organizerExplorerButtons = shown()?.querySelectorAll(".obar .ext").length ?? 0;
       // On a screen without folders to step back through, the back button does nothing.
       press(menu("기록", "History"));
       await pause(200);

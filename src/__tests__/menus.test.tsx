@@ -21,12 +21,16 @@ import { History } from "../views/History";
 import { Organize } from "../views/Organize";
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 20))));
-const labels = () => [...document.querySelectorAll(".cmenu div")].map((item) => `${item.textContent}${item.classList.contains("off") ? " (off)" : ""}`);
+/** The name of a menu item, without the keys shown beside it. */
+const nameOf = (item: Element) => [...item.childNodes].filter((node) => node.nodeName !== "KBD").map((node) => node.textContent).join("");
+const labels = () => [...document.querySelectorAll(".cmenu div")].map((item) => `${nameOf(item)}${item.classList.contains("off") ? " (off)" : ""}`);
 const choose = async (label: string) => {
-  const item = [...document.querySelectorAll<HTMLElement>(".cmenu div")].find((one) => one.textContent === label)!;
+  const item = [...document.querySelectorAll<HTMLElement>(".cmenu div")].find((one) => nameOf(one) === label)!;
   fireEvent.click(item);
   await settle();
 };
+/** A press of the middle button. */
+const middle = (element: Element) => element.dispatchEvent(new MouseEvent("auxclick", { bubbles: true, button: 1 }));
 const menuOn = async (element: Element) => {
   fireEvent.contextMenu(element, { clientX: 10, clientY: 10 });
   await settle();
@@ -34,6 +38,7 @@ const menuOn = async (element: Element) => {
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
   guarded.length = 0;
   for (const key of Object.keys(api)) delete api[key];
 });
@@ -42,6 +47,7 @@ const summary = { moves: 0, renames: 0, folders: 0, steps: 0 };
 const item = (name: string, extra: Record<string, unknown> = {}) => ({ name, path: `C:\\Users\\u\\Downloads\\${name}`, dir: false, link: false, size: 10, modified: 0, kind: 0, locked: false, closed: false, ...extra });
 const DOWNLOADS = "C:\\Users\\u\\Downloads";
 const DOCUMENTS = "C:\\Users\\u\\Documents";
+const SORT_LABELS = ["sortKind", "sortDate", "sortName", "sortSize"].map((key) => t(key as Parameters<typeof t>[0]));
 
 function organizeBackend(moves: { items: string[]; to: string }[]) {
   const folders: Record<string, ReturnType<typeof item>[]> = {
@@ -71,9 +77,14 @@ function organizeBackend(moves: { items: string[]; to: string }[]) {
     finish = handler;
     return () => {};
   };
+  api.onFileDrop = async (handler: (event: unknown) => void) => {
+    fileDrop = handler;
+    return () => {};
+  };
 }
 let progress: (event: unknown) => void = () => {};
 let finish: (event: unknown) => void = () => {};
+let fileDrop: (event: unknown) => void = () => {};
 
 describe("the folder screen menu", () => {
   it("offers no removal, greys out what a locked item may not do, and selects the item pointed at", async () => {
@@ -105,7 +116,8 @@ describe("the folder screen menu", () => {
     await menuOn(left.querySelector('[data-path$="b.mp4"]')!);
     await choose(t("cut"));
     await menuOn(right);
-    expect(labels()).toEqual([t("paste"), t("newFolder")]);
+    expect(labels()).toEqual([t("newFolder"), t("paste"), t("sort"), t("openInExplorer"), t("openInNewTab"), `${t("addFavorite")} (off)`, t("copyPath")]);
+    expect(document.querySelector(".cmenu kbd")!.textContent).toBe("Ctrl+Shift+N");
     await choose(t("paste"));
     expect(moves[1]).toEqual({ items: [`${DOWNLOADS}\\b.mp4`], to: DOCUMENTS });
   });
@@ -164,7 +176,8 @@ describe("copying and moving to another drive", () => {
     expect(document.querySelector(".orgfoot.carry")).toBeNull();
     expect(document.querySelector(".orgfoot")!.textContent).toContain(`${t("copied")} 1`);
     await menuOn(right);
-    expect(labels()).toEqual([t("paste"), t("newFolder")]);
+    expect(labels()).toEqual([t("newFolder"), t("paste"), t("sort"), t("openInExplorer"), t("openInNewTab"), `${t("addFavorite")} (off)`, t("copyPath")]);
+    expect(document.querySelector(".cmenu kbd")!.textContent).toBe("Ctrl+Shift+N");
   });
 
   it("asks before moving to another drive, shows the originals going to the Recycle Bin, and refuses without space", async () => {
@@ -210,38 +223,228 @@ describe("copying and moving to another drive", () => {
   });
 });
 
-describe("quick move", () => {
-  it("adds a folder with the menu, keeps it, and moves the selection there with its key", async () => {
+describe("favorites", () => {
+  const OLD = "D:\\Kept";
+  const favs = () => [...document.querySelectorAll(".tnode.fav")].map((node) => node.textContent);
+  const favNode = (name: string) => [...document.querySelectorAll(".tnode.fav")].find((node) => node.textContent?.startsWith(name))!;
+
+  it("start with the personal folders and the old quick move folders, take folders, keep their order, and move the selection with their keys", async () => {
     localStorage.clear();
+    localStorage.setItem("playvas-clear.quick", JSON.stringify([OLD]));
     const moves: { items: string[]; to: string }[] = [];
     organizeBackend(moves);
     render(<Organize visible backRef={{ current: null }} />);
     await settle();
+    // The old quick move folders keep their keys.
+    expect(favs()).toEqual(["Kept1", `${t("placeDownloads")}2`, `${t("placeDocuments")}3`]);
+    expect(JSON.parse(localStorage.getItem("playvas-clear.favorites")!)).toEqual([OLD, DOWNLOADS, DOCUMENTS]);
+    expect(localStorage.getItem("playvas-clear.quick")).toBeNull();
+
     const [left] = document.querySelectorAll(".oitems");
     // Only folders can be added.
     await menuOn(left.querySelector('[data-path$="a.mp4"]')!);
-    expect(labels()).not.toContain(t("addQuick"));
+    expect(labels()).not.toContain(t("addFavorite"));
     fireEvent.keyDown(window, { key: "Escape" });
     await menuOn(left.querySelector('[data-path$="photos"]')!);
-    await choose(t("addQuick"));
-    expect(JSON.parse(localStorage.getItem("playvas-clear.quick")!)).toEqual([`${DOWNLOADS}\\photos`]);
-    expect(document.querySelector(".tnode.quick")!.textContent).toBe(`1${DOWNLOADS}\\photos`);
+    await choose(t("addFavorite"));
+    expect(favs()[3]).toBe("photos4");
     await menuOn(left.querySelector('[data-path$="photos"]')!);
-    expect(labels()).toContain(`${t("addQuick")} (off)`);
+    expect(labels()).toContain(`${t("addFavorite")} (off)`);
     fireEvent.keyDown(window, { key: "Escape" });
 
     fireEvent.click(left.querySelector('[data-path$="b.mp4"]')!);
-    fireEvent.keyDown(window, { key: "2" });
+    fireEvent.keyDown(window, { key: "5" });
     await settle();
     expect(moves).toEqual([]);
-    fireEvent.keyDown(window, { key: "1" });
+    fireEvent.keyDown(window, { key: "4" });
     await settle();
     expect(moves).toEqual([{ items: [`${DOWNLOADS}\\b.mp4`], to: `${DOWNLOADS}\\photos` }]);
 
-    await menuOn(document.querySelector(".tnode.quick")!);
-    await choose(t("removeQuick"));
-    expect(document.querySelector(".tnode.quick")).toBeNull();
-    expect(localStorage.getItem("playvas-clear.quick")).toBe("[]");
+    // Moved up a place, its key follows.
+    const photos = () => [...document.querySelectorAll(".tnode.fav")].find((node) => node.textContent?.startsWith("photos"))!;
+    await menuOn(photos());
+    await choose(t("moveUp"));
+    expect(favs()[2]).toBe("photos3");
+    await menuOn(document.querySelector(".tnode.fav")!);
+    expect(labels()).toContain(`${t("moveUp")} (off)`);
+    expect(labels()).not.toContain(`${t("moveDown")} (off)`);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(left.querySelector('[data-path$="a.mp4"]')!);
+    fireEvent.keyDown(window, { key: "3" });
+    await settle();
+    expect(moves[1]).toEqual({ items: [`${DOWNLOADS}\\a.mp4`], to: `${DOWNLOADS}\\photos` });
+
+    // With a menu open, a number key moves nothing.
+    await menuOn(photos());
+    fireEvent.keyDown(window, { key: "3" });
+    await settle();
+    expect(moves).toHaveLength(2);
+    await choose(t("removeFavorite"));
+    expect(favs()).toEqual(["Kept1", `${t("placeDownloads")}2`, `${t("placeDocuments")}3`]);
+    // Taken out, the personal folders stay out after a restart.
+    await menuOn(favNode(t("placeDownloads")));
+    await choose(t("removeFavorite"));
+    cleanup();
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    expect(favs()).toEqual(["Kept1", `${t("placeDocuments")}2`]);
+  });
+
+  it("opens the folder in File Explorer from the address bar and the menu of the empty part, and sorts from there", async () => {
+    localStorage.clear();
+    const opened: string[] = [];
+    organizeBackend([]);
+    api.orgOpenFolder = async (path: string) => void opened.push(path);
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    const [left, right] = document.querySelectorAll(".oitems");
+    fireEvent.click(document.querySelectorAll<HTMLElement>(".obar .ext")[1]);
+    await settle();
+    expect(opened).toEqual([DOCUMENTS]);
+    await menuOn(left);
+    await choose(t("openInExplorer"));
+    expect(opened).toEqual([DOCUMENTS, DOWNLOADS]);
+
+    // The folder shown can be added from its empty part, once.
+    await menuOn(right);
+    await choose(t("addFavorite"));
+    await menuOn(right);
+    expect(labels()).toContain(`${t("addFavorite")} (off)`);
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    await menuOn(left);
+    await choose(t("sort"));
+    expect(labels()).toEqual(SORT_LABELS);
+    await choose(t("sortSize"));
+    expect(document.querySelector(".cmenu")).toBeNull();
+    expect(document.querySelector(".orgbar .seg .on")!.textContent).toBe(t("sortSize"));
+  });
+});
+
+describe("tabs", () => {
+  const tabsOf = (pane: number) => [...document.querySelectorAll(".opane")[pane].querySelectorAll(".otab")].map((tab) => `${tab.textContent}${tab.classList.contains("on") ? " *" : ""}`);
+  const crumbOf = (pane: number) => document.querySelectorAll(".opane")[pane].querySelector<HTMLElement>(".otab.on")!.title;
+
+  it("open, switch with their own trail, close, follow the keys, and are there again after a restart", async () => {
+    organizeBackend([]);
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    expect(tabsOf(0)).toEqual([`${t("placeDownloads")} *`]);
+    // Into a folder, then the same folder in a new tab from the menu.
+    const left = () => document.querySelectorAll(".oitems")[0];
+    await menuOn(left().querySelector('[data-path$="photos"]')!);
+    await choose(t("openInNewTab"));
+    expect(tabsOf(0)).toEqual([t("placeDownloads"), "photos *"]);
+    expect(document.querySelectorAll<HTMLButtonElement>(".obar .btn.icon")[0].disabled).toBe(true);
+    // The first tab comes back with its own folder; a middle press on a folder opens one too.
+    fireEvent.click(document.querySelectorAll(".otab")[0]);
+    await settle();
+    expect(crumbOf(0)).toBe(DOWNLOADS);
+    act(() => void middle(left().querySelector('[data-path$="photos"]')!));
+    await settle();
+    expect(tabsOf(0)).toEqual([t("placeDownloads"), "photos", "photos *"]);
+    // Ctrl+Tab goes round, Ctrl+W closes the tab in use, a middle press closes another.
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true });
+    await settle();
+    expect(tabsOf(0)).toEqual([`${t("placeDownloads")} *`, "photos", "photos"]);
+    fireEvent.keyDown(window, { key: "Tab", ctrlKey: true, shiftKey: true });
+    await settle();
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    await settle();
+    expect(tabsOf(0)).toEqual([t("placeDownloads"), "photos *"]);
+    act(() => void middle(document.querySelectorAll(".otab")[0]));
+    await settle();
+    expect(tabsOf(0)).toEqual(["photos *"]);
+    // The last tab stays; Ctrl+T opens the folder shown.
+    fireEvent.keyDown(window, { key: "w", ctrlKey: true });
+    fireEvent.keyDown(window, { key: "t", ctrlKey: true });
+    await settle();
+    expect(tabsOf(0)).toEqual(["photos", "photos *"]);
+    fireEvent.click(document.querySelectorAll(".otab")[0]);
+    await settle();
+
+    cleanup();
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    expect(tabsOf(0)).toEqual(["photos *", "photos"]);
+    expect(tabsOf(1)).toEqual([`${t("placeDocuments")} *`]);
+  });
+
+  it("stop at ten in a pane, and a tab whose folder is gone opens nothing else", async () => {
+    organizeBackend([]);
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    for (let n = 0; n < 12; n += 1) fireEvent.click(document.querySelector(".opane .tadd")!);
+    await settle();
+    expect(tabsOf(0)).toHaveLength(10);
+    expect((document.querySelector(".opane .tadd") as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+
+    localStorage.setItem("playvas-clear.tabs", JSON.stringify([{ paths: ["C:\\gone", DOWNLOADS, "C:\\gone2"], at: 0 }, { paths: [DOCUMENTS], at: 0 }]));
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    // The folder that is gone falls back to the usual one.
+    expect(crumbOf(0)).toBe(DOWNLOADS);
+    expect(document.querySelectorAll(".oitems")[0].querySelector('[data-path$="a.mp4"]')).not.toBeNull();
+    // Pressing the tab of a folder that is gone leaves both tabs as they were.
+    fireEvent.click(document.querySelectorAll(".otab")[2]);
+    await settle();
+    expect(document.querySelectorAll(".otab")[0].classList.contains("on")).toBe(true);
+    expect([...document.querySelectorAll<HTMLElement>(".opane")[0].querySelectorAll<HTMLElement>(".otab")].map((tab) => tab.title)).toEqual([DOWNLOADS, DOWNLOADS, "C:\\gone2"]);
+  });
+});
+
+describe("dragging in from File Explorer", () => {
+  it("moves what comes from the same drive after asking, copies what comes from another, and ignores what lands nowhere", async () => {
+    const moves: { items: string[]; to: string }[] = [];
+    const carried: { items: string[]; to: string; copy: boolean }[] = [];
+    organizeBackend(moves);
+    api.orgCarry = async (items: string[], to: string, copy: boolean) => void carried.push({ items, to, copy });
+    render(<Organize visible backRef={{ current: null }} />);
+    await settle();
+    const right = document.querySelectorAll<HTMLElement>(".oitems")[1];
+    // jsdom lays nothing out: every point is over the right pane.
+    let under: Element | null = right;
+    document.elementFromPoint = () => under;
+
+    const near = "C:\\Elsewhere\\note.txt";
+    const far = "E:\\Camera\\clip.mp4";
+    await act(async () => fileDrop({ type: "over", x: 5, y: 5, paths: [near, far] }));
+    expect(right.classList.contains("drop")).toBe(true);
+    expect(document.querySelector(".dragchip")!.textContent).toContain(t("copy"));
+    await act(async () => fileDrop({ type: "drop", x: 5, y: 5, paths: [near, far] }));
+    await settle();
+    expect(document.querySelector(".dragchip")).toBeNull();
+    expect(carried).toEqual([{ items: [far], to: DOCUMENTS, copy: true }]);
+    // Whether the entry is a folder cannot be told, so the move is asked first.
+    expect(moves).toEqual([]);
+    fireEvent.click(document.querySelector(".ask .btn.pri")!);
+    await settle();
+    expect(moves).toEqual([{ items: [near], to: DOCUMENTS }]);
+
+    // While the copy goes on, nothing else is taken in.
+    await act(async () => fileDrop({ type: "drop", x: 5, y: 5, paths: [`${DOWNLOADS}\\a.mp4`] }));
+    await settle();
+    expect(moves).toHaveLength(1);
+    await act(async () => finish({ copy: true, moved: [], refused: [], cancelled: false, summary }));
+    await settle();
+    // From two folders, one not known: asked first.
+    await act(async () => fileDrop({ type: "drop", x: 5, y: 5, paths: [`${DOWNLOADS}\\a.mp4`, "C:\\Other\\photos"] }));
+    await settle();
+    expect(document.querySelector(".ask")).not.toBeNull();
+    fireEvent.click(document.querySelector(".ask .btn")!);
+    await settle();
+    // A file of the folder shown, known to be a file, moves at once; a drop on nothing does nothing.
+    await act(async () => fileDrop({ type: "drop", x: 5, y: 5, paths: [`${DOWNLOADS}\\a.mp4`] }));
+    await settle();
+    expect(moves[1]).toEqual({ items: [`${DOWNLOADS}\\a.mp4`], to: DOCUMENTS });
+    under = null;
+    await act(async () => fileDrop({ type: "over", x: 5, y: 5, paths: [near] }));
+    await act(async () => fileDrop({ type: "leave" }));
+    expect(document.querySelector(".dragchip")).toBeNull();
+    await act(async () => fileDrop({ type: "drop", x: 5, y: 5, paths: [near] }));
+    await settle();
+    expect(moves).toHaveLength(2);
   });
 });
 

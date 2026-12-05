@@ -164,7 +164,7 @@ async function main() {
   powershell(`${WINDOWS} [void][W]::ShowWindow($h, 9)`);
   check("and goes back to the size it had", windowState().area === placed, `${windowState().area}, not ${placed}`);
   await close(running);
-  fs.writeFileSync(path.join(data, "window.json"), '{"left":9000,"top":9000,"right":10000,"bottom":9700,"maximized":false}');
+  fs.writeFileSync(path.join(data, "placement.json"), '{"left":9000,"top":9000,"right":10000,"bottom":9700,"maximized":false}');
   running = await start(exe);
   const [x, y] = windowState().area.split(" ").map(Number);
   check("a window is never placed where no screen is", x < 8000 && y < 8000, windowState());

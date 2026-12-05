@@ -11,7 +11,7 @@ interface Entry {
 
 type Organizer = Pick<
   Backend,
-  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgMeasure" | "orgThumb" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
+  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgOpenFolder" | "orgDragOut" | "onFileDrop" | "orgMeasure" | "orgThumb" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
 >;
 type Done = { type: "move" | "rename" | "folder" | "copy" | "transfer"; from: string; to: string; step: number };
 
@@ -180,6 +180,9 @@ export function mockOrganizer(): Organizer {
     },
     orgSummary: async () => summary(),
     orgOpen: async () => {},
+    orgOpenFolder: async () => {},
+    orgDragOut: async () => {},
+    onFileDrop: async () => () => {},
     orgMeasure: async (items, to) => ({
       files: items.reduce((sum, path) => sum + [...files.entries()].filter(([key, entry]) => (key === path || key.startsWith(`${path}\\`)) && !entry.dir).length, 0),
       folders: items.filter((path) => files.get(path)?.dir).length,

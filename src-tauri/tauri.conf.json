@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "PlayvasClear",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "identifier": "com.playvas.clear",
   "build": {
     "beforeDevCommand": "pnpm dev",
@@ -14,10 +14,10 @@
       {
         "title": "PlayvasClear",
         "windowClassname": "PlayvasClearWindow",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 1000,
-        "minHeight": 640,
+        "width": 1120,
+        "height": 700,
+        "minWidth": 900,
+        "minHeight": 576,
         "visible": false,
         "decorations": false,
         "shadow": true
