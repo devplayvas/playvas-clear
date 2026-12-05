@@ -811,3 +811,8 @@ body { font-size: 12.5px; line-height: 1.4; }
 .ask.back .planrow.off b, .ask.back .planrow.off .sub { opacity: 0.5; }
 .foundbar .btn.keepdir { flex: 0 1 auto; min-width: 0; max-width: 280px; height: 26px; padding: 0 8px; gap: 5px; }
 .foundbar .btn.keepdir .fit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Keyboard use: a ring only where the keyboard put the focus. */
+.cmenu div.key { background: var(--p-soft); }
+:is(.side a, .seg > span, .bigtabs > span, .tabs > span, .lrow, .frow, .crow, .it, .oit, .btn, .chk):focus-visible { outline: 2px solid var(--p); outline-offset: -2px; border-radius: 5px; }
+.chk:focus-visible, .btn:focus-visible { outline-offset: 1px; }

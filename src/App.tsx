@@ -3,6 +3,7 @@ import { Boundary } from "./Boundary";
 import { t } from "./i18n";
 import type { TextKey } from "./i18n";
 import { Icon } from "./icons";
+import { keyboard } from "./keys";
 import type { IconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
@@ -73,6 +74,8 @@ function App() {
     if (next === "programs" || next === "recommended") setOpened(true);
     if (next !== view) setView(next);
   };
+  const win = useRef<HTMLDivElement>(null);
+  useEffect(() => (win.current ? keyboard(win.current) : undefined), []);
   const stepBack = useRef(() => {});
   stepBack.current = () => {
     // A window that asks or reports is open; it has to be answered first.
@@ -123,7 +126,7 @@ function App() {
   );
 
   return (
-    <div className="win">
+    <div className="win" ref={win}>
       <Titlebar />
       <div className="body">
       <nav className="side">

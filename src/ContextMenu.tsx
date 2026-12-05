@@ -16,6 +16,8 @@ interface Props {
 export function ContextMenu({ x, y, items, onClose }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [place, setPlace] = useState({ left: x, top: y });
+  // The item chosen with the arrow keys; none until one is pressed.
+  const [active, setActive] = useState(-1);
 
   // Kept inside the window.
   useLayoutEffect(() => {
@@ -30,13 +32,35 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
   // off and put back during the dispatch would miss that very event.
   const close = useRef(onClose);
   close.current = onClose;
+  const keys = useRef({ items, active });
+  keys.current = { items, active };
   useEffect(() => {
+    // Focus goes back to where it was, such as the row the menu was opened for.
+    const before = document.activeElement as HTMLElement | null;
     const shut = () => close.current();
     const onDown = (event: MouseEvent) => {
       if (!box.current?.contains(event.target as Node)) shut();
     };
     const onKey = (event: KeyboardEvent) => {
+      const { items: list, active: at } = keys.current;
+      const usable = list.map((item, index) => (item !== "line" && !item.disabled ? index : -1)).filter((index) => index >= 0);
       if (event.key === "Escape") shut();
+      else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        if (usable.length === 0) return;
+        const now = usable.indexOf(at);
+        const next = event.key === "ArrowDown" ? (now + 1) % usable.length : now <= 0 ? usable.length - 1 : now - 1;
+        setActive(usable[next]);
+      } else if (event.key === "Enter" || event.key === " ") {
+        const item = list[at];
+        if (item && item !== "line" && !item.disabled) {
+          shut();
+          item.run();
+        }
+      } else if (event.key !== "Tab") return;
+      else shut();
+      // Nothing behind the menu reacts to the keys it uses.
+      event.preventDefault();
+      event.stopPropagation();
     };
     window.addEventListener("mousedown", onDown, true);
     window.addEventListener("keydown", onKey, true);
@@ -49,18 +73,21 @@ export function ContextMenu({ x, y, items, onClose }: Props) {
       window.removeEventListener("wheel", shut, true);
       window.removeEventListener("resize", shut);
       window.removeEventListener("blur", shut);
+      if (before?.isConnected) before.focus({ preventScroll: true });
     };
   }, []);
 
   return (
-    <div className="cmenu" ref={box} style={place} onClick={(event) => event.stopPropagation()}>
+    <div className="cmenu" role="menu" ref={box} style={place} onClick={(event) => event.stopPropagation()}>
       {items.map((item, index) =>
         item === "line" ? (
           <hr key={index} />
         ) : (
           <div
             key={index}
-            className={item.disabled ? "off" : ""}
+            role="menuitem"
+            aria-disabled={item.disabled || undefined}
+            className={`${item.disabled ? "off" : ""}${index === active ? " key" : ""}`}
             onClick={() => {
               if (item.disabled) return;
               onClose();
