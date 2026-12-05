@@ -30,17 +30,6 @@ pub struct Binned {
     pub document: bool,
 }
 
-/// Where the content of an item really lies, if it can be told: on Windows
-/// the item names it; elsewhere it lies beside its information file.
-fn content_of(item: &trash::TrashItem) -> Option<PathBuf> {
-    let id = PathBuf::from(&item.id);
-    if cfg!(windows) {
-        return Some(id);
-    }
-    let info = id.file_stem()?.to_owned();
-    Some(id.parent()?.parent()?.join("files").join(info))
-}
-
 fn is_document(name: &OsStr) -> bool {
     Kind::of_name(name) == Kind::Document || Kind::looks_like_document(name)
 }
@@ -86,13 +75,13 @@ pub fn list() -> Result<Vec<Binned>, trash::Error> {
         .into_iter()
         .map(|item| {
             let original = recycle::plain(item.original_path());
-            let size = trash::os_limited::metadata(&item).map(|meta| meta.size);
+            let size = recycle::item_size(&item);
             let (mut bytes, mut document, dir) = match size {
-                Ok(trash::TrashItemSize::Bytes(bytes)) => (bytes, is_document(item.name.as_os_str()), false),
+                Some(trash::TrashItemSize::Bytes(bytes)) => (bytes, is_document(item.name.as_os_str()), false),
                 _ => (0, false, true),
             };
             if dir {
-                match content_of(&item) {
+                match recycle::content_of(&item) {
                     Some(content) => walk(&content, 0, &mut WALK_LIMIT.clone(), &mut bytes, &mut document),
                     None => document = true,
                 }

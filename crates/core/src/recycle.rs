@@ -194,9 +194,9 @@ impl<'a> Listed<'a> {
         let candidates = self.by_place.get(&key(&sent.path)).map(Vec::as_slice).unwrap_or_default();
         let mut found = candidates.iter().map(|&at| &self.items[at]).filter(|item| {
             (sent.from - LEEWAY..=sent.to + LEEWAY).contains(&item.time_deleted)
-                && match (sent.bytes, trash::os_limited::metadata(item).map(|meta| meta.size)) {
-                    (Some(bytes), Ok(trash::TrashItemSize::Bytes(size))) => size == bytes,
-                    (None, Ok(trash::TrashItemSize::Entries(_))) => true,
+                && match (sent.bytes, item_size(item)) {
+                    (Some(bytes), Some(trash::TrashItemSize::Bytes(size))) => size == bytes,
+                    (None, Some(trash::TrashItemSize::Entries(_))) => true,
                     _ => false,
                 }
         });
@@ -206,6 +206,27 @@ impl<'a> Listed<'a> {
             (Some(_), Some(_)) => Err(Whereabouts::Unclear),
         }
     }
+}
+
+/// Where the content of an item really lies, if it can be told: on Windows
+/// the item names it; elsewhere it lies beside its information file.
+pub(crate) fn content_of(item: &trash::TrashItem) -> Option<PathBuf> {
+    let id = PathBuf::from(&item.id);
+    if cfg!(windows) {
+        return Some(id);
+    }
+    let info = id.file_stem()?.to_owned();
+    Some(id.parent()?.parent()?.join("files").join(info))
+}
+
+/// The size of a file of the Recycle Bin, or that it is a directory, read
+/// from its content. The shell cannot tell it for every file: it fails for
+/// archives it shows as folders, such as `.zip` and `.cab`.
+pub(crate) fn item_size(item: &trash::TrashItem) -> Option<trash::TrashItemSize> {
+    if let Some(meta) = content_of(item).and_then(|content| fs::symlink_metadata(content).ok()) {
+        return Some(if meta.is_dir() { trash::TrashItemSize::Entries(0) } else { trash::TrashItemSize::Bytes(meta.len()) });
+    }
+    trash::os_limited::metadata(item).ok().map(|meta| meta.size)
 }
 
 /// Where each of the items is now. An error only when the Recycle Bin
