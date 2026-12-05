@@ -213,8 +213,11 @@ fn is_hidden(_meta: &fs::Metadata) -> bool {
     false
 }
 
-fn collect(dir: &Path, recursive: bool, out: &mut Vec<Candidate>) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+/// Gathers the files below `dir`. False if a folder lies deeper than can
+/// be looked into, so that what was gathered is not the whole.
+fn collect(dir: &Path, recursive: bool, depth: usize, out: &mut Vec<Candidate>) -> bool {
+    let Ok(entries) = fs::read_dir(dir) else { return true };
+    let mut whole = true;
     for entry in entries.flatten() {
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_symlink() {
@@ -222,7 +225,11 @@ fn collect(dir: &Path, recursive: bool, out: &mut Vec<Candidate>) {
         }
         if kind.is_dir() {
             if recursive {
-                collect(&entry.path(), recursive, out);
+                if depth >= crate::scan::MAX_DEPTH {
+                    whole = false;
+                } else {
+                    whole &= collect(&entry.path(), recursive, depth + 1, out);
+                }
             }
         } else if let Ok(meta) = entry.metadata() {
             let modified = meta.modified().ok();
@@ -237,6 +244,7 @@ fn collect(dir: &Path, recursive: bool, out: &mut Vec<Candidate>) {
             });
         }
     }
+    whole
 }
 
 /// Finds what the rules cover. Nothing is changed.
@@ -273,19 +281,22 @@ pub fn find(rules: &[Rule], env: &Env, guard: &Guard, now: SystemTime) -> Vec<Fi
                         continue;
                     }
                     let mut unit = Vec::new();
+                    // A folder too deep to be seen through may hold
+                    // something recent: it is left alone.
+                    let mut whole = true;
                     if kind.is_dir() {
-                        collect(&entry.path(), true, &mut unit);
+                        whole = collect(&entry.path(), true, 1, &mut unit);
                     } else if let Some(parent) = entry.path().parent() {
                         let name = entry.file_name();
-                        collect(parent, false, &mut unit);
+                        collect(parent, false, 0, &mut unit);
                         unit.retain(|candidate| candidate.file.path.file_name() == Some(name.as_os_str()));
                     }
-                    if unit.iter().all(&old_enough) {
+                    if whole && unit.iter().all(&old_enough) {
                         candidates.extend(unit);
                     }
                 }
             } else {
-                collect(&root, rule.recursive, &mut candidates);
+                collect(&root, rule.recursive, 0, &mut candidates);
                 candidates.retain(&old_enough);
             }
             let files: Vec<FileRef> = candidates

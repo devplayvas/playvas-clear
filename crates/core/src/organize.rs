@@ -149,21 +149,49 @@ pub(crate) fn is_reparse_point(_: &std::fs::Metadata) -> bool {
     false
 }
 
-/// Whether the content of a file is somewhere else: a link, or a file of
-/// cloud storage that would be downloaded when it is read.
+/// Whether the content of an entry is somewhere else: a link or a mount
+/// point, or a file of cloud storage that would be downloaded when it is
+/// read. Other reparse points hold their content here, such as a file of
+/// cloud storage that is kept on this computer, and are not elsewhere. A
+/// reparse point whose kind cannot be told counts as elsewhere.
 #[cfg(windows)]
-pub(crate) fn is_elsewhere(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_elsewhere(path: &Path, metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{FindClose, FindFirstFileW, WIN32_FIND_DATAW};
+    use windows::core::HSTRING;
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
-    metadata.file_type().is_symlink() || is_reparse_point(metadata) || metadata.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+    /// Set in the tag of links and mount points (IsReparseTagNameSurrogate).
+    const NAME_SURROGATE: u32 = 0x2000_0000;
+    if metadata.file_type().is_symlink() || metadata.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0 {
+        return true;
+    }
+    if !is_reparse_point(metadata) {
+        return false;
+    }
+    let mut found = WIN32_FIND_DATAW::default();
+    // SAFETY: the path and the structure outlive the call; the search handle
+    // is closed right after. A path holds no wildcards: Windows names cannot.
+    let tag = unsafe {
+        match FindFirstFileW(&HSTRING::from(path.as_os_str()), &mut found) {
+            Ok(search) => {
+                let _ = FindClose(search);
+                Some(found.dwReserved0)
+            }
+            Err(_) => None,
+        }
+    };
+    tag.is_none_or(|tag| tag & NAME_SURROGATE != 0)
 }
 
 #[cfg(not(windows))]
-pub(crate) fn is_elsewhere(metadata: &std::fs::Metadata) -> bool {
+pub(crate) fn is_elsewhere(_: &Path, metadata: &std::fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
+
+/// Folders nested deeper are not walked: as deep as a scan goes.
+pub(crate) const MAX_DEPTH: usize = crate::scan::MAX_DEPTH;
 
 /// Whether `name` can be given to a file or folder on Windows.
 pub fn is_valid_name(name: &str) -> bool {
@@ -315,7 +343,10 @@ fn stamp_of(name: &std::ffi::OsStr, time: Option<SystemTime>) -> u64 {
 /// Number and total size of the entries below `dir`, and their names and
 /// times mixed into one number, up to [`WALK_LIMIT`] entries. Links are
 /// counted but not followed.
-fn contents(dir: &Path, count: &mut u64, bytes: &mut u64, stamp: &mut u64) {
+fn contents(dir: &Path, depth: usize, count: &mut u64, bytes: &mut u64, stamp: &mut u64) {
+    if depth >= MAX_DEPTH {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         if *count >= WALK_LIMIT {
@@ -325,7 +356,7 @@ fn contents(dir: &Path, count: &mut u64, bytes: &mut u64, stamp: &mut u64) {
         let Ok(metadata) = entry.metadata() else { continue };
         *stamp = stamp.wrapping_add(stamp_of(&entry.file_name(), metadata.modified().ok()));
         if metadata.is_dir() && !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
-            contents(&entry.path(), count, bytes, stamp);
+            contents(&entry.path(), depth + 1, count, bytes, stamp);
         } else {
             *bytes += metadata.len();
         }
@@ -338,7 +369,7 @@ pub(crate) fn print(path: &Path) -> Option<Print> {
     let (mut amount, mut bytes, mut stamp) = (0, metadata.len(), 0);
     if dir {
         bytes = 0;
-        contents(path, &mut amount, &mut bytes, &mut stamp);
+        contents(path, 0, &mut amount, &mut bytes, &mut stamp);
     }
     Some(Print {
         identity: identity(path),
@@ -354,7 +385,10 @@ pub(crate) fn print(path: &Path) -> Option<Print> {
 /// names, or an entry that is protected by its name. At most
 /// [`WALK_LIMIT`] entries are examined; links are not followed.
 fn locked_below(dir: &Path, guard: &Guard) -> Option<Reason> {
-    fn walk(dir: &Path, guard: &Guard, left: &mut u64) -> Option<Reason> {
+    fn walk(dir: &Path, guard: &Guard, depth: usize, left: &mut u64) -> Option<Reason> {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
         for entry in std::fs::read_dir(dir).ok()?.flatten() {
             if *left == 0 {
                 return None;
@@ -366,14 +400,14 @@ fn locked_below(dir: &Path, guard: &Guard) -> Option<Reason> {
             }
             let Ok(metadata) = entry.metadata() else { continue };
             if metadata.is_dir() && !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
-                if let Some(reason) = walk(&path, guard, left) {
+                if let Some(reason) = walk(&path, guard, depth + 1, left) {
                     return Some(reason);
                 }
             }
         }
         None
     }
-    guard.protected_below(dir).or_else(|| walk(dir, guard, &mut WALK_LIMIT.clone()))
+    guard.protected_below(dir).or_else(|| walk(dir, guard, 0, &mut WALK_LIMIT.clone()))
 }
 
 /// Checks that `from` may go to `to` as far as the protected list is concerned.

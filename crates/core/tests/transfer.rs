@@ -398,3 +398,47 @@ fn what_entries_hold_is_counted_for_the_confirmation() {
     let total = transfer::measure(&[source.clone(), source.join("a.jpg"), base.join("missing")]);
     assert_eq!((total.files, total.bytes), (3, 800_000));
 }
+
+#[test]
+fn a_folder_nested_thousands_of_levels_deep_is_refused_without_ending_the_program() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let top = base.join("Users/me/Downloads/deep");
+    let mut deep = top.clone();
+    for _ in 0..1500 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    fs::write(deep.join("x.txt"), "x").unwrap();
+    assert!(transfer::tally(&top).is_err());
+    assert_eq!(transfer::measure(&[top.clone()]), Tally::default());
+    assert!(transfer::copy_into(&top, &base.join("Work"), &guard, &go()).is_err());
+    assert!(transfer::transfer_into(&top, &base.join("Users/me/Documents"), &guard, &go()).is_err());
+    assert!(names(&base.join("Work")).is_empty());
+    assert!(deep.join("x.txt").is_file());
+    // Moving it within the drive walks it to the same limit.
+    let moved = organize::move_into(&top, &base.join("Users/me/Documents"), organize::OnConflict::Refuse, &guard);
+    if let Ok(now) = moved {
+        let _ = fs::remove_dir_all(now);
+    }
+    let _ = fs::remove_dir_all(&top);
+}
+
+#[cfg(windows)]
+#[test]
+fn neither_a_copy_nor_a_move_takes_a_folder_that_holds_a_junction() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let source = album(&base.join("Users/me/Downloads"));
+    // `cmd` reads a forward slash as the start of an option.
+    let native = |path: PathBuf| path.to_string_lossy().replace('/', "\\");
+    let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(native(source.join("way"))).arg(native(base.join("Windows"))).output().unwrap();
+    assert!(made.status.success(), "mklink failed: {made:?}");
+    assert_eq!(transfer::copy_into(&source, &base.join("Work"), &guard, &go()).unwrap_err(), Refusal::Link);
+    assert_eq!(transfer::transfer_into(&source, &base.join("Users/me/Documents"), &guard, &go()).unwrap_err(), Refusal::Link);
+    assert!(names(&base.join("Work")).is_empty());
+    assert!(source.join("a.jpg").is_file());
+    fs::remove_dir(source.join("way")).unwrap();
+}

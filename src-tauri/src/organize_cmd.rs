@@ -26,14 +26,10 @@ pub struct OrganizeState {
 }
 
 impl OrganizeState {
-    /// Whether a copy or move is under way, or the history is taking
-    /// something back. Never waits, so the window does not stop.
-    fn busy(&self) -> bool {
-        self.running.try_lock().map_or(true, |running| running.is_some())
-    }
-
-    /// Keeps copies and moves from starting while the history takes
-    /// something back, if none is under way.
+    /// Keeps copies and moves from starting while something else changes
+    /// files (an operation of the organizer, or the history taking
+    /// something back), if none is under way. Never waits, so the window
+    /// does not stop.
     pub(crate) fn hold(&self) -> Option<std::sync::MutexGuard<'_, Option<Arc<Carry>>>> {
         self.running.try_lock().ok().filter(|running| running.is_none())
     }
@@ -240,9 +236,8 @@ pub struct MoveDto {
 /// conflict and stays. `step` adds to a step begun by an earlier call.
 #[tauri::command]
 pub fn org_move(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, to: String, keep_both: bool, step: Option<u64>) -> Result<MoveDto, String> {
-    if organizer.busy() {
-        return Err("busy".to_string());
-    }
+    // Held while this runs, so that no copy or move starts meanwhile.
+    let Some(_held) = organizer.hold() else { return Err("busy".to_string()) };
     let dir = PathBuf::from(&to);
     let on_conflict = if keep_both { OnConflict::KeepBoth } else { OnConflict::Refuse };
     guarded(&state, |guard| {
@@ -284,9 +279,8 @@ pub struct DoneDto {
 
 #[tauri::command]
 pub fn org_rename(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, path: String, name: String) -> Result<DoneDto, String> {
-    if organizer.busy() {
-        return Err("busy".to_string());
-    }
+    // Held while this runs, so that no copy or move starts meanwhile.
+    let Some(_held) = organizer.hold() else { return Err("busy".to_string()) };
     let from = PathBuf::from(&path);
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
@@ -300,9 +294,8 @@ pub fn org_rename(state: State<'_, AppState>, organizer: State<'_, OrganizeState
 
 #[tauri::command]
 pub fn org_new_folder(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, parent: String, name: String) -> Result<DoneDto, String> {
-    if organizer.busy() {
-        return Err("busy".to_string());
-    }
+    // Held while this runs, so that no copy or move starts meanwhile.
+    let Some(_held) = organizer.hold() else { return Err("busy".to_string()) };
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let now = organize::new_folder(Path::new(&parent), name.trim(), guard).map_err(|refusal| code(&refusal).to_string())?;
@@ -323,9 +316,8 @@ pub struct UndoDto {
 /// Undoes the last step, or with `all` every step of this session.
 #[tauri::command]
 pub fn org_undo(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, all: bool) -> Result<UndoDto, String> {
-    if organizer.busy() {
-        return Err("busy".to_string());
-    }
+    // Held while this runs, so that no copy or move starts meanwhile.
+    let Some(_held) = organizer.hold() else { return Err("busy".to_string()) };
     guarded(&state, |guard| {
         let mut journal = organizer.journal.lock().map_err(|e| e.to_string())?;
         let report = if all { journal.undo_all(guard) } else { journal.undo_last(guard) };
@@ -389,18 +381,23 @@ pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_
     let advisor = commands::advisor(&state).ok_or_else(|| "failed".to_string())?;
     let dir = PathBuf::from(&to);
     let paths: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
-    let total = transfer::measure(&paths).bytes;
-    if free_space(&dir).is_some_and(|free| free < total) {
-        return Err("noSpace".to_string());
-    }
+    // Under way from here on, measuring included: a cancel meanwhile counts,
+    // and nothing else starts.
     let carry = Arc::new(Carry::default());
     {
-        // Not waited for: the history may be taking something back.
+        // Not waited for: something else may be changing files.
         let Ok(mut running) = organizer.running.try_lock() else { return Err("busy".to_string()) };
         if running.is_some() {
             return Err("busy".to_string());
         }
         *running = Some(carry.clone());
+    }
+    let total = transfer::measure(&paths).bytes;
+    if free_space(&dir).is_some_and(|free| free < total) {
+        if let Ok(mut running) = organizer.running.lock() {
+            *running = None;
+        }
+        return Err("noSpace".to_string());
     }
     let count = paths.len();
     let finished = Arc::new(AtomicBool::new(false));
@@ -460,9 +457,17 @@ pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_
 /// done of that entry is taken away again.
 #[tauri::command]
 pub fn org_cancel(organizer: State<'_, OrganizeState>) {
-    if let Ok(running) = organizer.running.lock() {
-        if let Some(carry) = running.as_ref() {
-            carry.stop.store(true, Ordering::Relaxed);
+    // The lock is held only for moments while a copy runs, and for long
+    // only while nothing is copied: not waited for, so the window never stops.
+    for _ in 0..50 {
+        match organizer.running.try_lock() {
+            Ok(running) => {
+                if let Some(carry) = running.as_ref() {
+                    carry.stop.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(2)),
         }
     }
 }

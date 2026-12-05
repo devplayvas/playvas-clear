@@ -356,7 +356,7 @@ pub fn scan(root: &Path, threads: usize, progress: &Progress) -> std::io::Result
         progress,
     };
     progress.dirs.fetch_add(1, Ordering::Relaxed);
-    pool.scope(|s| walk(root.to_path_buf(), 0, &ctx, s));
+    pool.scope(|s| walk(root.to_path_buf(), 0, 0, &ctx, s));
 
     if ctx.overflow.load(Ordering::Relaxed) {
         return Err(std::io::Error::other("too many entries for one scan"));
@@ -364,8 +364,19 @@ pub fn scan(root: &Path, threads: usize, progress: &Progress) -> std::io::Result
     assemble(root, ctx)
 }
 
-fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s>) {
+/// Folders deeper than this are not listed and show as not read. What is
+/// built from a scan walks the tree recursively; without a limit a folder
+/// nested thousands of levels deep would overflow the stack and end the
+/// program.
+pub const MAX_DEPTH: usize = 128;
+
+fn walk<'s>(dir: PathBuf, dir_id: u32, depth: usize, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s>) {
     if ctx.progress.is_cancelled() {
+        ctx.unread_dirs.lock().unwrap().push(dir_id);
+        return;
+    }
+    if depth >= MAX_DEPTH {
+        ctx.errors.fetch_add(1, Ordering::Relaxed);
         ctx.unread_dirs.lock().unwrap().push(dir_id);
         return;
     }
@@ -410,7 +421,7 @@ fn walk<'s>(dir: PathBuf, dir_id: u32, ctx: &'s Ctx<'s>, scope: &rayon::Scope<'s
             flags |= FLAG_DIR;
             dirs += 1;
             let path = entry.path();
-            scope.spawn(move |s| walk(path, id, ctx, s));
+            scope.spawn(move |s| walk(path, id, depth + 1, ctx, s));
         } else {
             match entry.metadata() {
                 Ok(meta) => {

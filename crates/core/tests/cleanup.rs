@@ -476,6 +476,26 @@ fn a_temp_folder_with_anything_recent_is_left_alone_as_a_whole() {
 }
 
 #[test]
+fn a_temp_folder_too_deep_to_be_seen_through_is_left_alone() {
+    let sandbox = Sandbox::new();
+    let temp = sandbox.local().join("Temp");
+    let mut deep = temp.join("deep-job");
+    for _ in 0..200 {
+        deep.push("d");
+    }
+    let hidden_old = sandbox.write(&deep.join("old.dat"), b"old", 60);
+    let shallow_old = sandbox.write(&temp.join("deep-job").join("old.dat"), b"old", 60);
+    let finished = sandbox.write(&temp.join("finished-job").join("old.dat"), b"old", 60);
+
+    let (rules, findings) = sandbox.find();
+
+    let found = finding(&rules, &findings, "temp").unwrap();
+    let paths: Vec<_> = found.locations[0].files.iter().map(|file| file.path.clone()).collect();
+    assert_eq!(paths, vec![finished]);
+    assert!(!paths.contains(&hidden_old) && !paths.contains(&shallow_old));
+}
+
+#[test]
 fn old_downloads_never_include_the_folder_settings_file() {
     let sandbox = Sandbox::new();
     let downloads = sandbox.base.join("Users").join("me").join("Downloads");

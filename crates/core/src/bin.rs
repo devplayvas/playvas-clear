@@ -47,7 +47,11 @@ fn is_document(name: &OsStr) -> bool {
 
 /// Total size and whether a document is below `dir`; links are not followed.
 /// What cannot be looked at all the way through counts as holding a document.
-fn walk(dir: &Path, left: &mut u64, bytes: &mut u64, document: &mut bool) {
+fn walk(dir: &Path, depth: usize, left: &mut u64, bytes: &mut u64, document: &mut bool) {
+    if depth > crate::scan::MAX_DEPTH {
+        *document = true;
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
         *document = true;
         return;
@@ -67,7 +71,7 @@ fn walk(dir: &Path, left: &mut u64, bytes: &mut u64, document: &mut bool) {
             continue;
         };
         if meta.is_dir() {
-            walk(&entry.path(), left, bytes, document);
+            walk(&entry.path(), depth + 1, left, bytes, document);
         } else {
             *bytes += meta.len();
             *document |= is_document(&entry.file_name());
@@ -89,7 +93,7 @@ pub fn list() -> Result<Vec<Binned>, trash::Error> {
             };
             if dir {
                 match content_of(&item) {
-                    Some(content) => walk(&content, &mut WALK_LIMIT.clone(), &mut bytes, &mut document),
+                    Some(content) => walk(&content, 0, &mut WALK_LIMIT.clone(), &mut bytes, &mut document),
                     None => document = true,
                 }
                 // A folder that was not looked into may hold anything.
@@ -162,4 +166,33 @@ pub fn purge(items: &[trash::TrashItem]) -> Result<Vec<bool>, trash::Error> {
     }
     let after = trash::os_limited::list()?;
     Ok(items.iter().map(|wanted| now.iter().any(|item| same(item, wanted)) && !after.iter().any(|item| same(item, wanted))).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_too_deep_to_be_looked_through_counts_as_holding_a_document() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut deep = dir.path().join("top");
+        for _ in 0..(crate::scan::MAX_DEPTH + 20) {
+            deep.push("d");
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("data.bin"), b"12345").unwrap();
+        fs::write(dir.path().join("top").join("data.bin"), b"123").unwrap();
+        let (mut bytes, mut document) = (0, false);
+        walk(&dir.path().join("top"), 0, &mut WALK_LIMIT.clone(), &mut bytes, &mut document);
+        assert!(document);
+        assert_eq!(bytes, 3);
+
+        let shallow = dir.path().join("shallow");
+        fs::create_dir_all(shallow.join("a")).unwrap();
+        fs::write(shallow.join("a").join("data.bin"), b"12345").unwrap();
+        let (mut bytes, mut document) = (0, false);
+        walk(&shallow, 0, &mut WALK_LIMIT.clone(), &mut bytes, &mut document);
+        assert!(!document);
+        assert_eq!(bytes, 5);
+    }
 }

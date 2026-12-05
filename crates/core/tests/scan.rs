@@ -464,3 +464,35 @@ fn many_files_of_one_folder_are_taken_out_at_once() {
     assert!(started.elapsed() < std::time::Duration::from_secs(2), "took {:?}", started.elapsed());
     assert_eq!((tree.node(0).size, tree.node(0).files), (5, 1));
 }
+
+#[test]
+fn a_folder_nested_thousands_of_levels_deep_is_read_to_a_limit_and_shown_as_not_read() {
+    use playvas_clear_core::scan::MAX_DEPTH;
+    let dir = tempfile::tempdir().unwrap();
+    let mut deep = dir.path().to_path_buf();
+    for _ in 0..1500 {
+        deep.push("d");
+    }
+    fs::create_dir_all(&deep).unwrap();
+    write(&deep.join("lost.bin"), 5);
+    write(&dir.path().join("kept.bin"), 7);
+
+    let tree = scan(dir.path(), 4, &Progress::default()).unwrap();
+    assert_eq!(tree.stats.bytes, 7);
+    assert!(tree.stats.errors >= 1);
+    assert!(tree.node(0).is_incomplete());
+    let depth = |mut id: u32| {
+        let mut levels = 0;
+        while tree.node(id).parent != NO_PARENT {
+            id = tree.node(id).parent;
+            levels += 1;
+        }
+        levels
+    };
+    let deepest = (0..tree.len() as u32).max_by_key(|&id| depth(id)).unwrap();
+    assert_eq!(depth(deepest), MAX_DEPTH);
+    assert!(tree.node(deepest).is_unreadable());
+    assert!(tree.path(deepest).is_some());
+    // The rest of the deep chain is left undone, not lost from view.
+    let _ = fs::remove_dir_all(dir.path().join("d"));
+}

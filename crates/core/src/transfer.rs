@@ -11,7 +11,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::organize::{Print, Refusal, folded, is_elsewhere, locked, numbered, permit_for, print};
+use crate::organize::{MAX_DEPTH, Print, Refusal, folded, is_elsewhere, locked, numbered, permit_for, print};
 use crate::protect::{Guard, Reason};
 use crate::recycle::{self, Sent};
 
@@ -41,20 +41,25 @@ impl Tally {
     }
 }
 
-/// Folders nested deeper than this are not carried.
-const MAX_DEPTH: usize = 256;
-
-/// Counts everything below `path`, without limit. Fails if any part cannot
-/// be read. Links and files of cloud storage count as links.
+/// Counts everything below `path`, however many. Fails if any part cannot
+/// be read or folders are nested deeper than [`MAX_DEPTH`]. Links and files
+/// of cloud storage count as links.
 pub fn tally(path: &Path) -> io::Result<Tally> {
+    tally_below(path, 0)
+}
+
+fn tally_below(path: &Path, depth: usize) -> io::Result<Tally> {
     let metadata = path.symlink_metadata()?;
     let mut found = Tally::default();
-    if is_elsewhere(&metadata) {
+    if is_elsewhere(path, &metadata) {
         found.links = 1;
     } else if metadata.is_dir() {
+        if depth >= MAX_DEPTH {
+            return Err(io::Error::other("nested too deep"));
+        }
         found.folders = 1;
         for entry in fs::read_dir(path)? {
-            found.add(tally(&entry?.path())?);
+            found.add(tally_below(&entry?.path(), depth + 1)?);
         }
     } else {
         found.files = 1;
@@ -79,7 +84,7 @@ pub fn measure(paths: &[PathBuf]) -> Tally {
 /// does a copy into the folder `from` is in. Links inside folders are not
 /// copied. Returns where the copy is.
 pub fn copy_into(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch) -> Result<PathBuf, Refusal> {
-    let (to, _) = carry(from, dir, guard, watch, true)?;
+    let (to, _, _) = carry(from, dir, guard, watch, true)?;
     Ok(to)
 }
 
@@ -96,14 +101,8 @@ pub struct Transferred {
 /// with the original, and sends the original to the Recycle Bin. If any of
 /// this fails, the copy is taken away again and the original stays.
 pub fn transfer_into(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch) -> Result<Transferred, Refusal> {
-    let (to, made) = carry(from, dir, guard, watch, false)?;
-    let source = match print(from) {
-        Some(source) => source,
-        None => {
-            clean(&made);
-            return Err(Refusal::Missing);
-        }
-    };
+    // The original as it was last compared, sent right away.
+    let (to, made, source) = carry(from, dir, guard, watch, false)?;
     match recycle::send_one(from) {
         Ok(sent) => Ok(Transferred { to, source, sent }),
         Err(why) => {
@@ -129,7 +128,7 @@ struct Entry {
 fn inventory(root: &Path, guard: Option<&Guard>) -> Result<Vec<Entry>, Refusal> {
     fn walk(root: &Path, path: &Path, depth: usize, guard: Option<&Guard>, found: &mut Vec<Entry>) -> Result<(), Refusal> {
         let metadata = path.symlink_metadata().map_err(refusal)?;
-        if is_elsewhere(&metadata) {
+        if is_elsewhere(path, &metadata) {
             return Err(Refusal::Link);
         }
         let relative = path.strip_prefix(root).unwrap_or(path).to_path_buf();
@@ -162,9 +161,9 @@ fn inventory(root: &Path, guard: Option<&Guard>) -> Result<Vec<Entry>, Refusal> 
 /// compared by size and time before and after. The copy must hold the
 /// same entries of the same sizes. For a move (`!copy`), nothing below the
 /// original may be protected, however deep.
-fn carry(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch, copy: bool) -> Result<(PathBuf, Vec<PathBuf>), Refusal> {
+fn carry(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch, copy: bool) -> Result<(PathBuf, Vec<PathBuf>, Print), Refusal> {
     let metadata = from.symlink_metadata().map_err(|_| Refusal::Missing)?;
-    if is_elsewhere(&metadata) {
+    if is_elsewhere(from, &metadata) {
         return Err(Refusal::Link);
     }
     let name = from.file_name().ok_or(Refusal::Protected(Reason::InvalidPath))?.to_string_lossy().into_owned();
@@ -184,7 +183,7 @@ fn carry(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch, copy: bool) 
     permit_for(from, &dir.join(&name), guard, copy)?;
     let below = (!copy).then_some(guard);
     let before = inventory(from, below)?;
-    let before_print = print(from);
+    let before_print = print(from).ok_or(Refusal::Missing)?;
 
     let is_dir = metadata.is_dir();
     let mut made = Vec::new();
@@ -213,11 +212,11 @@ fn carry(from: &Path, dir: &Path, guard: &Guard, watch: &dyn Watch, copy: bool) 
         return Err(Refusal::Unverified);
     }
     // And the original is still what was copied.
-    if inventory(from, below).ok().as_ref() != Some(&before) || print(from) != before_print || before_print.is_none() {
+    if inventory(from, below).ok().as_ref() != Some(&before) || print(from).as_ref() != Some(&before_print) {
         clean(&made);
         return Err(Refusal::Changed);
     }
-    Ok((to, made))
+    Ok((to, made, before_print))
 }
 
 /// Copies one entry to `to`, which must not exist, noting in `made` what
@@ -228,7 +227,7 @@ fn copy_tree(from: &Path, to: &Path, depth: usize, made: &mut Vec<PathBuf>, watc
         return Err(Refusal::Cancelled);
     }
     let metadata = from.symlink_metadata().map_err(|_| Refusal::Missing)?;
-    if is_elsewhere(&metadata) {
+    if is_elsewhere(from, &metadata) {
         return Ok(());
     }
     // What is there already is never taken for something made here.
