@@ -113,8 +113,9 @@ pub fn from_protected(binned: &Binned, guard: &Guard) -> bool {
     guard.touches_user_protected(&binned.original)
 }
 
-/// Every step of the history that is a file sent to the Recycle Bin and
-/// can still be taken back. Kept steps that cannot be read count as none.
+/// Every step of the history that left a file in the Recycle Bin and can
+/// still be taken back: files sent there, and originals of moves to
+/// another drive. Kept steps that cannot be read count as none.
 pub fn open_sent(dir: &Path) -> Vec<Sent> {
     let Ok(entries) = fs::read_dir(dir.join("revert")) else { return Vec::new() };
     let mut sent = Vec::new();
@@ -124,6 +125,8 @@ pub fn open_sent(dir: &Path) -> Vec<Sent> {
         let Ok(Some(steps)) = revert::load(dir, id) else { continue };
         sent.extend(steps.into_iter().filter(|kept| kept.state == State::Open).filter_map(|kept| match kept.step {
             Step::Recycled(sent) => Some(sent),
+            // The original of a move to another drive waits there to be taken back.
+            Step::Organized(record) => record.sent,
             _ => None,
         }));
     }

@@ -173,16 +173,134 @@ fn a_copy_may_leave_a_synchronized_folder_and_a_move_may_not() {
 
 #[cfg(unix)]
 #[test]
-fn a_copy_leaves_links_out_and_a_move_refuses_them() {
+fn neither_a_copy_nor_a_move_takes_a_folder_that_holds_links() {
     let dir = tempfile::tempdir().unwrap();
     let base = base(&dir);
     let guard = guard(&base);
     let source = album(&base.join("Users/me/Downloads"));
     std::os::unix::fs::symlink(base.join("Windows"), source.join("shortcut")).unwrap();
-    let to = transfer::copy_into(&source, &base.join("Work"), &guard, &go()).unwrap();
-    assert_eq!(names(&to), ["2025", "a.jpg", "empty"]);
+    assert_eq!(transfer::copy_into(&source, &base.join("Work"), &guard, &go()).unwrap_err(), Refusal::Link);
+    assert!(names(&base.join("Work")).is_empty());
     assert_eq!(transfer::transfer_into(&source, &base.join("Users/me/Documents"), &guard, &go()).unwrap_err(), Refusal::Link);
     assert!(source.join("a.jpg").is_file());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_is_not_copied_into_itself_through_a_link_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let source = album(&base.join("Users/me/Downloads"));
+    let way_in = base.join("Work/way-in");
+    std::os::unix::fs::symlink(source.join("2025"), &way_in).unwrap();
+    assert_eq!(transfer::copy_into(&source, &way_in, &guard, &go()).unwrap_err(), Refusal::IntoItself);
+    assert_eq!(names(&source.join("2025")), ["b.jpg"]);
+}
+
+/// Writes other bytes of the same length into a file and gives it another time.
+fn rewrite(path: &Path) -> bool {
+    let length = fs::metadata(path).map(|metadata| metadata.len()).unwrap_or(0) as usize;
+    let Ok(file) = fs::OpenOptions::new().write(true).open(path) else { return false };
+    use std::io::Write;
+    let written = (&file).write_all(&vec![9u8; length]).is_ok();
+    written && file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(86_400)).is_ok()
+}
+
+/// Changes the files of a folder once the first bytes have been copied.
+struct Meddler {
+    folder: PathBuf,
+    done: AtomicBool,
+    changed: AtomicU64,
+}
+
+impl Watch for Meddler {
+    fn advance(&self, _: u64) {
+        if !self.done.swap(true, Ordering::SeqCst) {
+            // The file being copied may be held open; the others are not.
+            for file in [self.folder.join("a.jpg"), self.folder.join("2025/b.jpg")] {
+                if rewrite(&file) {
+                    self.changed.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+    }
+    fn stopped(&self) -> bool {
+        false
+    }
+}
+
+#[test]
+fn a_move_whose_original_changes_to_the_same_size_while_it_is_copied_keeps_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let source = album(&base.join("Users/me/Downloads"));
+    let target = base.join("Work");
+    let meddler = Meddler { folder: source.clone(), done: AtomicBool::new(false), changed: AtomicU64::new(0) };
+    assert_eq!(transfer::transfer_into(&source, &target, &guard, &meddler).unwrap_err(), Refusal::Changed);
+    assert!(meddler.changed.load(Ordering::SeqCst) >= 1);
+    assert_eq!(transfer::tally(&source).unwrap().files, 2);
+    assert!(names(&target).is_empty(), "{:?}", names(&target));
+    // A copy that is no copy of one moment of the original is not kept either.
+    let meddler = Meddler { folder: source.clone(), done: AtomicBool::new(false), changed: AtomicU64::new(0) };
+    assert_eq!(transfer::copy_into(&source, &target, &guard, &meddler).unwrap_err(), Refusal::Changed);
+    assert!(names(&target).is_empty());
+    purge_below(&base);
+}
+
+#[test]
+fn a_copied_folder_changed_inside_to_the_same_size_is_not_taken_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let source = album(&base.join("Users/me/Downloads"));
+    let mut journal = Journal::default();
+    let step = journal.begin();
+    let copy = transfer::copy_into(&source, &base.join("Work"), &guard, &go()).unwrap();
+    let record = journal.record(step, Action::Copy, &source, &copy);
+    assert!(rewrite(&copy.join("2025/b.jpg")));
+    assert_eq!(organize::whereabouts(&record), Whereabouts::Changed);
+    assert_eq!(journal.undo_last(&guard).failed, vec![(copy.clone(), Refusal::Changed)]);
+    assert_eq!(fs::read(copy.join("2025/b.jpg")).unwrap(), vec![9u8; 200_000]);
+    purge_below(&base);
+}
+
+#[test]
+fn a_file_copied_onto_the_name_of_an_empty_folder_gets_a_number_and_the_folder_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let report = base.join("Users/me/Downloads/report");
+    fs::write(&report, "text").unwrap();
+    fs::create_dir(base.join("Work/report")).unwrap();
+    let to = transfer::copy_into(&report, &base.join("Work"), &guard, &go()).unwrap();
+    assert_eq!(to, base.join("Work/report (2)"));
+    assert!(base.join("Work/report").is_dir());
+    // And a stopped copy there leaves the folder too.
+    let stop = Counter { stop: AtomicBool::new(true), ..Counter::default() };
+    assert_eq!(transfer::copy_into(&report, &base.join("Work"), &guard, &stop).unwrap_err(), Refusal::Cancelled);
+    assert!(base.join("Work/report").is_dir());
+}
+
+#[test]
+fn the_original_of_a_move_waits_in_the_recycle_bin_as_something_the_history_can_take_back() {
+    use playvas_clear_core::revert::{self, Kept, State, Step};
+    let dir = tempfile::tempdir().unwrap();
+    let base = base(&dir);
+    let guard = guard(&base);
+    let note = base.join("Users/me/Downloads/note.txt");
+    fs::write(&note, "mine").unwrap();
+    let mut journal = Journal::default();
+    let step = journal.begin();
+    let moved = transfer::transfer_into(&note, &base.join("Work"), &guard, &go()).unwrap();
+    let sent = moved.sent.clone();
+    let record = journal.record_transfer(step, &note, &moved.to, moved.source, moved.sent);
+    let data = base.join("data");
+    fs::create_dir(&data).unwrap();
+    revert::save(&data, "1", &[Kept { step: Step::Organized(record), state: State::Open }]).unwrap();
+    assert_eq!(playvas_clear_core::bin::open_sent(&data), vec![sent]);
+    purge_below(&base);
 }
 
 #[test]

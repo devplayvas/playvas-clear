@@ -211,8 +211,10 @@ pub struct RevertDto {
 /// Takes back the picked steps of an entry. Each is looked at again right
 /// before; what changed since is left alone.
 #[tauri::command(async)]
-pub fn revert_run(state: State<'_, AppState>, startup: State<'_, StartupState>, tune: State<'_, TuneState>, id: String, picked: Vec<usize>) -> Result<RevertDto, String> {
+pub fn revert_run(state: State<'_, AppState>, startup: State<'_, StartupState>, tune: State<'_, TuneState>, organizer: State<'_, crate::organize_cmd::OrganizeState>, id: String, picked: Vec<usize>) -> Result<RevertDto, String> {
     let _reverting = REVERTING.try_lock().map_err(|_| "busy".to_string())?;
+    // Not while a copy or move is under way, nor one starting meanwhile.
+    let _organizing = organizer.hold().ok_or("busy")?;
     let dir = crate::data::dir().ok_or("failed")?;
     let before = kept(&id)?;
     let mut steps = before.clone();

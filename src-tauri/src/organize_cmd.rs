@@ -26,8 +26,16 @@ pub struct OrganizeState {
 }
 
 impl OrganizeState {
+    /// Whether a copy or move is under way, or the history is taking
+    /// something back. Never waits, so the window does not stop.
     fn busy(&self) -> bool {
-        self.running.lock().map_or(true, |running| running.is_some())
+        self.running.try_lock().map_or(true, |running| running.is_some())
+    }
+
+    /// Keeps copies and moves from starting while the history takes
+    /// something back, if none is under way.
+    pub(crate) fn hold(&self) -> Option<std::sync::MutexGuard<'_, Option<Arc<Carry>>>> {
+        self.running.try_lock().ok().filter(|running| running.is_none())
     }
 }
 
@@ -347,7 +355,7 @@ fn free_space(path: &Path) -> Option<u64> {
 
 /// What the entries hold, and the free space where they would go: for the
 /// confirmation of a move to another drive.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn org_measure(items: Vec<String>, to: String) -> MeasureDto {
     let found = transfer::measure(&items.iter().map(PathBuf::from).collect::<Vec<_>>());
     MeasureDto { files: found.files, folders: found.folders, bytes: found.bytes, free: free_space(Path::new(&to)) }
@@ -376,18 +384,19 @@ struct CarryDone {
 /// another drive: each is copied, compared, and its original sent to the
 /// Recycle Bin. Runs on its own; reports with `org-progress` and, once,
 /// `org-done`. Nothing is replaced: a taken name gets a number.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, to: String, copy: bool) -> Result<(), String> {
     let advisor = commands::advisor(&state).ok_or_else(|| "failed".to_string())?;
     let dir = PathBuf::from(&to);
     let paths: Vec<PathBuf> = items.iter().map(PathBuf::from).collect();
     let total = transfer::measure(&paths).bytes;
-    if !copy && free_space(&dir).is_some_and(|free| free < total) {
+    if free_space(&dir).is_some_and(|free| free < total) {
         return Err("noSpace".to_string());
     }
     let carry = Arc::new(Carry::default());
     {
-        let mut running = organizer.running.lock().map_err(|e| e.to_string())?;
+        // Not waited for: the history may be taking something back.
+        let Ok(mut running) = organizer.running.try_lock() else { return Err("busy".to_string()) };
         if running.is_some() {
             return Err("busy".to_string());
         }

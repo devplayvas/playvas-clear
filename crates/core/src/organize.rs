@@ -149,6 +149,22 @@ pub(crate) fn is_reparse_point(_: &std::fs::Metadata) -> bool {
     false
 }
 
+/// Whether the content of a file is somewhere else: a link, or a file of
+/// cloud storage that would be downloaded when it is read.
+#[cfg(windows)]
+pub(crate) fn is_elsewhere(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    metadata.file_type().is_symlink() || is_reparse_point(metadata) || metadata.file_attributes() & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(not(windows))]
+pub(crate) fn is_elsewhere(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
 /// Whether `name` can be given to a file or folder on Windows.
 pub fn is_valid_name(name: &str) -> bool {
     !name.is_empty()
@@ -249,7 +265,7 @@ fn identity(path: &Path) -> Option<(u64, u64)> {
 
 /// What an entry looked like right after an operation, to tell later
 /// whether it still is the same entry with the same content.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Print {
     identity: Option<(u64, u64)>,
     dir: bool,
@@ -258,11 +274,48 @@ pub struct Print {
     amount: u64,
     bytes: u64,
     modified: Option<SystemTime>,
+    /// Of a directory: the names and times of the entries below it, mixed
+    /// into one number, so that a file changed in place to the same size,
+    /// or renamed, shows as well.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<u64>,
 }
 
-/// Number and total size of the entries below `dir`, up to [`WALK_LIMIT`].
-/// Links are counted but not followed.
-fn contents(dir: &Path, count: &mut u64, bytes: &mut u64) {
+impl PartialEq for Print {
+    /// The same entry with the same content. Records kept before the latest
+    /// change below a directory was noted have none, and are compared
+    /// without it, so that they can still be taken back.
+    fn eq(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.dir == other.dir
+            && self.amount == other.amount
+            && self.bytes == other.bytes
+            && self.modified == other.modified
+            && (self.stamp.is_none() || other.stamp.is_none() || self.stamp == other.stamp)
+    }
+}
+
+impl Eq for Print {}
+
+/// One entry of a directory, its name and time, as a number to add up: the
+/// sum does not depend on the order entries are listed in.
+fn stamp_of(name: &std::ffi::OsStr, time: Option<SystemTime>) -> u64 {
+    // FNV-1a over the name, then the time mixed in (SplitMix64).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in name.as_encoded_bytes() {
+        hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3);
+    }
+    let nanos = time.and_then(|time| time.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |since| since.as_nanos() as u64);
+    let mut mixed = (hash ^ nanos).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    mixed ^ (mixed >> 31)
+}
+
+/// Number and total size of the entries below `dir`, and their names and
+/// times mixed into one number, up to [`WALK_LIMIT`] entries. Links are
+/// counted but not followed.
+fn contents(dir: &Path, count: &mut u64, bytes: &mut u64, stamp: &mut u64) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         if *count >= WALK_LIMIT {
@@ -270,8 +323,9 @@ fn contents(dir: &Path, count: &mut u64, bytes: &mut u64) {
         }
         *count += 1;
         let Ok(metadata) = entry.metadata() else { continue };
+        *stamp = stamp.wrapping_add(stamp_of(&entry.file_name(), metadata.modified().ok()));
         if metadata.is_dir() && !metadata.file_type().is_symlink() && !is_reparse_point(&metadata) {
-            contents(&entry.path(), count, bytes);
+            contents(&entry.path(), count, bytes, stamp);
         } else {
             *bytes += metadata.len();
         }
@@ -281,10 +335,10 @@ fn contents(dir: &Path, count: &mut u64, bytes: &mut u64) {
 pub(crate) fn print(path: &Path) -> Option<Print> {
     let metadata = path.symlink_metadata().ok()?;
     let dir = metadata.is_dir() && !is_reparse_point(&metadata);
-    let (mut amount, mut bytes) = (0, metadata.len());
+    let (mut amount, mut bytes, mut stamp) = (0, metadata.len(), 0);
     if dir {
         bytes = 0;
-        contents(path, &mut amount, &mut bytes);
+        contents(path, &mut amount, &mut bytes, &mut stamp);
     }
     Some(Print {
         identity: identity(path),
@@ -292,6 +346,7 @@ pub(crate) fn print(path: &Path) -> Option<Print> {
         amount,
         bytes,
         modified: if dir { None } else { metadata.modified().ok() },
+        stamp: dir.then_some(stamp),
     })
 }
 
@@ -454,7 +509,7 @@ pub struct Record {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     source: Option<Print>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    sent: Option<Sent>,
+    pub(crate) sent: Option<Sent>,
 }
 
 /// Counts of what the journal holds.

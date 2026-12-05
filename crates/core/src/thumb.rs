@@ -2,7 +2,8 @@
 //!
 //! They come from the thumbnail facility of Windows. A file that is only
 //! in cloud storage is not downloaded for it: only a thumbnail Windows has
-//! made already is used then.
+//! made already is used then. Files on network drives get none, since the
+//! whole file may have to travel to make one.
 
 use std::path::Path;
 
@@ -40,6 +41,7 @@ pub fn from_bgra(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Thumbna
 pub fn thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
     use std::os::windows::fs::MetadataExt;
     use windows::Win32::Foundation::SIZE;
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
     use windows::Win32::Graphics::Gdi::{BI_RGB, BITMAP, BITMAPINFO, BITMAPINFOHEADER, CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDIBits, GetObjectW, HGDIOBJ};
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
     use windows::Win32::UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_INCACHEONLY, SIIGBF_THUMBNAILONLY};
@@ -48,6 +50,15 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
     const OFFLINE: u32 = 0x1000;
     const RECALL_ON_OPEN: u32 = 0x4_0000;
     const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+    let text = path.to_str()?;
+    let root = text.get(..3).filter(|root| root.as_bytes()[0].is_ascii_alphabetic() && &root[1..] == ":\\")?;
+    // SAFETY: the root is a valid string for the call.
+    let drive = unsafe { GetDriveTypeW(&HSTRING::from(root)) };
+    if drive != DRIVE_FIXED && drive != DRIVE_REMOVABLE {
+        return None;
+    }
     let attributes = std::fs::symlink_metadata(path).ok()?.file_attributes();
     let cloud_only = attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0;
     let side = size.clamp(16, MAX_SIZE) as i32;
@@ -64,7 +75,8 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
             let mut info = BITMAP::default();
             let read = GetObjectW(object, std::mem::size_of::<BITMAP>() as i32, Some(&mut info as *mut BITMAP as *mut core::ffi::c_void));
             let (width, height) = (info.bmWidth.unsigned_abs(), info.bmHeight.unsigned_abs());
-            let mut pixels = vec![0u8; (width * height * 4) as usize];
+            let fits = read > 0 && width > 0 && height > 0 && width <= MAX_SIZE * 2 && height <= MAX_SIZE * 2;
+            let mut pixels = vec![0u8; if fits { (width * height * 4) as usize } else { 0 }];
             let mut header = BITMAPINFO {
                 bmiHeader: BITMAPINFOHEADER {
                     biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -79,14 +91,14 @@ pub fn thumbnail(path: &Path, size: u32) -> Option<Thumbnail> {
                 ..Default::default()
             };
             let context = CreateCompatibleDC(None);
-            let lines = if read > 0 && width > 0 && height > 0 && width <= MAX_SIZE * 2 && height <= MAX_SIZE * 2 {
+            let lines = if fits {
                 GetDIBits(context, bitmap, 0, height, Some(pixels.as_mut_ptr() as *mut core::ffi::c_void), &mut header, DIB_RGB_COLORS)
             } else {
                 0
             };
             let _ = DeleteDC(context);
             let _ = DeleteObject(object);
-            if lines != height as i32 {
+            if !fits || lines != height as i32 {
                 return None;
             }
             from_bgra(width, height, pixels)
