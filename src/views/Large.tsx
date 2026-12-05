@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { pref } from "../settings";
 import { PROTECTED_CHANGED, backend, protectFolder } from "../api";
 import type { FoundFile } from "../api";
 import { Check } from "../Check";
@@ -39,7 +40,7 @@ export const removable = (file: FoundFile) => !file.protected && file.modified >
 export function Large({ drive, scanId, within, onStatus, onShowInMap, exportRef }: Props) {
   const [kind, setKind] = useState<number | null>(null);
   /** Protected files cannot be removed; they are left out unless asked for. */
-  const [hide, setHide] = useState(true);
+  const [hide, setHide] = useState(() => pref("largeFilter") === "unprotected");
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "size", down: true });
   const [files, setFiles] = useState<FoundFile[] | null>(null);
   const [failed, setFailed] = useState(false);

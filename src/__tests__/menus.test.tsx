@@ -1,6 +1,6 @@
-// Menus at the pointer on the screens that had none: nothing on them
-// removes, what may not be changed is greyed out, and each item does what
-// the same button or key does.
+// Menus at the pointer on the screens that had none: removing only ever
+// asks first, what may not be changed is greyed out, and each item does
+// what the same button or key does.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { t } from "../i18n";
@@ -87,18 +87,18 @@ let finish: (event: unknown) => void = () => {};
 let fileDrop: (event: unknown) => void = () => {};
 
 describe("the folder screen menu", () => {
-  it("offers no removal, greys out what a locked item may not do, and selects the item pointed at", async () => {
+  it("offers removal, greys out what a locked item may not do, and selects the item pointed at", async () => {
     organizeBackend([]);
     render(<Organize visible backRef={{ current: null }} />);
     await settle();
     const [left] = document.querySelectorAll(".oitems");
     await menuOn(left.querySelector('[data-path$="a.mp4"]')!);
-    expect(labels()).toEqual([t("open"), t("reveal"), t("copyPath"), t("cut"), t("copy"), `${t("paste")} (off)`, t("rename"), t("protectFolder")]);
+    expect(labels()).toEqual([t("open"), t("reveal"), t("copyPath"), t("cut"), t("copy"), `${t("paste")} (off)`, t("rename"), t("remove"), t("protectFolder")]);
     expect(left.querySelector('[data-path$="a.mp4"]')!.classList.contains("on")).toBe(true);
     fireEvent.keyDown(window, { key: "Escape" });
     await settle();
     await menuOn(left.querySelector('[data-path$="desktop.ini"]')!);
-    expect(labels()).toEqual([t("open"), t("reveal"), t("copyPath"), `${t("cut")} (off)`, `${t("copy")} (off)`, `${t("paste")} (off)`, `${t("rename")} (off)`, `${t("protectFolder")} (off)`]);
+    expect(labels()).toEqual([t("open"), t("reveal"), t("copyPath"), `${t("cut")} (off)`, `${t("copy")} (off)`, `${t("paste")} (off)`, `${t("rename")} (off)`, `${t("remove")} (off)`, `${t("protectFolder")} (off)`]);
   });
 
   it("cuts with the menu and pastes into the folder pointed at, or into the empty part of a pane", async () => {
@@ -167,14 +167,14 @@ describe("copying and moving to another drive", () => {
     await menuOn(right);
     await choose(t("paste"));
     expect(carried).toEqual([{ items: [`${DOWNLOADS}\\a.mp4`], to: DOCUMENTS, copy: true }]);
-    // While it runs, the bar replaces the line of the session, and nothing else is pasted.
-    expect(document.querySelector(".orgfoot.carry")).toBeTruthy();
+    // While it runs, the tool bar shows how far it is, and undoing waits.
+    expect(document.querySelector(".orgbar .carry")).toBeTruthy();
     await act(async () => progress({ done: 5, total: 10, index: 0, count: 1 }));
-    expect(document.querySelector<HTMLElement>(".orgfoot.carry .bar i")!.style.width).toBe("50%");
+    expect(document.querySelector<HTMLElement>(".orgbar .carry .bar i")!.style.width).toBe("50%");
     await act(async () => finish({ copy: true, moved: [`${DOCUMENTS}\\a.mp4`], refused: [], cancelled: false, summary: { ...summary, copies: 1, steps: 1 } }));
     await settle();
-    expect(document.querySelector(".orgfoot.carry")).toBeNull();
-    expect(document.querySelector(".orgfoot")!.textContent).toContain(`${t("copied")} 1`);
+    expect(document.querySelector(".orgbar .carry")).toBeNull();
+    expect(document.querySelector(".orgbar .btn.tool i.num")!.textContent).toBe("1");
     await menuOn(right);
     expect(labels()).toEqual([t("newFolder"), t("paste"), t("sort"), t("openInExplorer"), t("openInNewTab"), `${t("addFavorite")} (off)`, t("copyPath")]);
     expect(document.querySelector(".cmenu kbd")!.textContent).toBe("Ctrl+Shift+N");

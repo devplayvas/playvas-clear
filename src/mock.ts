@@ -446,5 +446,11 @@ export function mockBackend(): Backend {
     updateOpen: async (tag) => {
       (window as unknown as { opened?: string }).opened = tag;
     },
+    zoomSet: async (zoom) => {
+      document.body.style.zoom = String(zoom / 0.9);
+    },
+    siteOpen: async (page) => {
+      (window as unknown as { opened?: string }).opened = page;
+    },
   };
 }

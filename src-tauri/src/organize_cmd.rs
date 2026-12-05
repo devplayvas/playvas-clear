@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use playvas_clear_core::discard;
 use playvas_clear_core::drives as core_drives;
 use playvas_clear_core::kind::Kind;
 use playvas_clear_core::organize::{self, Action, Journal, OnConflict, Place, Refusal};
@@ -71,6 +72,7 @@ fn code(refusal: &Refusal) -> &'static str {
         Refusal::Unverified => "unverified",
         Refusal::NoSpace => "noSpace",
         Refusal::Cancelled => "cancelled",
+        Refusal::Unconfirmed => "unconfirmed",
         Refusal::Failed(_) => "failed",
     }
 }
@@ -128,6 +130,8 @@ pub struct ItemDto {
     locked: bool,
     /// A folder nothing may be moved into.
     closed: bool,
+    /// Hidden: shown only when asked for.
+    hidden: bool,
 }
 
 #[derive(Serialize)]
@@ -146,9 +150,11 @@ pub struct ListDto {
     items: Vec<ItemDto>,
 }
 
-/// The contents of a folder. Hidden and system entries are left out.
+/// The contents of a folder. System entries are left out, and hidden ones
+/// unless `hidden` asks for them.
 #[tauri::command]
-pub fn org_list(state: State<'_, AppState>, path: String) -> Result<ListDto, String> {
+pub fn org_list(state: State<'_, AppState>, path: String, hidden: Option<bool>) -> Result<ListDto, String> {
+    let show_hidden = hidden.unwrap_or(false);
     let dir = PathBuf::from(&path);
     if !dir.is_absolute() {
         return Err("noDestination".to_string());
@@ -175,7 +181,7 @@ pub fn org_list(state: State<'_, AppState>, path: String) -> Result<ListDto, Str
             closed: !matches!(guard.check(&dir.join("x")), Ok(()) | Err(playvas_clear_core::protect::Reason::CloudSync)),
             items: items
                 .into_iter()
-                .filter(|item| !item.hidden)
+                .filter(|item| !item.hidden || (show_hidden && !item.system))
                 .map(|item| ItemDto {
                     path: display_path(&dir.join(&item.name)),
                     name: item.name.to_string_lossy().into_owned(),
@@ -186,6 +192,7 @@ pub fn org_list(state: State<'_, AppState>, path: String) -> Result<ListDto, Str
                     kind: item.kind as u8,
                     locked: item.locked,
                     closed: item.closed,
+                    hidden: item.hidden,
                 })
                 .collect(),
         })
@@ -198,6 +205,7 @@ pub struct SummaryDto {
     renames: usize,
     folders: usize,
     copies: usize,
+    deleted: usize,
     steps: usize,
 }
 
@@ -208,6 +216,7 @@ fn summary(journal: &Journal) -> SummaryDto {
         renames: summary.renames,
         folders: summary.folders,
         copies: summary.copies,
+        deleted: summary.deleted,
         steps: summary.steps,
     }
 }
@@ -448,7 +457,7 @@ pub fn org_carry(app: AppHandle, state: State<'_, AppState>, organizer: State<'_
             let added = kept.len() as u64;
             crate::revert_cmd::note("organize", kept, |entry| if copy { entry.copies += added } else { entry.moves += added });
         }
-        let summary = organizer.journal.lock().map(|journal| summary(&journal)).unwrap_or(SummaryDto { moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
+        let summary = organizer.journal.lock().map(|journal| summary(&journal)).unwrap_or(SummaryDto { moves: 0, renames: 0, folders: 0, copies: 0, deleted: 0, steps: 0 });
         if let Ok(mut running) = organizer.running.lock() {
             *running = None;
         }
@@ -475,6 +484,121 @@ pub fn org_cancel(organizer: State<'_, OrganizeState>) {
             Err(_) => std::thread::sleep(Duration::from_millis(2)),
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct LookDto {
+    path: String,
+    name: String,
+    dir: bool,
+    files: u64,
+    bytes: u64,
+    synced: bool,
+    document: bool,
+    /// Why it may not be removed; `None` if it may.
+    refused: Option<&'static str>,
+}
+
+/// Most entries removed in one request.
+const RECYCLE_LIMIT: usize = 10_000;
+
+/// What the entries the user chose to remove hold, and which of them may
+/// not be removed: for the confirmation. Changes nothing.
+#[tauri::command(async)]
+pub fn org_recycle_plan(state: State<'_, AppState>, items: Vec<String>) -> Result<Vec<LookDto>, String> {
+    if items.len() > RECYCLE_LIMIT {
+        return Err("tooMany".to_string());
+    }
+    guarded(&state, |guard| {
+        items
+            .iter()
+            .map(|item| {
+                let path = PathBuf::from(item);
+                let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_else(|| item.clone());
+                let (look, refused) = match discard::look(&path, guard) {
+                    Ok(look) => (look, None),
+                    Err(refusal) => (discard::Look::default(), Some(code(&refusal))),
+                };
+                LookDto { path: display_path(&path), name, dir: look.dir, files: look.files, bytes: look.bytes, synced: look.synced, document: look.document, refused }
+            })
+            .collect()
+    })
+}
+
+#[derive(Serialize)]
+pub struct RecycleDto {
+    /// Where the removed entries were.
+    removed: Vec<String>,
+    refused: Vec<RefusedDto>,
+    summary: SummaryDto,
+}
+
+/// Sends the entries to the Recycle Bin, as one step that can be undone.
+/// Everything is judged again; an entry in a synchronized folder, or one
+/// that is or holds a document, goes only if `confirmed` names `synced` or
+/// `documents`.
+#[tauri::command(async)]
+pub fn org_recycle(state: State<'_, AppState>, organizer: State<'_, OrganizeState>, items: Vec<String>, confirmed: Vec<String>) -> Result<RecycleDto, String> {
+    if items.len() > RECYCLE_LIMIT {
+        return Err("tooMany".to_string());
+    }
+    // Held while this runs, so that nothing else changes files meanwhile.
+    let Some(_held) = organizer.hold() else { return Err("busy".to_string()) };
+    let (synced, documents) = (confirmed.iter().any(|key| key == "synced"), confirmed.iter().any(|key| key == "documents"));
+    guarded(&state, |guard| {
+        let step = organizer.journal.lock().map_err(|e| e.to_string())?.begin();
+        let (mut removed, mut refused, mut kept) = (Vec::new(), Vec::new(), Vec::new());
+        for item in &items {
+            let path = Path::new(item);
+            match discard::discard(path, guard, |look| (synced || !look.synced) && (documents || !look.document)) {
+                Ok(done) => {
+                    // The journal is locked for moments only: the window reads it.
+                    if let Ok(mut journal) = organizer.journal.lock() {
+                        kept.push(Step::Organized(journal.record_recycle(step, path, done.source, done.sent)));
+                    }
+                    removed.push(display_path(path));
+                }
+                Err(refusal) => refused.push(RefusedDto { path: item.clone(), reason: code(&refusal) }),
+            }
+        }
+        if !kept.is_empty() {
+            let count = kept.len() as u64;
+            crate::revert_cmd::note("organize", kept, |entry| entry.deleted += count);
+        }
+        Ok(RecycleDto { removed, refused, summary: summary(&*organizer.journal.lock().map_err(|e| e.to_string())?) })
+    })?
+}
+
+#[derive(Serialize)]
+pub struct StepDto {
+    /// `move`, `rename`, `folder`, `copy`, `transfer` or `recycle`.
+    action: &'static str,
+    count: usize,
+    from: String,
+    to: String,
+}
+
+/// The steps that can be undone, latest first.
+#[tauri::command]
+pub fn org_steps(organizer: State<'_, OrganizeState>) -> Result<Vec<StepDto>, String> {
+    let journal = organizer.journal.lock().map_err(|e| e.to_string())?;
+    Ok(journal
+        .steps()
+        .into_iter()
+        .map(|view| StepDto {
+            action: match view.action {
+                Action::Move => "move",
+                Action::Rename => "rename",
+                Action::NewFolder => "folder",
+                Action::Copy => "copy",
+                Action::Transfer => "transfer",
+                Action::Recycle => "recycle",
+            },
+            count: view.count,
+            from: display_path(&view.from),
+            to: display_path(&view.to),
+        })
+        .collect())
 }
 
 #[tauri::command]

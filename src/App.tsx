@@ -5,6 +5,7 @@ import { t } from "./i18n";
 import type { TextKey } from "./i18n";
 import { Icon } from "./icons";
 import { keyboard } from "./keys";
+import { lastView, pref, setLastView } from "./settings";
 import type { IconName } from "./icons";
 import { Titlebar } from "./Titlebar";
 import { Analyze } from "./views/Analyze";
@@ -21,6 +22,8 @@ const LAB = import.meta.env.VITE_PC_LAB === "1";
 const Lab = LAB ? lazy(() => import("./views/Lab").then((module) => ({ default: module.Lab }))) : null;
 
 type View = "analyze" | "clean" | "organize" | "recommended" | "programs" | "startup" | "optimize" | "history" | "settings" | "lab";
+/** Screens the application may start on as the one left last time. */
+const STARTABLE: View[] = ["analyze", "clean", "organize", "startup", "optimize", "history", "settings"];
 
 interface Item {
   key: TextKey;
@@ -57,7 +60,14 @@ const FOOT: Item[] = [
 ];
 
 function App() {
-  const [view, setView] = useState<View>("analyze");
+  // The screen first shown, as the settings say; one that is opened from another screen only is not started on.
+  const [view, setView] = useState<View>(() => {
+    const chosen = pref("startView");
+    const last = lastView() as View | null;
+    if (chosen === "last") return last && STARTABLE.includes(last) ? last : "analyze";
+    return chosen;
+  });
+  useEffect(() => setLastView(view), [view]);
   const [opened, setOpened] = useState(false);
   // What the status bar shows; set by the screen that is visible.
   const [status, setStatus] = useState<Partial<Record<View, string[]>>>({});
@@ -65,7 +75,7 @@ function App() {
   // cannot overwrite what the visible one reports.
   const report = useMemo(() => {
     const of = (screen: View) => (parts: string[]) => setStatus((current) => ({ ...current, [screen]: parts }));
-    return { analyze: of("analyze"), clean: of("clean") };
+    return { analyze: of("analyze"), clean: of("clean"), organize: of("organize") };
   }, []);
   // The back button of the mouse and Alt+Left step back through the folders
   // visited on the screen that is shown. They never change the screen.
@@ -174,7 +184,7 @@ function App() {
         {/* Kept mounted so that the folders that are open stay open. */}
         <div className="screen" hidden={view !== "organize"}>
             <Boundary name="organize">
-          <Organize visible={view === "organize"} backRef={organizeBack} openRef={organizeOpen} />
+          <Organize visible={view === "organize"} backRef={organizeBack} openRef={organizeOpen} onStatus={report.organize} />
             </Boundary>
         </div>
         {/* Read when first opened; kept mounted so that a removal under way is still followed. */}

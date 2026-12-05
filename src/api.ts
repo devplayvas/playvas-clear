@@ -409,6 +409,8 @@ export interface OrgItem {
   locked: boolean;
   /** A folder nothing may be moved into. */
   closed: boolean;
+  /** Hidden; listed only when asked for. */
+  hidden?: boolean;
 }
 
 export interface OrgList {
@@ -426,8 +428,32 @@ export interface OrgSummary {
   renames: number;
   folders: number;
   copies: number;
+  /** Entries sent to the Recycle Bin. */
+  deleted: number;
   /** Number of steps that can be undone. */
   steps: number;
+}
+
+/** One step of the folder organizer that can be undone. */
+export interface OrgStep {
+  action: "move" | "rename" | "folder" | "copy" | "transfer" | "recycle";
+  count: number;
+  /** Of its first entry: where it was, and where it is now. */
+  from: string;
+  to: string;
+}
+
+/** An entry the user chose to remove, for the confirmation. */
+export interface OrgLook {
+  path: string;
+  name: string;
+  dir: boolean;
+  files: number;
+  bytes: number;
+  synced: boolean;
+  document: boolean;
+  /** Why it may not be removed; null if it may. */
+  refused: string | null;
 }
 
 export interface OrgRefused {
@@ -552,7 +578,14 @@ export interface Backend {
   startupUndo(): Promise<{ list: StartupList; restored: number; kept: number; failed: number }>;
   orgPlaces(): Promise<OrgPlace[]>;
   /** Rejects with a short code if the folder cannot be read. */
-  orgList(path: string): Promise<OrgList>;
+  /** The contents of a folder; hidden entries only with `hidden`, system entries never. */
+  orgList(path: string, hidden?: boolean): Promise<OrgList>;
+  /** The steps that can be undone, latest first. */
+  orgSteps(): Promise<OrgStep[]>;
+  /** What the chosen entries hold and which may not be removed; changes nothing. */
+  orgRecyclePlan(items: string[]): Promise<OrgLook[]>;
+  /** Sends entries to the Recycle Bin as one step; `confirmed` names `synced` and `documents` once confirmed. */
+  orgRecycle(items: string[], confirmed: string[]): Promise<{ removed: string[]; refused: OrgRefused[]; summary: OrgSummary }>;
   /** Moves entries into a folder; never replaces. `step` adds to an earlier step. */
   orgMove(items: string[], to: string, keepBoth: boolean, step: number | null): Promise<OrgMove>;
   /** Rejects with a short code such as `exists` or `invalidName`. */
@@ -583,6 +616,10 @@ export interface Backend {
   updateCheck(): Promise<{ version: string; tag: string } | null>;
   /** Opens the release page of a version in the browser. */
   updateOpen(tag: string): Promise<void>;
+  /** Draws the page at 0.8, 0.9, 1.0 or 1.1 of its size and keeps the choice. */
+  zoomSet(zoom: number): Promise<void>;
+  /** Opens the page of the project (`repo`) or the release with the notices (`notices`). */
+  siteOpen(page: "repo" | "notices"): Promise<void>;
 }
 
 export type FileDrop = { type: "over" | "drop"; x: number; y: number; paths: string[] } | { type: "leave" };
@@ -643,7 +680,10 @@ async function tauriBackend(): Promise<Backend> {
     tuneOpen: (page) => invoke("tune_open", { page }),
     startupUndo: () => invoke("startup_undo"),
     orgPlaces: () => invoke("org_places"),
-    orgList: (path) => invoke("org_list", { path }),
+    orgList: (path, hidden) => invoke("org_list", { path, hidden: hidden ?? false }),
+    orgSteps: () => invoke("org_steps"),
+    orgRecyclePlan: (items) => invoke("org_recycle_plan", { items }),
+    orgRecycle: (items, confirmed) => invoke("org_recycle", { items, confirmed }),
     orgMove: (items, to, keepBoth, step) => invoke("org_move", { items, to, keepBoth, step }),
     orgRename: (path, name) => invoke("org_rename", { path, name }),
     orgNewFolder: (parent, name) => invoke("org_new_folder", { parent, name }),
@@ -667,6 +707,8 @@ async function tauriBackend(): Promise<Backend> {
     exportCsv: (name, text) => invoke("export_csv", { name, text }),
     updateCheck: () => invoke("update_check"),
     updateOpen: (tag) => invoke("update_open", { tag }),
+    zoomSet: (zoom) => invoke("zoom_set", { zoom }),
+    siteOpen: (page) => invoke("site_open", { page }),
     orgMeasure: (items, to) => invoke("org_measure", { items, to }),
     orgThumb: (path, size) => invoke("org_thumb", { path, size }),
     orgCarry: (items, to, copy) => invoke("org_carry", { items, to, copy }),

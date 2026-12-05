@@ -34,6 +34,7 @@ describe("the settings", () => {
     api.about = async () => ({ version: "0.2.0", errors: false });
     api.protectedList = async () => ({ readable: true, folders: [{ path: "D:\\가족사진", present: true }, { path: "F:\\백업", present: false }] });
     render(<Settings />);
+    fireEvent.click(screen.getByText(t("setProtection")));
     await settle();
     expect(screen.getByText("D:\\가족사진")).toBeTruthy();
     expect(screen.getAllByText(t("notConnected")).length).toBe(1);
@@ -43,6 +44,7 @@ describe("the settings", () => {
     api.about = async () => ({ version: "0.2.0", errors: false });
     api.protectedList = async () => ({ readable: false, folders: [] });
     render(<Settings />);
+    fireEvent.click(screen.getByText(t("setProtection")));
     await settle();
     expect(screen.getByText(t("cannotRead"))).toBeTruthy();
     expect((screen.getByText(t("addFolder")).closest("button") as HTMLButtonElement).disabled).toBe(true);
@@ -61,6 +63,7 @@ describe("the settings", () => {
     let chosen: string | null = null;
     api.protectedPick = async () => chosen;
     render(<Settings />);
+    fireEvent.click(screen.getByText(t("setProtection")));
     await settle();
     fireEvent.click(screen.getByText(t("addFolder")));
     await settle();
@@ -78,6 +81,7 @@ describe("the settings", () => {
     api.protectedPick = async () => "D:\\작업";
     api.protectedAdd = async () => Promise.reject("listed");
     render(<Settings />);
+    fireEvent.click(screen.getByText(t("setProtection")));
     await settle();
     fireEvent.click(screen.getByText(t("addFolder")));
     await settle();

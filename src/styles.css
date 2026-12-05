@@ -852,3 +852,66 @@ body { font-size: 12.5px; line-height: 1.4; }
 
 /* Thumbnails of pictures and videos in the icon view: as high as the icons, the cell as it is. */
 .thumb { display: block; width: 36px; height: 27px; object-fit: cover; border-radius: 4px; flex: none; box-shadow: 0 0 0 1px var(--line); }
+
+/* 0.4.1: undo in the organizer's tool bar, removing, settings by page */
+.orgbar .btn.tool { display: inline-flex; align-items: center; gap: 5px; }
+.orgbar .btn.tool .ic { width: 14px; height: 14px; }
+.orgbar .carry { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 0 1 auto; font-size: 12px; color: var(--sub); margin-left: 4px; white-space: nowrap; overflow: hidden; }
+.orgbar .carry b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.orgbar .carry .bar { width: 150px; flex: none; }
+.orgbar .carry .btn { flex: none; }
+.orgbar .vsep { width: 1px; height: 18px; background: var(--line); flex: none; }
+.cmenu div.danger { color: var(--danger); }
+.cmenu div.danger .ic { stroke: var(--danger); }
+.oit.hid { opacity: 0.6; }
+.removal .exclude { display: flex; align-items: center; gap: 8px; padding: 8px 2px 0; font-size: 12px; color: var(--sub); min-width: 0; }
+.removal .exclude .ic { width: 13px; height: 13px; stroke: var(--lock); flex: none; }
+.removal .exclude > span:not(.fit) { flex: none; }
+.removal .exclude .fit { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.removal .runline { padding: 6px 0 4px; }
+.undohead, .undorow { display: grid; grid-template-columns: 76px minmax(0, 1fr) minmax(0, 1.1fr) 54px; gap: 10px; align-items: center; }
+.undohead { font-size: 11.5px; color: var(--faint); padding: 0 4px 5px; border-bottom: 1px solid var(--line); }
+.undorow { height: 30px; padding: 0 4px; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.undorow .tag { justify-self: start; }
+.undorow b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.undorow .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.undorow .sub i { font-style: normal; color: var(--faint); margin: 0 4px; }
+.undorow .r { text-align: right; color: var(--sub); }
+.figures.five b { font-size: 17px; }
+.figures.five > div { padding: 8px 10px; }
+
+.cont.settings { align-items: stretch; }
+.setwrap { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 10px; align-items: start; width: 100%; min-height: 0; }
+.setnav { padding: 6px; display: flex; flex-direction: column; gap: 1px; }
+.setnav a { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 9px; border-radius: 6px; font-size: 12.5px; color: var(--sub); cursor: default; }
+.setnav a .ic { width: 15px; height: 15px; }
+.setnav a:hover { background: var(--hover); }
+.setnav a.on { background: var(--p-soft); color: var(--ink); font-weight: 600; }
+.setnav a.on .ic { stroke: var(--p); }
+.setpage { display: flex; flex-direction: column; gap: 10px; max-width: 640px; min-width: 0; }
+.setpage > .card { padding: 2px 14px 4px; }
+.setpage h3 { font-size: 11.5px; font-weight: 600; color: var(--faint); margin: 10px 0 2px; }
+.setpage .option { height: 40px; gap: 12px; }
+.setpage .option > b { font-size: 12.5px; }
+.setpage .option .right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.themes { display: flex; gap: 10px; padding: 6px 0 10px; border-bottom: 1px solid var(--line); }
+.tpick { width: 150px; border: 1px solid var(--line); border-radius: 8px; padding: 6px; font-size: 12px; cursor: default; --acc: #14b8a6; }
+.tpick.graphite { --acc: #3b82f6; }
+.tpick.on { border-color: var(--p); box-shadow: 0 0 0 1px var(--p); }
+.tpick .mini { height: 70px; border-radius: 5px; display: grid; grid-template-columns: 22px 1fr; overflow: hidden; margin-bottom: 6px; background: var(--bg); border: 1px solid var(--line); }
+.tpick .mini .rail { display: flex; flex-direction: column; gap: 4px; padding: 5px 4px; background: var(--side); }
+.tpick .mini .rail i { height: 9px; border-radius: 3px; background: var(--line); }
+.tpick .mini .body { padding: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.tpick .mini .body i { border-radius: 3px; background: var(--row); border: 1px solid var(--line); }
+.tpick .mini i.acc { background: var(--acc); border-color: var(--acc); }
+.tpick b { display: flex; align-items: center; justify-content: space-between; }
+.tpick b .dot { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid var(--line); box-sizing: border-box; }
+.tpick.on b .dot { border: 4px solid var(--p); }
+.setpage .card.protect, .setpage .card.builtin { padding: 0 14px 4px; }
+.prow.fixed { grid-template-columns: 15px minmax(0, 1fr) auto; }
+.prow.fixed > .ic { stroke: var(--lock); }
+.prow.fixed .sub { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 320px; }
+.about { display: flex; align-items: center; gap: 12px; padding: 12px 0 10px; border-bottom: 1px solid var(--line); }
+.about b { font-size: 15px; display: block; }
+.logo.big { width: 40px; height: 40px; border-radius: 10px; background: url("../assets/icon.svg") center / contain no-repeat; flex: none; }
+.btn.dangerous { color: var(--danger); }

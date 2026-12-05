@@ -1,19 +1,20 @@
 // An in-memory file system standing in for the folder organizer of the
 // application core, used only in a plain browser during development.
-import type { Backend, OrgCarried, OrgItem, OrgList, OrgProgress, OrgRefused, OrgSummary } from "./api";
+import type { Backend, OrgCarried, OrgItem, OrgList, OrgLook, OrgProgress, OrgRefused, OrgStep, OrgSummary } from "./api";
 
 interface Entry {
   dir: boolean;
   size: number;
   modified: number;
   kind: number;
+  hidden?: boolean;
 }
 
 type Organizer = Pick<
   Backend,
-  "orgPlaces" | "orgList" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgOpenFolder" | "orgDragOut" | "onFileDrop" | "orgMeasure" | "orgThumb" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
+  "orgPlaces" | "orgList" | "orgSteps" | "orgRecyclePlan" | "orgRecycle" | "orgMove" | "orgRename" | "orgNewFolder" | "orgUndo" | "orgSummary" | "orgOpen" | "orgOpenFolder" | "orgDragOut" | "onFileDrop" | "orgMeasure" | "orgThumb" | "orgCarry" | "orgCancel" | "onOrgProgress" | "onOrgDone"
 >;
-type Done = { type: "move" | "rename" | "folder" | "copy" | "transfer"; from: string; to: string; step: number };
+type Done = { type: "move" | "rename" | "folder" | "copy" | "transfer" | "recycle"; from: string; to: string; step: number; kept?: [string, Entry][] };
 
 const KINDS: Record<string, number> = { mp4: 0, jpg: 1, png: 1, heic: 1, mp3: 2, pdf: 3, hwpx: 3, xlsx: 3, docx: 3, txt: 3, zip: 4, "7z": 4, exe: 5, msi: 5 };
 const parentOf = (path: string) => {
@@ -47,13 +48,15 @@ export function mockOrganizer(): Organizer {
   for (const [name, megabytes] of [["이력서_최종.docx", 0.2], ["주민등록등본.pdf", 0.4], ["자기소개서.hwpx", 0.1], ["가계부.xlsx", 0.1]] as [string, number][]) put(`${home}\\Documents\\${name}`, megabytes);
   put(`${home}\\Documents\\NPKI\\cert.der`, 0.01);
   put(`${home}\\OneDrive\\문서\\보고서.docx`, 0.5);
+  put(`${home}\\Downloads\\숨김 메모.txt`, 0.01);
+  files.get(`${home}\\Downloads\\숨김 메모.txt`)!.hidden = true;
 
   const locked = (path: string) => /^C:\\(Windows|Program Files)(\\|$)/.test(path) || /\\NPKI(\\|$)/.test(path) || /^[A-Z]:\\$/.test(path) || path === "C:\\Users" || parentOf(path) === home || path === home;
   const closed = (path: string) => /^C:\\(Windows|Program Files)(\\|$)/.test(path) || /\\NPKI(\\|$)/.test(path);
   const children = (dir: string) => [...files.keys()].filter((path) => parentOf(path) === dir && path !== dir);
   const item = (path: string): OrgItem => {
     const entry = files.get(path)!;
-    return { name: nameOf(path), path, dir: entry.dir, link: false, size: entry.size, modified: entry.modified, kind: entry.kind, locked: locked(path), closed: entry.dir && closed(path) };
+    return { name: nameOf(path), path, dir: entry.dir, link: false, size: entry.size, modified: entry.modified, kind: entry.kind, locked: locked(path), closed: entry.dir && closed(path), hidden: entry.hidden ?? false };
   };
   /** Moves an entry and everything below it. */
   const relocate = (from: string, to: string) => {
@@ -90,6 +93,7 @@ export function mockOrganizer(): Organizer {
     copies: done.filter((entry) => entry.type === "copy").length,
     renames: done.filter((entry) => entry.type === "rename").length,
     folders: done.filter((entry) => entry.type === "folder").length,
+    deleted: done.filter((entry) => entry.type === "recycle").length,
     steps: new Set(done.map((entry) => entry.step)).size,
   });
 
@@ -103,11 +107,54 @@ export function mockOrganizer(): Organizer {
       { key: "drive", path: "C:\\", label: "로컬 디스크" },
       { key: "drive", path: "D:\\", label: "데이터" },
     ],
-    orgList: async (path): Promise<OrgList> => {
+    orgList: async (path, hidden): Promise<OrgList> => {
       if (!/^[A-Z]:\\$/.test(path) && !files.get(path)?.dir) throw "noDestination";
       const parts = path.split("\\").filter(Boolean);
       const crumbs = parts.map((name, index) => ({ name: index === 0 ? `${name}\\` : name, path: index === 0 ? `${name}\\` : parts.slice(0, index + 1).join("\\") }));
-      return { path, parent: path.length > 3 ? parentOf(path) : null, crumbs, closed: closed(path), items: children(path).map(item) };
+      return { path, parent: path.length > 3 ? parentOf(path) : null, crumbs, closed: closed(path), items: children(path).filter((child) => hidden || !files.get(child)!.hidden).map(item) };
+    },
+    orgSteps: async (): Promise<OrgStep[]> => {
+      const views: OrgStep[] = [];
+      let last = -1;
+      for (const entry of done) {
+        if (entry.step === last) views[views.length - 1].count += 1;
+        else views.push({ action: entry.type, count: 1, from: entry.from, to: entry.to });
+        last = entry.step;
+      }
+      return views.reverse();
+    },
+    orgRecyclePlan: async (items): Promise<OrgLook[]> =>
+      items.map((path) => {
+        const entry = files.get(path);
+        const below = [...files.entries()].filter(([key, other]) => (key === path || key.startsWith(`${path}\\`)) && !other.dir);
+        const refused = !entry ? "missing" : locked(path) || below.some(([key]) => locked(key)) ? "protected" : null;
+        return {
+          path,
+          name: nameOf(path),
+          dir: entry?.dir ?? false,
+          files: refused ? 0 : below.length,
+          bytes: refused ? 0 : below.reduce((sum, [, other]) => sum + other.size, 0),
+          synced: !refused && path.includes("\\OneDrive\\"),
+          document: !refused && below.some(([, other]) => other.kind === 3),
+          refused,
+        };
+      }),
+    orgRecycle: async (items, confirmed) => {
+      const step = (steps += 1);
+      const removed: string[] = [];
+      const refused: OrgRefused[] = [];
+      for (const path of items) {
+        const below = [...files.entries()].filter(([key]) => key === path || key.startsWith(`${path}\\`));
+        if (below.length === 0) refused.push({ path, reason: "missing" });
+        else if (below.some(([key]) => locked(key))) refused.push({ path, reason: "protected" });
+        else if ((path.includes("\\OneDrive\\") && !confirmed.includes("synced")) || (below.some(([, other]) => other.kind === 3) && !confirmed.includes("documents"))) refused.push({ path, reason: "unconfirmed" });
+        else {
+          remove(path);
+          done.push({ type: "recycle", from: path, to: path, step, kept: below.map(([key, other]) => [key, { ...other }]) });
+          removed.push(path);
+        }
+      }
+      return { removed, refused, summary: summary() };
     },
     orgMove: async (items, to, keepBoth, step) => {
       const current = step ?? (steps += 1);
@@ -159,7 +206,13 @@ export function mockOrganizer(): Organizer {
       const until = all ? -1 : last();
       while (done.length > 0 && (all || last() === until)) {
         const entry = done.pop()!;
-        if (entry.type === "copy" || (entry.type === "transfer" && !files.has(entry.from))) {
+        if (entry.type === "recycle") {
+          if (files.has(entry.from)) failed.push({ path: entry.from, reason: "exists" });
+          else {
+            for (const [key, other] of entry.kept ?? []) files.set(key, other);
+            restored += 1;
+          }
+        } else if (entry.type === "copy" || (entry.type === "transfer" && !files.has(entry.from))) {
           if (entry.type === "transfer") duplicate(entry.to, entry.from);
           remove(entry.to);
           restored += 1;

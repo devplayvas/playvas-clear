@@ -86,3 +86,21 @@ export function newerVersion(current: string, now = Date.now()): Promise<Newer |
     });
   return asking;
 }
+
+/**
+ * Asks right now, whatever the last answer and the setting say. The answer
+ * is kept and the title bar told, as for an answer asked for on its own.
+ */
+export function checkNow(current: string): Promise<Newer | null | "failed"> {
+  return backend
+    .then((api) => api.updateCheck())
+    .then(
+      (newer) => {
+        const found = isNewer(newer) ? newer : null;
+        keep({ for: current, checked: Date.now(), newer: found });
+        window.dispatchEvent(new Event(UPDATE_CHANGED));
+        return found;
+      },
+      () => "failed" as const,
+    );
+}

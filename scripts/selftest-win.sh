@@ -130,6 +130,13 @@ if [ "$sandboxed" = 1 ]; then
     else
       echo "WRONG the stored scan after a removal"; status=1
     fi
+    if jq -e '.organizeRemoval | .first.removed == ["\\archive.zip"] and .first.refused == ["unconfirmed", "protected"] and .second == ["\\docs"]
+      and .deleted == 2 and .gone and .steps == ["recycle 1", "recycle 1"] and .restored == 2 and .notRestored == [] and .sameAsBefore
+      and (.plan[0] | test("^docs files=3 document=true refused=-$")) and (.plan[2] | test("refused=protected$"))' "$run_dir/report.json" > /dev/null; then
+      echo "ok    the folder organizer removed only what was confirmed, and undid it"
+    else
+      echo "WRONG outcome of removing in the folder organizer"; jq -c .organizeRemoval "$run_dir/report.json"; status=1
+    fi
     if jq -e '.revert | .plan == ["recycled other.mp4 ready"] and .restored == 1 and .not == [] and .back and .again == 0 and .summary == {open: 0, restored: 1, given_up: 0}' "$run_dir/report.json" > /dev/null; then
       echo "ok    a removal was taken back from the history"
     else

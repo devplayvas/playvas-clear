@@ -53,6 +53,8 @@ pub enum Refusal {
     NoSpace,
     /// Stopped on request; nothing was kept of the entry under way.
     Cancelled,
+    /// What has to be confirmed separately was not.
+    Unconfirmed,
     /// The operating system refused; the text is its message.
     Failed(String),
 }
@@ -74,6 +76,8 @@ pub struct Item {
     pub link: bool,
     /// Hidden or system entry, or a dot file.
     pub hidden: bool,
+    /// A system entry: never shown, whatever the settings say.
+    pub system: bool,
     /// 0 for directories.
     pub size: u64,
     /// Seconds since the Unix epoch; 0 if unknown.
@@ -112,6 +116,7 @@ pub fn list(dir: &Path, guard: &Guard) -> io::Result<Vec<Item>> {
             .map_or(0, |since| since.as_secs().min(u32::MAX as u64) as u32);
         items.push(Item {
             hidden: is_hidden(&name, &metadata),
+            system: is_system(&metadata),
             size: if dir { 0 } else { metadata.len() },
             modified,
             kind: if dir { Kind::Other } else { Kind::of_name(&name) },
@@ -130,6 +135,18 @@ fn is_hidden(_: &std::ffi::OsStr, metadata: &std::fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     const HIDDEN_OR_SYSTEM: u32 = 0x2 | 0x4;
     metadata.file_attributes() & HIDDEN_OR_SYSTEM != 0
+}
+
+#[cfg(windows)]
+fn is_system(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    const SYSTEM: u32 = 0x4;
+    metadata.file_attributes() & SYSTEM != 0
+}
+
+#[cfg(not(windows))]
+fn is_system(_: &std::fs::Metadata) -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -408,7 +425,15 @@ fn locked_below(dir: &Path, guard: &Guard) -> Option<Refusal> {
         }
         None
     }
-    guard.protected_below(dir).map(Refusal::Protected).or_else(|| walk(dir, guard, 0, &mut WALK_LIMIT.clone()))
+    // As written and as resolved: a path through a link or a short name
+    // names its protected folders differently.
+    let real = std::fs::canonicalize(dir).ok();
+    let real = real.as_deref().unwrap_or(dir);
+    guard
+        .protected_below(dir)
+        .or_else(|| guard.protected_below(real))
+        .map(Refusal::Protected)
+        .or_else(|| walk(real, guard, 0, &mut WALK_LIMIT.clone()))
 }
 
 /// Checks that `from` may go to `to` as far as the protected list is concerned.
@@ -526,6 +551,8 @@ pub enum Action {
     Copy,
     /// Moved to another drive: copied, then the original sent to the Recycle Bin.
     Transfer,
+    /// Sent to the Recycle Bin; `from` and `to` are where it was.
+    Recycle,
 }
 
 /// One operation, with what is needed to take it back, also later.
@@ -555,6 +582,8 @@ pub struct Summary {
     pub renames: usize,
     pub folders: usize,
     pub copies: usize,
+    /// Entries sent to the Recycle Bin.
+    pub deleted: usize,
     /// Number of steps that can be undone.
     pub steps: usize,
 }
@@ -564,6 +593,18 @@ pub struct UndoReport {
     pub restored: usize,
     /// What could not be put back, by its current path.
     pub failed: Vec<(PathBuf, Refusal)>,
+}
+
+/// One step of the journal as it is shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StepView {
+    batch: u64,
+    /// What the first operation of the step did; a step does one kind of thing.
+    pub action: Action,
+    pub count: usize,
+    /// Of the first operation: where the entry was, and where it is now.
+    pub from: PathBuf,
+    pub to: PathBuf,
 }
 
 /// Everything done in one session, in order. One user action, such as
@@ -614,6 +655,36 @@ impl Journal {
         record
     }
 
+    /// Notes that `from`, which looked like `source`, was sent to the
+    /// Recycle Bin as `sent`, as part of step `batch`.
+    pub fn record_recycle(&mut self, batch: u64, from: &Path, source: Print, sent: Sent) -> Record {
+        let record = Record {
+            batch,
+            action: Action::Recycle,
+            from: from.to_path_buf(),
+            to: from.to_path_buf(),
+            print: None,
+            source: Some(source),
+            sent: Some(sent),
+        };
+        self.records.push(record.clone());
+        record
+    }
+
+    /// The steps that can be undone, latest first: what each did, to how
+    /// many entries, and its first record.
+    pub fn steps(&self) -> Vec<StepView> {
+        let mut views: Vec<StepView> = Vec::new();
+        for record in &self.records {
+            match views.last_mut() {
+                Some(view) if view.batch == record.batch => view.count += 1,
+                _ => views.push(StepView { batch: record.batch, action: record.action, count: 1, from: record.from.clone(), to: record.to.clone() }),
+            }
+        }
+        views.reverse();
+        views
+    }
+
     pub fn summary(&self) -> Summary {
         let count = |action: Action| self.records.iter().filter(|record| record.action == action).count();
         let mut steps: Vec<u64> = self.records.iter().map(|record| record.batch).collect();
@@ -623,6 +694,7 @@ impl Journal {
             renames: count(Action::Rename),
             folders: count(Action::NewFolder),
             copies: count(Action::Copy),
+            deleted: count(Action::Recycle),
             steps: steps.len(),
         }
     }
@@ -670,6 +742,9 @@ pub enum Whereabouts {
 
 /// Where the entry of a record is now, before it is taken back.
 pub fn whereabouts(record: &Record) -> Whereabouts {
+    if record.action == Action::Recycle {
+        return recycled_whereabouts(record);
+    }
     if matches!(record.action, Action::Copy | Action::Transfer) {
         return copy_whereabouts(record);
     }
@@ -684,6 +759,21 @@ pub fn whereabouts(record: &Record) -> Whereabouts {
         return Whereabouts::Occupied;
     }
     Whereabouts::AsLeft
+}
+
+/// Of an entry sent to the Recycle Bin: back once its place holds it as it
+/// was, else as the Recycle Bin tells.
+fn recycled_whereabouts(record: &Record) -> Whereabouts {
+    if std::fs::symlink_metadata(&record.from).is_ok() {
+        return if record.source.is_some() && print(&record.from) == record.source { Whereabouts::Back } else { Whereabouts::Occupied };
+    }
+    let Some(sent) = &record.sent else { return Whereabouts::Gone };
+    match recycle::whereabouts(std::slice::from_ref(sent)).ok().and_then(|found| found.into_iter().next()) {
+        Some(recycle::Whereabouts::InBin) => Whereabouts::AsLeft,
+        Some(recycle::Whereabouts::Occupied) => Whereabouts::Occupied,
+        Some(recycle::Whereabouts::Gone) => Whereabouts::Gone,
+        Some(recycle::Whereabouts::Unclear) | None => Whereabouts::Changed,
+    }
 }
 
 /// Of a copy, or a move to another drive: a copy that is gone is taken back
@@ -712,7 +802,7 @@ pub fn follow(earlier: &mut Record, later: &Record) -> Option<bool> {
         key(one) == key(other)
     };
     // A copy is taken back on its own: what came of it later is another step.
-    let apart = |action: Action| matches!(action, Action::NewFolder | Action::Copy | Action::Transfer);
+    let apart = |action: Action| matches!(action, Action::NewFolder | Action::Copy | Action::Transfer | Action::Recycle);
     if apart(earlier.action) || apart(later.action) || !same(&earlier.to, &later.from) {
         return None;
     }
@@ -731,6 +821,9 @@ pub fn undo_record(record: &Record, guard: &Guard) -> Result<(), Refusal> {
 /// the entry is not what was moved or holds something else by now, it
 /// stays where it is.
 fn undo(record: &Record, guard: &Guard) -> Result<(), Refusal> {
+    if record.action == Action::Recycle {
+        return undo_recycle(record, guard);
+    }
     if matches!(record.action, Action::Copy | Action::Transfer) {
         return undo_copy(record, guard);
     }
@@ -759,6 +852,29 @@ fn undo(record: &Record, guard: &Guard) -> Result<(), Refusal> {
         return Err(Refusal::IntoProtected(reason));
     }
     move_no_replace(&record.to, &record.from)
+}
+
+/// Brings an entry back from the Recycle Bin to where it was. Nothing is
+/// replaced: if its place is taken, it stays in the Recycle Bin.
+fn undo_recycle(record: &Record, guard: &Guard) -> Result<(), Refusal> {
+    let Some(sent) = &record.sent else { return Err(Refusal::Missing) };
+    if std::fs::symlink_metadata(&record.from).is_ok() {
+        return if record.source.is_some() && print(&record.from) == record.source { Ok(()) } else { Err(Refusal::Exists) };
+    }
+    if !record.from.parent().is_some_and(Path::is_dir) {
+        return Err(Refusal::NoDestination);
+    }
+    // Going back into a folder the user protects removes nothing there.
+    if let Some(reason) = locked(guard.check_resolved(&record.from)).filter(|reason| *reason != Reason::UserProtected) {
+        return Err(Refusal::IntoProtected(reason));
+    }
+    let restored = recycle::restore_sent(std::slice::from_ref(sent)).map_err(|error| Refusal::Failed(error.to_string()))?;
+    match restored.into_iter().next() {
+        Some(Ok(())) => Ok(()),
+        Some(Err(recycle::Whereabouts::Occupied)) => Err(Refusal::Exists),
+        Some(Err(recycle::Whereabouts::Gone)) | None => Err(Refusal::Missing),
+        Some(Err(_)) => Err(Refusal::Failed("the entry could not be told apart in the Recycle Bin".to_string())),
+    }
 }
 
 /// Takes back a copy by sending it to the Recycle Bin, if it is still as it

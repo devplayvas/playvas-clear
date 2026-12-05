@@ -61,6 +61,8 @@ pub fn run() {
         data::export_csv,
         data::update_check,
         data::update_open,
+        data::zoom_set,
+        data::site_open,
         commands::drives,
         commands::scan_start,
         commands::scan_cancel,
@@ -90,6 +92,9 @@ pub fn run() {
         organize_cmd::org_new_folder,
         organize_cmd::org_undo,
         organize_cmd::org_summary,
+        organize_cmd::org_steps,
+        organize_cmd::org_recycle_plan,
+        organize_cmd::org_recycle,
         organize_cmd::org_open,
         organize_cmd::org_open_folder,
         organize_cmd::org_drag_out,
@@ -121,6 +126,8 @@ pub fn run() {
         data::export_csv,
         data::update_check,
         data::update_open,
+        data::zoom_set,
+        data::site_open,
         commands::drives,
         commands::scan_start,
         commands::scan_cancel,
@@ -150,6 +157,9 @@ pub fn run() {
         organize_cmd::org_new_folder,
         organize_cmd::org_undo,
         organize_cmd::org_summary,
+        organize_cmd::org_steps,
+        organize_cmd::org_recycle_plan,
+        organize_cmd::org_recycle,
         organize_cmd::org_open,
         organize_cmd::org_open_folder,
         organize_cmd::org_drag_out,
@@ -197,10 +207,12 @@ pub fn run() {
             let hidden = false;
             if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 // Everything a tenth smaller than laid out, the self-test included.
-                let _ = window.set_zoom(data::ZOOM);
+                data::apply_zoom(&window, data::zoom());
             }
             if !hidden && let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 data::restore_window(&window);
+                // Again on the screen the window was put back on.
+                data::apply_zoom(&window, data::zoom());
                 let _ = window.show();
                 let shown = window.clone();
                 window.on_window_event(move |event| {

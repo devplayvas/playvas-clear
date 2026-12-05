@@ -202,6 +202,27 @@ export async function runCommandSelftest(): Promise<boolean> {
     if (sandbox && !/\\playvas-clear-selftest\\sample\\?$/i.test(directory)) throw new Error("removal is only tested on the sample tree");
     if (sandbox) {
       const names = async (path: string) => (await api.orgList(path)).items.map((item) => item.name).sort();
+      // Removing in the folder organizer: a document only once confirmed,
+      // program data never, and one undo brings everything back.
+      const local = `${sandbox}\\Users\\me\\AppData\\Local\\Google\\Chrome\\User Data\\Default\\Login Data`;
+      const picked = [`${base}\\docs`, `${base}\\archive.zip`, local];
+      const orgPlan = await api.orgRecyclePlan(picked);
+      const firstGo = await api.orgRecycle(picked, []);
+      const secondGo = await api.orgRecycle([`${base}\\docs`], ["documents"]);
+      const whileGone = await walk(base);
+      const steps = await api.orgSteps();
+      const back = await api.orgUndo(true);
+      report.organizeRemoval = {
+        plan: orgPlan.map((one) => `${one.name} files=${one.files} document=${one.document} refused=${one.refused ?? "-"}`),
+        first: { removed: firstGo.removed.map((path) => path.slice(base.length)), refused: firstGo.refused.map((one) => one.reason) },
+        second: secondGo.removed.map((path) => path.slice(base.length)),
+        deleted: secondGo.summary.deleted,
+        gone: !whileGone.some((path) => path.startsWith("\\docs") || path.startsWith("\\archive.zip")),
+        steps: steps.map((step) => `${step.action} ${step.count}`),
+        restored: back.restored,
+        notRestored: back.failed,
+        sameAsBefore: (await walk(base)).join("|") === before.join("|"),
+      };
       let removeProgress = 0;
       const stopRemoveProgress = await api.onRemoveProgress(() => {
         removeProgress += 1;

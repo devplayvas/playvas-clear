@@ -301,6 +301,20 @@ impl Guard {
         }
     }
 
+    /// Adds the personal folders Windows reports, such as a Documents
+    /// folder moved to another drive or into OneDrive. Like the ones the
+    /// environment names, they are protected themselves, and so is every
+    /// folder that holds one.
+    pub fn add_personal(&mut self, folders: &[PathBuf]) {
+        for folder in folders {
+            let Some(path) = parts(folder).filter(|path| path.len() >= 2) else { continue };
+            if let Some(real) = std::fs::canonicalize(folder).ok().and_then(|real| parts(&real)).filter(|real| *real != path) {
+                self.selves.push((real, Reason::UserFolder));
+            }
+            self.selves.push((path, Reason::UserFolder));
+        }
+    }
+
     /// A protected location that lies below the directory `path`, if the
     /// list names one. Moving or renaming such a directory would move what
     /// it holds.
@@ -355,6 +369,11 @@ impl Guard {
         }
         if let Some((_, reason)) = self.selves.iter().find(|(directory, _)| path == *directory) {
             return Err(*reason);
+        }
+        // The top of a synchronized folder holds everything synchronized:
+        // it is never removed from a list as a whole.
+        if picked && self.trees.iter().any(|(tree, reason)| *reason == Reason::CloudSync && path == *tree) {
+            return Err(Reason::CloudSync);
         }
         if with_profiles && self.profiles.iter().any(|profile| starts_with(&path, profile)) {
             return Err(Reason::Credentials);

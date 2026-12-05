@@ -97,6 +97,9 @@ pub(crate) fn guard_for(protected: &[std::path::PathBuf]) -> Result<Guard, Strin
         return Ok(guard); // a made-up profile has nothing to do with this computer
     }
     guard.add_synced(&playvas_clear_core::sync_roots::registered());
+    // Where Windows keeps the personal folders, which may have been moved.
+    let personal: Vec<_> = playvas_clear_core::organize::known_folders().into_iter().map(|(_, path)| path).collect();
+    guard.add_personal(&personal);
     Ok(guard)
 }
 

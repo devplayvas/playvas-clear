@@ -143,3 +143,49 @@ export function savedTabs(): [SavedTabs, SavedTabs] | null {
 export function setSavedTabs(tabs: [SavedTabs, SavedTabs]) {
   write(TABS, JSON.stringify(tabs));
 }
+
+/** Choices of the settings screen beyond the look, each with what is allowed and its default. */
+const PREFS = {
+  startView: { key: "playvas-clear.start-view", allowed: ["analyze", "organize", "last"], fallback: "analyze" },
+  orgStart: { key: "playvas-clear.org-start", allowed: ["tabs", "favorite"], fallback: "tabs" },
+  orgLayout: { key: "playvas-clear.org-layout", allowed: ["icons", "list"], fallback: "icons" },
+  orgPanes: { key: "playvas-clear.org-panes", allowed: ["one", "two"], fallback: "two" },
+  orgHidden: { key: "playvas-clear.org-hidden", allowed: ["hide", "show"], fallback: "hide" },
+  orgExtensions: { key: "playvas-clear.org-extensions", allowed: ["show", "hide"], fallback: "show" },
+  orgThumbs: { key: "playvas-clear.org-thumbs", allowed: ["on", "off"], fallback: "on" },
+  orgConflict: { key: "playvas-clear.org-conflict", allowed: ["ask", "keepBoth", "skip"], fallback: "ask" },
+  mapColor: { key: "playvas-clear.map-color", allowed: ["kind", "age"], fallback: "kind" },
+  largeFilter: { key: "playvas-clear.large-filter", allowed: ["unprotected", "all"], fallback: "unprotected" },
+  zoom: { key: "playvas-clear.zoom", allowed: ["0.8", "0.9", "1", "1.1"], fallback: "0.9" },
+} as const;
+export type PrefName = keyof typeof PREFS;
+export type PrefValue<N extends PrefName> = (typeof PREFS)[N]["allowed"][number];
+/** Sent on the window when a choice changes, so that screens that are open follow it. */
+export const PREFS_CHANGED = "playvas-clear.prefs-changed";
+
+export function pref<N extends PrefName>(name: N): PrefValue<N> {
+  const { key, allowed, fallback } = PREFS[name];
+  return read(key, allowed as readonly PrefValue<N>[], fallback as PrefValue<N>);
+}
+
+export function setPref<N extends PrefName>(name: N, value: PrefValue<N>) {
+  write(PREFS[name].key, value);
+  window.dispatchEvent(new Event(PREFS_CHANGED));
+}
+
+const LAST_VIEW = "playvas-clear.last-view";
+export function lastView(): string | null {
+  return stored(LAST_VIEW);
+}
+export function setLastView(view: string) {
+  write(LAST_VIEW, view);
+}
+
+/** Every setting back to its default; favorites, tabs and the history stay. */
+export function resetSettings() {
+  try {
+    for (const key of [LANGUAGE, THEME, STYLE, LAST_VIEW, "playvas-clear.update-check", ...Object.values(PREFS).map((one) => one.key)]) localStorage.removeItem(key);
+  } catch {
+    // Storage may be unavailable; nothing was kept then either.
+  }
+}

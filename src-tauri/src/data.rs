@@ -160,8 +160,66 @@ pub(crate) fn handle(window: &WebviewWindow) -> Option<isize> {
     }
 }
 
-/// How large the page is drawn: the layout in CSS pixels is shown at 90%.
+/// How large the page is drawn unless the user chose otherwise: the layout
+/// in CSS pixels is shown at 90%.
 pub const ZOOM: f64 = 0.9;
+/// The sizes the user can choose from.
+const ZOOMS: [f64; 4] = [0.8, 0.9, 1.0, 1.1];
+const ZOOM_FILE: &str = "zoom.txt";
+
+/// The size chosen in the settings, if it is one of the choices.
+pub fn zoom() -> f64 {
+    own()
+        .and_then(|dir| std::fs::read_to_string(dir.join(ZOOM_FILE)).ok())
+        .and_then(|text| text.trim().parse::<f64>().ok())
+        .and_then(|chosen| ZOOMS.into_iter().find(|zoom| (zoom - chosen).abs() < 0.001))
+        .unwrap_or(ZOOM)
+}
+
+/// Draws the page at `zoom` and keeps the window large enough for the
+/// smallest layout at that size, but never larger than the screen it is on.
+pub fn apply_zoom(window: &WebviewWindow, zoom: f64) {
+    let _ = window.set_zoom(zoom);
+    let (mut width, mut height) = (1000.0 * zoom, 640.0 * zoom);
+    if let Ok(Some(monitor)) = window.current_monitor() {
+        let area = monitor.work_area().size;
+        let scale = monitor.scale_factor().max(0.1);
+        width = width.min(f64::from(area.width) / scale);
+        height = height.min(f64::from(area.height) / scale);
+    }
+    let _ = window.set_min_size(Some(tauri::LogicalSize::new(width, height)));
+}
+
+/// Changes how large the page is drawn, from the settings, and keeps it.
+/// It is kept first, so that the window never shows a size that the next
+/// start would not; the default is kept by having no file.
+#[tauri::command]
+pub fn zoom_set(window: WebviewWindow, zoom: f64) -> Result<(), String> {
+    let zoom = ZOOMS.into_iter().find(|known| (known - zoom).abs() < 0.001).ok_or("invalid")?;
+    if let Some(dir) = own() {
+        let file = dir.join(ZOOM_FILE);
+        let kept = if (zoom - ZOOM).abs() < 0.001 {
+            std::fs::remove_file(&file).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error) })
+        } else {
+            std::fs::write(&file, zoom.to_string())
+        };
+        kept.map_err(|_| "failed".to_string())?;
+    }
+    apply_zoom(&window, zoom);
+    Ok(())
+}
+
+/// The page of this project, or the release of this version with the
+/// notices of the software it is made of. Only these two are opened.
+#[tauri::command]
+pub fn site_open(page: String) -> Result<(), String> {
+    let address = match page.as_str() {
+        "repo" => "https://github.com/devplayvas/playvas-clear".to_string(),
+        "notices" => playvas_clear_core::update::page_of(&format!("v{VERSION}")).ok_or("invalid")?,
+        _ => return Err("invalid".to_string()),
+    };
+    tauri_plugin_opener::open_url(address, None::<&str>).map_err(|_| "failed".to_string())
+}
 
 /// Where the size and place of the window are kept. The name changed in
 /// 0.4.0 with the smaller default window, so that the larger size kept by

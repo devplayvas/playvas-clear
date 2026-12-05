@@ -1,4 +1,5 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { pref } from "../settings";
 import { backend, protectFolder } from "../api";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
@@ -156,7 +157,7 @@ export function Analyze({ visible, onStatus, backRef, onOrganize, onExported }: 
   const [largeStatus, setLargeStatus] = useState<string[]>([]);
   const [dupesStatus, setDupesStatus] = useState<string[]>([]);
   const [dupesBytes, setDupesBytes] = useState<number | null>(null);
-  const [colorBy, setColorBy] = useState<ColorBy>("kind");
+  const [colorBy, setColorBy] = useState<ColorBy>(() => pref("mapColor"));
 
   const generation = useRef(0);
   const request = useRef(0);

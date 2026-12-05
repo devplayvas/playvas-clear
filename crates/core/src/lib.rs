@@ -1,6 +1,7 @@
 pub mod advice;
 pub mod bin;
 pub mod cleanup;
+pub mod discard;
 pub mod drives;
 pub mod dupes;
 pub mod elevated;

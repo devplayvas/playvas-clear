@@ -179,6 +179,7 @@ fn shown(index: usize, step: &Step, status: Status) -> StepDto {
             organize::Action::NewFolder => ("folder", file(&record.to), None),
             organize::Action::Copy => ("copied", file(&record.to), None),
             organize::Action::Transfer => ("moved", file(&record.from), None),
+            organize::Action::Recycle => ("recycled", file(&record.from), None),
         },
         Step::Startup(change) => ("startup", (change.key.name.clone(), String::new()), None),
         Step::Service { name, .. } => ("service", (name.clone(), String::new()), None),

@@ -1,14 +1,16 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { backend, protectFolder } from "../api";
 import { ContextMenu } from "../ContextMenu";
 import type { MenuItem } from "../ContextMenu";
-import type { OrgItem, OrgList, OrgPlace, OrgProgress, OrgRefused, OrgSummary } from "../api";
+import type { OrgItem, OrgList, OrgLook, OrgPlace, OrgProgress, OrgRefused, OrgStep, OrgSummary } from "../api";
+import { Check } from "../Check";
 import { count, day, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
-import { FAVORITE_KEYS, FAVORITE_LIMIT, TAB_LIMIT, favoriteFolders, oldQuickFolders, savedTabs, setFavoriteFolders, setSavedTabs } from "../settings";
+import { FAVORITE_KEYS, FAVORITE_LIMIT, PREFS_CHANGED, TAB_LIMIT, favoriteFolders, oldQuickFolders, pref, savedTabs, setFavoriteFolders, setSavedTabs } from "../settings";
 import { thumbnail } from "../thumbs";
+import { Marks, Method } from "./RemoveDialog";
 import { KIND_COLORS } from "./Treemap";
 
 type Sort = "kind" | "date" | "name" | "size";
@@ -44,7 +46,19 @@ const REASONS: Record<string, TextKey> = {
   noSpace: "refNoSpace",
   cancelled: "refCancelled",
   busy: "refBusy",
+  unconfirmed: "refUnconfirmed",
+  tooMany: "refTooMany",
   failed: "refFailed",
+};
+
+/** What each kind of step is called. */
+const ACTIONS: Record<OrgStep["action"], TextKey> = {
+  move: "moved",
+  transfer: "moved",
+  rename: "renamed",
+  folder: "newFolder",
+  copy: "copied",
+  recycle: "remove",
 };
 
 /** A file icon, or for a picture or video in the icon view its thumbnail once Windows gives one. */
@@ -105,7 +119,9 @@ type Ask =
   | { type: "bulk"; items: string[]; to: string }
   | { type: "conflict"; items: string[]; to: string; step: number }
   | { type: "extension"; path: string; name: string; from: string; to: string }
-  | { type: "transfer"; items: { path: string; bytes: number; files: number; dir: boolean }[]; to: string; free: number | null };
+  | { type: "transfer"; items: { path: string; bytes: number; files: number; dir: boolean }[]; to: string; free: number | null }
+  | { type: "remove"; rows: OrgLook[] | null; confirmed: string[]; running?: boolean; measuring?: number }
+  | { type: "undoAll"; steps: OrgStep[] };
 
 interface Drag {
   items: string[];
@@ -123,6 +139,8 @@ interface Props {
   backRef: { current: (() => boolean) | null };
   /** Receives a function that shows a folder in the pane in use, with `pick` selected if given. */
   openRef?: { current: ((folder: string, pick: string | null) => void) | null };
+  /** Shows short notices in the status bar. */
+  onStatus?: (parts: string[]) => void;
 }
 
 const EMPTY: PaneState = { list: null, history: [], selected: [], anchor: null };
@@ -155,13 +173,131 @@ function reasons(refused: OrgRefused[]): string {
   return [...counts].map(([key, n]) => `${t(key)} ${count(n)}`).join(" · ");
 }
 
-export function Organize({ visible, backRef, openRef }: Props) {
+type RemoveAskState = Extract<Ask, { type: "remove" }>;
+
+/** The confirmation before entries go to the Recycle Bin: what goes, what stays and why, and what has to be confirmed on its own. */
+function RemoveAsk({ ask, onChange, onRemove }: { ask: RemoveAskState; onChange: (ask: Ask | null) => void; onRemove: (rows: OrgLook[], confirmed: string[]) => void }) {
+  if (!ask.rows) {
+    return (
+      <>
+        <h2>{t("reviewRemoval")}</h2>
+        <div className="sub runline">{t("measuring")}</div>
+        <div className="askbtns">
+          <button className="btn" autoFocus onClick={() => onChange(null)}>
+            {t("cancel")}
+          </button>
+        </div>
+      </>
+    );
+  }
+  const all = ask.rows;
+  const rows = all.filter((row) => !row.refused);
+  const excluded = all.filter((row) => row.refused);
+  const bytes = rows.reduce((sum, row) => sum + row.bytes, 0);
+  const names = (list: OrgLook[]) => list.slice(0, 2).map((row) => row.name).join(" · ") + (list.length > 2 ? ` ${t("more")} ${count(list.length - 2)}` : "");
+  const synced = rows.filter((row) => row.synced);
+  const documents = rows.filter((row) => row.document);
+  const cautions: { key: string; tag: string; label: TextKey; amount: number; note: string }[] = [];
+  if (synced.length > 0) cautions.push({ key: "synced", tag: "p", label: "synced", amount: synced.length, note: t("syncedNote") });
+  if (documents.length > 0) cautions.push({ key: "documents", tag: "warn", label: "kindDocument", amount: documents.length, note: names(documents) });
+  const cleared = rows.length > 0 && cautions.every((caution) => ask.confirmed.includes(caution.key));
+  return (
+    <>
+      <h2>{t("reviewRemoval")}</h2>
+      <div className="figures">
+        <div>
+          <b className="num">{size(bytes)}</b>
+          <span className="sub">{t("methodRecycle")}</span>
+        </div>
+        <div>
+          <b className="num">{count(rows.length)}</b>
+          <span className="sub">{t("items")}</span>
+        </div>
+      </div>
+      <div className="planhead">
+        <span>{t("items")}</span>
+        <span>{t("method")}</span>
+        <span className="r">{t("size")}</span>
+      </div>
+      <div className="planrows">
+        {rows.map((row) => (
+          <div key={row.path} className="planrow">
+            <div className="who">
+              <b title={row.path}>{row.name}</b>
+              {row.dir && (
+                <span className="sub num">
+                  {t("folders")} · {t("files")} {count(row.files)}
+                </span>
+              )}
+              <Marks synced={row.synced} document={row.document} />
+            </div>
+            <Method method="recycle" />
+            <b className="num r">{size(row.bytes)}</b>
+          </div>
+        ))}
+      </div>
+      {excluded.length > 0 && (
+        <div className="exclude num">
+          <Icon name="lock" />
+          <span>
+            {t("excluded")} · {reasons(excluded.map((row) => ({ path: row.path, reason: row.refused! })))}
+          </span>
+          <span className="sub fit" title={excluded.map((row) => row.path).join("\n")}>
+            {names(excluded)}
+          </span>
+        </div>
+      )}
+      {cautions.map((caution) => {
+        const on = ask.confirmed.includes(caution.key);
+        const flip = () => !ask.running && onChange({ ...ask, confirmed: on ? ask.confirmed.filter((key) => key !== caution.key) : [...ask.confirmed, caution.key] });
+        return (
+          <div key={caution.key} className="caution" onClick={flip}>
+            <Check state={on} onChange={flip} />
+            <span className={`tag ${caution.tag} num`}>
+              {t(caution.label)} {count(caution.amount)}
+            </span>
+            <span className="fit" title={caution.note}>
+              {caution.note}
+            </span>
+          </div>
+        );
+      })}
+      <div className="askbtns">
+        {cautions.length > 0 && (
+          <span className="sub num pending">
+            {t("adviceReview")} {count(cautions.filter((caution) => ask.confirmed.includes(caution.key)).length)} / {count(cautions.length)}
+          </span>
+        )}
+        <button className="btn" autoFocus disabled={ask.running} onClick={() => onChange(null)}>
+          {t("cancel")}
+        </button>
+        <button className="btn pri" disabled={!cleared || ask.running} onClick={() => onRemove(all, ask.confirmed)}>
+          {size(bytes)} {t("remove")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Lists a folder with hidden entries as the settings say. */
+const listOf = (api: { orgList(path: string, hidden?: boolean): Promise<OrgList> }, path: string) => api.orgList(path, pref("orgHidden") === "show");
+
+/** A file name as the settings show it: without its extension when they hide extensions. */
+function shownName(item: OrgItem): string {
+  if (item.dir || pref("orgExtensions") === "show") return item.name;
+  const dot = item.name.lastIndexOf(".");
+  return dot > 0 ? item.name.slice(0, dot) : item.name;
+}
+
+export function Organize({ visible, backRef, openRef, onStatus }: Props) {
   const [places, setPlaces] = useState<OrgPlace[]>([]);
   const [panes, setPanes] = useState<[PaneState, PaneState]>([EMPTY, EMPTY]);
   const [active, setActive] = useState<0 | 1>(0);
-  const [two, setTwo] = useState(true);
+  const [two, setTwo] = useState(() => pref("orgPanes") === "two");
   const [sort, setSort] = useState<Sort>("kind");
-  const [layout, setLayout] = useState<Layout>("icons");
+  const [layout, setLayout] = useState<Layout>(() => pref("orgLayout"));
+  // Drawn again when a setting changes, such as hidden files or extensions.
+  const [, setPrefsSeen] = useState(0);
   // What was cut or copied, and whether a folder is among it.
   const [cut, setCutState] = useState<{ paths: string[]; folders: boolean; copy: boolean }>({ paths: [], folders: false, copy: false });
   const setCut = (items: OrgItem[], copy = false) => setCutState({ paths: items.map((item) => item.path), folders: items.some((item) => item.dir), copy });
@@ -171,7 +307,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
   const [addressing, setAddressing] = useState<{ pane: 0 | 1; value: string } | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, copies: 0, steps: 0 });
+  const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, copies: 0, deleted: 0, steps: 0 });
   const [tree, setTree] = useState<Record<string, OrgItem[]>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
   // Favorite folders; the first nine are reached with the keys 1 to 9.
@@ -225,23 +361,26 @@ export function Organize({ visible, backRef, openRef }: Props) {
     if (text) setNotice(text);
   }, []);
   useEffect(() => {
+    onStatus?.(notice ? [notice] : []);
     if (!notice) return;
     const timer = setTimeout(() => setNotice(null), 4000);
     return () => clearTimeout(timer);
-  }, [notice]);
+  }, [notice, onStatus]);
 
   const patch = (index: 0 | 1, change: (pane: PaneState) => PaneState) =>
     setPanes((current) => (index === 0 ? [change(current[0]), current[1]] : [current[0], change(current[1])]));
 
   // The latest request of each pane; an answer to an older one is dropped.
   const asked = useRef([0, 0]);
+  // The latest measuring for a removal: an answer to an earlier one is dropped.
+  const measured = useRef(0);
   /** Shows a folder in a pane. `remember` puts the folder shown so far on its trail. */
   const show = useCallback(
     async (index: 0 | 1, path: string, remember = true) => {
       const ticket = ++asked.current[index];
       const api = await backend;
       try {
-        const list = await api.orgList(path);
+        const list = await listOf(api, path);
         if (ticket !== asked.current[index]) return false;
         patch(index, (pane) => ({
           list,
@@ -326,7 +465,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
     const lists = await Promise.all(
       now.current.panes.map(async (pane) => {
         for (let path: string | null = pane.list?.path ?? null; path; path = path.length > 3 ? parentOf(path) : null) {
-          const list = await api.orgList(path).catch(() => null);
+          const list = await listOf(api, path).catch(() => null);
           if (list) return list;
         }
         return null;
@@ -344,12 +483,25 @@ export function Organize({ visible, backRef, openRef }: Props) {
     });
     setTree((current) => {
       // Folder lists of the tree are read again when they are opened next.
-      void Promise.all(Object.keys(current).map(async (path) => [path, await api.orgList(path).then((list) => list.items.filter((item) => item.dir)).catch(() => null)] as const)).then((entries) =>
+      void Promise.all(Object.keys(current).map(async (path) => [path, await listOf(api, path).then((list) => list.items.filter((item) => item.dir)).catch(() => null)] as const)).then((entries) =>
         setTree(Object.fromEntries(entries.filter((entry): entry is readonly [string, OrgItem[]] => entry[1] !== null))),
       );
       return current;
     });
   }, []);
+
+  // A setting changed: drawn again (extensions, previews), and read again when hidden files are to be shown or not.
+  useEffect(() => {
+    let hidden = pref("orgHidden");
+    const changed = () => {
+      setPrefsSeen((seen) => seen + 1);
+      if (pref("orgHidden") === hidden) return;
+      hidden = pref("orgHidden");
+      if (now.current.panes[0].list) void refresh();
+    };
+    window.addEventListener(PREFS_CHANGED, changed);
+    return () => window.removeEventListener(PREFS_CHANGED, changed);
+  }, [refresh]);
 
   /** Shows `folder` in the pane in use, with `pick` selected and in view. */
   const reveal = async (folder: string, pick: string | null) => {
@@ -409,9 +561,11 @@ export function Organize({ visible, backRef, openRef }: Props) {
       const at = (key: string) => found.find((place) => place.key === key)?.path;
       const first = at("downloads") ?? at("desktop") ?? found[0]?.path;
       const second = at("documents") ?? found.find((place) => place.path !== first)?.path ?? first;
-      // The tabs left last time, or one tab each.
-      const saved = savedTabs();
-      for (const [index, fallback] of [[0, first], [1, second]] as const) {
+      // The tabs left last time, or one tab each; or the first favorite, as the settings say.
+      const fromTabs = pref("orgStart") === "tabs";
+      const saved = fromTabs ? savedTabs() : null;
+      const favorite = fromTabs ? undefined : favoriteFolders()?.[0];
+      for (const [index, fallback] of [[0, favorite ?? first], [1, second]] as const) {
         const kept = saved?.[index];
         const start = kept ? kept.paths[kept.at] : fallback;
         if (!start) continue;
@@ -490,8 +644,11 @@ export function Organize({ visible, backRef, openRef }: Props) {
       await refresh(target >= 0 ? { pane: target as 0 | 1, paths: result.moved } : undefined);
       // A folder that is another drive mounted below this one.
       const other = result.refused.filter((item) => item.reason === "otherVolume").map((item) => item.path);
-      if (result.conflicts.length > 0) setAsk({ type: "conflict", items: result.conflicts, to, step: result.step });
-      else if (other.length > 0) void askTransfer(other, to);
+      const rule = pref("orgConflict");
+      if (result.conflicts.length > 0 && rule === "keepBoth") await keepBoth(result.conflicts, to, result.step);
+      else if (result.conflicts.length > 0 && rule === "skip") say(`${t("sameName")} ${count(result.conflicts.length)} · ${t("skip")}`);
+      else if (result.conflicts.length > 0) setAsk({ type: "conflict", items: result.conflicts, to, step: result.step });
+      if (other.length > 0 && (result.conflicts.length === 0 || rule !== "ask")) void askTransfer(other, to);
       report(result.refused.filter((item) => item.reason !== "otherVolume"));
     },
     // `report` only reads stable setters.
@@ -510,7 +667,8 @@ export function Organize({ visible, backRef, openRef }: Props) {
       // Whether folders are among them decides whether to ask first; unless each is known to be a file, it asks.
       const api = await backend;
       const parents = [...new Map(near.map((path) => [parentOf(path).toLowerCase(), parentOf(path)])).values()];
-      const lists = parents.length > 20 ? [] : await Promise.all(parents.map((parent) => api.orgList(parent).catch(() => null)));
+      // System entries are never listed; with hidden ones left out too, a hidden file counts as unknown and is asked about.
+      const lists = parents.length > 20 ? [] : await Promise.all(parents.map((parent) => api.orgList(parent, true).catch(() => null)));
       const files = new Set(lists.flatMap((list) => list?.items.filter((item) => !item.dir).map((item) => item.path.toLowerCase()) ?? []));
       await move(near, to, false, !near.every((path) => files.has(path.toLowerCase())));
     }
@@ -575,9 +733,52 @@ export function Organize({ visible, backRef, openRef }: Props) {
     if (result.failed.length > 0) setAsk({ type: "failed", items: result.failed });
   };
 
+  /** Asks before every step is undone, with what the steps did. */
+  const askUndoAll = async () => {
+    const api = await backend;
+    const steps = await api.orgSteps().catch(() => null);
+    if (steps && steps.length > 0) setAsk({ type: "undoAll", steps });
+  };
+
+  /** Asks before entries go to the Recycle Bin, with what each holds; by default the selection of the pane in use. */
+  const askRemove = async (paths?: string[]) => {
+    const state = now.current;
+    const chosen = paths ?? state.panes[state.active].selected;
+    if (chosen.length === 0 || state.carrying || state.ask) return;
+    const measuring = ++measured.current;
+    setAsk({ type: "remove", rows: null, confirmed: [], measuring });
+    const api = await backend;
+    const rows = await api.orgRecyclePlan(chosen).catch((reason) => {
+      if (measuring === measured.current) say(t(REASONS[String(reason)] ?? "refFailed"));
+      return null;
+    });
+    // Closed while measuring, or opened again for other entries: left as it is.
+    setAsk((open) => (open?.type === "remove" && open.rows === null && open.measuring === measuring ? (rows ? { ...open, rows } : null) : open));
+  };
+
+  const remove = async (rows: OrgLook[], confirmed: string[]) => {
+    setAsk({ type: "remove", rows, confirmed, running: true });
+    const api = await backend;
+    let result: Awaited<ReturnType<typeof api.orgRecycle>>;
+    try {
+      result = await api.orgRecycle(
+        rows.filter((row) => !row.refused).map((row) => row.path),
+        confirmed,
+      );
+    } catch (reason) {
+      setAsk(null);
+      say(t(REASONS[String(reason)] ?? "refFailed"));
+      return;
+    }
+    setSummary(result.summary);
+    setCut([]);
+    setAsk(null);
+    say([`${t("remove")} ${count(result.removed.length)}`, reasons(result.refused)].filter(Boolean).join(" · "));
+    // What went is gone whether or not the folders can be read again.
+    await refresh().catch(() => {});
+  };
+
   const pane = panes[active];
-  const selectedItems = useMemo(() => (pane.list?.items ?? []).filter((item) => pane.selected.includes(item.path)), [pane]);
-  const movable = selectedItems.filter((item) => !item.locked);
   // Reads the latest state, because the keyboard handler is registered once.
   const startRename = () => {
     const current = now.current.panes[now.current.active];
@@ -629,7 +830,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
     else void backend.then((api) => api.orgOpen(item.path)).catch(() => {});
   };
 
-  /** The menu of an item, or of the empty part of a pane when `item` is null. Nothing on it removes. */
+  /** The menu of an item, or of the empty part of a pane when `item` is null. Removing asks first. */
   const openMenu = (event: React.MouseEvent, index: 0 | 1, item: OrgItem | null) => {
     event.preventDefault();
     event.stopPropagation();
@@ -666,15 +867,17 @@ export function Organize({ visible, backRef, openRef }: Props) {
       x: event.clientX,
       y: event.clientY,
       items: [
-        { icon: "play", label: t("open"), run: () => open(index, item) },
+        { icon: "play", label: t("open"), keys: chosen.length === 1 ? "Enter" : undefined, run: () => open(index, item) },
         ...(item.dir ? [{ icon: "tab" as const, label: t("openInNewTab"), disabled: now.current.tabs[index].list.length >= TAB_LIMIT, run: () => newTab(index, item.path) }] : []),
         { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(item.path)) },
         { icon: "dup", label: t("copyPath"), run: () => copyText(item.path) },
         "line",
-        { icon: "x", label: t("cut"), disabled: movable.length === 0, run: () => setCut(movable) },
-        { icon: "dup", label: t("copy"), disabled: movable.length === 0, run: () => setCut(movable, true) },
-        { icon: "check", label: t("paste"), disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
-        { icon: "set", label: t("rename"), disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
+        { icon: "x", label: t("cut"), keys: "Ctrl+X", disabled: movable.length === 0, run: () => setCut(movable) },
+        { icon: "dup", label: t("copy"), keys: "Ctrl+C", disabled: movable.length === 0, run: () => setCut(movable, true) },
+        { icon: "check", label: t("paste"), keys: "Ctrl+V", disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
+        { icon: "set", label: t("rename"), keys: "F2", disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
+        "line",
+        { icon: "trash", label: t("remove"), keys: "Del", danger: true, disabled: movable.length === 0 || now.current.carrying !== null, run: () => void askRemove(chosen) },
         "line",
         ...(item.dir ? [{ icon: "star" as const, label: t("addFavorite"), disabled: now.current.favorites.includes(item.path) || now.current.favorites.length >= FAVORITE_LIMIT, run: () => addFavorites([item.path]) }] : []),
         { icon: "open", label: t("protectFolder"), disabled: item.locked || (!item.dir && here.closed), run: () => void protectFolder(item.dir ? item.path : here.path).catch(() => {}) },
@@ -900,7 +1103,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       const state = now.current;
       if (state.renaming || state.addressing || state.menu || (event.target as HTMLElement | null)?.tagName === "INPUT") return;
       if (state.ask) {
-        if (event.key === "Escape") setAsk(null);
+        if (event.key === "Escape" && !(state.ask.type === "remove" && state.ask.running)) setAsk(null);
         return;
       }
       const current = state.panes[state.active];
@@ -922,6 +1125,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       else if (event.ctrlKey && key === "c") setCut(current.list?.items.filter((item) => current.selected.includes(item.path) && !item.locked) ?? [], true);
       else if (event.ctrlKey && key === "v") paste();
       else if (event.ctrlKey && key === "z") void undo(false);
+      else if (event.key === "Delete" && !event.ctrlKey && !event.altKey) void askRemove();
       else if (event.key === "Backspace" && current.list?.parent) void show(state.active, current.list.parent);
       else if (event.key === "Escape") {
         setCut([]);
@@ -944,7 +1148,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
       return;
     }
     const api = await backend;
-    const list = await api.orgList(path).catch(() => null);
+    const list = await listOf(api, path).catch(() => null);
     if (list) setTree((current) => ({ ...current, [path]: list.items.filter((item) => item.dir) }));
   };
 
@@ -1079,7 +1283,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
             return (
               <div
                 key={item.path}
-                className={`oit${state.selected.includes(item.path) ? " on" : ""}${item.locked ? " locked" : ""}${!cut.copy && cut.paths.includes(item.path) ? " cut" : ""}${drag?.over === item.path ? " drop" : ""}`}
+                className={`oit${state.selected.includes(item.path) ? " on" : ""}${item.locked ? " locked" : ""}${item.hidden ? " hid" : ""}${!cut.copy && cut.paths.includes(item.path) ? " cut" : ""}${drag?.over === item.path ? " drop" : ""}`}
                 data-path={item.path}
                 {...(item.dir ? { "data-drop": item.path, "data-closed": item.closed ? "1" : "0" } : {})}
                 title={item.name}
@@ -1095,7 +1299,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
                 {item.dir ? (
                   <i className="fold" />
                 ) : (
-                  <FileIcon item={item} extension={extension} thumbs={layout === "icons"} />
+                  <FileIcon item={item} extension={extension} thumbs={layout === "icons" && pref("orgThumbs") === "on"} />
                 )}
                 {edited ? (
                   <input
@@ -1117,7 +1321,7 @@ export function Organize({ visible, backRef, openRef }: Props) {
                   />
                 ) : (
                   <span className="nm">
-                    {item.name}
+                    {shownName(item)}
                     {item.locked && <em className="tag lock">{t("adviceProtected")}</em>}
                   </span>
                 )}
@@ -1163,23 +1367,31 @@ export function Organize({ visible, backRef, openRef }: Props) {
     <>
       <div className="cont org">
         <div className="orgbar">
-          <button className="btn" disabled={!pane.list || pane.list.closed} onClick={() => void newFolder()}>
-            <Icon name="folder" />
-            {t("newFolder")}
+          <button className="btn tool" disabled={summary.steps === 0 || carrying !== null} onClick={() => void undo(false)}>
+            <Icon name="undo" />
+            {t("undo")}
           </button>
-          <button className="btn" disabled={movable.length === 0} onClick={() => setCut(movable)}>
-            {t("cut")}
+          <button className="btn tool" disabled={summary.steps === 0 || carrying !== null} onClick={() => void askUndoAll()}>
+            <Icon name="undoAll" />
+            {t("undoAll")}
+            {summary.steps > 0 && <i className="num">{count(summary.steps)}</i>}
           </button>
-          <button className="btn" disabled={movable.length === 0} onClick={() => setCut(movable, true)}>
-            {t("copy")}
-          </button>
-          <button className="btn" disabled={cut.paths.length === 0 || !pane.list || pane.list.closed || carrying !== null} onClick={paste}>
-            {t("paste")}
-            {cut.paths.length > 0 && <i className="num">{count(cut.paths.length)}</i>}
-          </button>
-          <button className="btn" disabled={movable.length !== 1} onClick={startRename}>
-            {t("rename")}
-          </button>
+          {carrying && (
+            <span className="carry num">
+              <span className="vsep" />
+              <b title={carrying.to}>{carrying.to}</b>
+              <span>{t(carrying.copy ? "copying" : "moving")}</span>
+              <span>
+                {count(Math.min(carrying.index + 1, carrying.count))} / {count(carrying.count)} · {size(carrying.done)} / {size(carrying.total)}
+              </span>
+              <div className="bar">
+                <i style={{ width: `${carrying.total > 0 ? Math.min(100, (carrying.done / carrying.total) * 100) : 0}%` }} />
+              </div>
+              <button className="btn" onClick={() => void backend.then((api) => api.orgCancel())}>
+                {t("cancel")}
+              </button>
+            </span>
+          )}
           <span className="sp" />
           <span className="sub small">{t("sort")}</span>
           <div className="seg">
@@ -1257,49 +1469,6 @@ export function Organize({ visible, backRef, openRef }: Props) {
           {renderPane(0)}
           {two && renderPane(1)}
         </div>
-        {carrying ? (
-          <div className="card orgfoot carry">
-            <b title={carrying.to}>{carrying.to}</b>
-            <span className="sub">{t(carrying.copy ? "copying" : "moving")}</span>
-            <span className="sub num">
-              {count(Math.min(carrying.index + 1, carrying.count))} / {count(carrying.count)} · {size(carrying.done)} / {size(carrying.total)}
-            </span>
-            <div className="bar">
-              <i style={{ width: `${carrying.total > 0 ? Math.min(100, (carrying.done / carrying.total) * 100) : 0}%` }} />
-            </div>
-            <span className="sp" />
-            <button className="btn" onClick={() => void backend.then((api) => api.orgCancel())}>
-              {t("cancel")}
-            </button>
-          </div>
-        ) : (
-        <div className="card orgfoot">
-          <span className="sub">{t("session")}</span>
-          <span className="tag p num">
-            {t("moved")} {count(summary.moves)}
-          </span>
-          <span className="tag p num">
-            {t("renamed")} {count(summary.renames)}
-          </span>
-          <span className="tag p num">
-            {t("newFolder")} {count(summary.folders)}
-          </span>
-          {summary.copies > 0 && (
-            <span className="tag p num">
-              {t("copied")} {count(summary.copies)}
-            </span>
-          )}
-          {notice && <span className="notice">{notice}</span>}
-          <span className="sp" />
-          <button className="btn" disabled={summary.steps === 0} onClick={() => void undo(false)}>
-            <Icon name="back" />
-            {t("undo")}
-          </button>
-          <button className="btn" disabled={summary.steps === 0} onClick={() => void undo(true)}>
-            {t("undoAll")}
-          </button>
-        </div>
-        )}
       </div>
 
       {drag && (
@@ -1310,8 +1479,8 @@ export function Organize({ visible, backRef, openRef }: Props) {
       )}
 
       {ask && (
-        <div className="veil" onClick={() => setAsk(null)}>
-          <div className={`card ask${ask.type === "transfer" ? " wide" : ""}`} onClick={(event) => event.stopPropagation()}>
+        <div className="veil" onClick={() => !(ask.type === "remove" && ask.running) && setAsk(null)}>
+          <div className={`card ask${ask.type === "transfer" || ask.type === "undoAll" ? " wide" : ""}${ask.type === "remove" ? " removal" : ""}`} onClick={(event) => event.stopPropagation()}>
             {ask.type === "failed" && (
               <>
                 <h2 className="num">
@@ -1418,6 +1587,82 @@ export function Organize({ visible, backRef, openRef }: Props) {
                     }}
                   >
                     {t("change")}
+                  </button>
+                </div>
+              </>
+            )}
+            {ask.type === "remove" && <RemoveAsk ask={ask} onChange={setAsk} onRemove={(rows, confirmed) => void remove(rows, confirmed)} />}
+            {ask.type === "undoAll" && (
+              <>
+                <h2>{t("undoAll")}</h2>
+                <div className="figures five">
+                  {(
+                    [
+                      [summary.moves, "moved"],
+                      [summary.renames, "renamed"],
+                      [summary.folders, "newFolder"],
+                      [summary.copies, "copied"],
+                      [summary.deleted, "remove"],
+                    ] as [number, TextKey][]
+                  )
+                    .filter(([amount]) => amount > 0)
+                    .map(([amount, label]) => (
+                      <div key={label}>
+                        <b className="num">{count(amount)}</b>
+                        <span className="sub">{t(label)}</span>
+                      </div>
+                    ))}
+                </div>
+                <div className="undohead">
+                  <span>{t("colAction")}</span>
+                  <span>{t("items")}</span>
+                  <span>{t("colPlace")}</span>
+                  <span className="r">{t("colCount")}</span>
+                </div>
+                <div className="planrows">
+                  {ask.steps.map((step, index) => {
+                    const where =
+                      step.action === "rename"
+                        ? [nameOf(step.to)]
+                        : step.action === "folder"
+                          ? [placeName(parentOf(step.to))]
+                          : step.action === "recycle"
+                            ? [placeName(parentOf(step.from)), t("methodRecycle")]
+                            : [placeName(parentOf(step.from)), placeName(parentOf(step.to))];
+                    const name = step.action === "folder" ? nameOf(step.to) : nameOf(step.from);
+                    return (
+                      <div key={index} className="undorow">
+                        <span className={`tag ${step.action === "recycle" ? "warn" : "p"}`}>{t(ACTIONS[step.action])}</span>
+                        <b title={step.from}>
+                          {name}
+                          {step.count > 1 && ` ${t("more")} ${count(step.count - 1)}`}
+                        </b>
+                        <span className="sub" title={where.join(" → ")}>
+                          {where[0]}
+                          {where[1] && (
+                            <>
+                              <i>→</i>
+                              {where[1]}
+                            </>
+                          )}
+                        </span>
+                        <span className="r num">{count(step.count)}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="askbtns">
+                  <button className="btn" autoFocus onClick={() => setAsk(null)}>
+                    {t("cancel")}
+                  </button>
+                  <button
+                    className="btn pri"
+                    onClick={() => {
+                      setAsk(null);
+                      void undo(true);
+                    }}
+                  >
+                    {t("undoAll")}
                   </button>
                 </div>
               </>

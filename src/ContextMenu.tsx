@@ -11,6 +11,8 @@ export type MenuItem =
       /** The keys that do the same, shown at the right. */
       keys?: string;
       disabled?: boolean;
+      /** Drawn in the colour of what cannot be taken back easily, such as removing. */
+      danger?: boolean;
       /** Choosing it shows these items in place of the menu. */
       sub?: MenuItem[];
       run?: () => void;
@@ -109,7 +111,7 @@ export function ContextMenu({ x, y, items: given, onClose }: Props) {
             key={index}
             role="menuitem"
             aria-disabled={item.disabled || undefined}
-            className={`${item.disabled ? "off" : ""}${index === active ? " key" : ""}`}
+            className={`${item.disabled ? "off" : ""}${item.danger ? " danger" : ""}${index === active ? " key" : ""}`}
             onClick={() => choose(item)}
           >
             {item.icon ? <Icon name={item.icon} /> : <i className="ic" />}
