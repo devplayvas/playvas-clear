@@ -1,6 +1,6 @@
 [package]
 name = "playvas-clear"
-version = "0.2.0"
+version = "0.3.0"
 description = "Disk usage analyzer and cleanup utility for Windows"
 authors = ["Playvas"]
 license = "GPL-3.0-or-later"
