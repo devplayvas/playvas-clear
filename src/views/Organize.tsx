@@ -1,7 +1,9 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { backend } from "../api";
+import { backend, protectFolder } from "../api";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
 import type { OrgItem, OrgList, OrgPlace, OrgRefused, OrgSummary } from "../api";
-import { count, day, size } from "../format";
+import { count, day, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
@@ -71,14 +73,12 @@ interface Props {
   visible: boolean;
   /** Receives a function that steps back to the folder shown before and tells whether there was one. */
   backRef: { current: (() => boolean) | null };
+  /** Receives a function that shows a folder in the pane in use, with `pick` selected if given. */
+  openRef?: { current: ((folder: string, pick: string | null) => void) | null };
 }
 
 const EMPTY: PaneState = { list: null, history: [], selected: [], anchor: null };
 
-function parentOf(path: string): string {
-  const at = path.lastIndexOf("\\");
-  return at <= 2 ? path.slice(0, 3) : path.slice(0, at);
-}
 
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
@@ -107,7 +107,7 @@ function reasons(refused: OrgRefused[]): string {
   return [...counts].map(([key, n]) => `${t(key)} ${count(n)}`).join(" · ");
 }
 
-export function Organize({ visible, backRef }: Props) {
+export function Organize({ visible, backRef, openRef }: Props) {
   const [places, setPlaces] = useState<OrgPlace[]>([]);
   const [panes, setPanes] = useState<[PaneState, PaneState]>([EMPTY, EMPTY]);
   const [active, setActive] = useState<0 | 1>(0);
@@ -124,6 +124,7 @@ export function Organize({ visible, backRef }: Props) {
   const [summary, setSummary] = useState<OrgSummary>({ moves: 0, renames: 0, folders: 0, steps: 0 });
   const [tree, setTree] = useState<Record<string, OrgItem[]>>({});
   const [drag, setDrag] = useState<Drag | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   // The latest state, for handlers that are registered once.
   const now = useRef({ panes, active, renaming, ask, drag, addressing, cut, sort, two });
@@ -204,6 +205,21 @@ export function Organize({ visible, backRef }: Props) {
     });
   }, []);
 
+  /** Shows `folder` in the pane in use, with `pick` selected and in view. */
+  const reveal = async (folder: string, pick: string | null) => {
+    const index = now.current.active;
+    if (!(await show(index, folder)) || !pick) return;
+    patch(index, (pane) => ({ ...pane, selected: [pick], anchor: pick }));
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(".screen:not([hidden]) .opane.on .oit.on")?.scrollIntoView?.({ block: "nearest" }));
+  };
+  // A folder asked for by another screen before the first visit has finished.
+  const wanted = useRef<{ folder: string; pick: string | null } | null>(null);
+  if (openRef)
+    openRef.current = (folder, pick) => {
+      if (started.current && now.current.panes[0].list) void reveal(folder, pick);
+      else wanted.current = { folder, pick };
+    };
+
   // First visit: the personal folders, and two of them side by side.
   const started = useRef(false);
   useEffect(() => {
@@ -218,6 +234,9 @@ export function Organize({ visible, backRef }: Props) {
       const second = at("documents") ?? found.find((place) => place.path !== first)?.path ?? first;
       if (first) await show(0, first, false);
       if (second) await show(1, second, false);
+      const asked = wanted.current;
+      wanted.current = null;
+      if (asked) await reveal(asked.folder, asked.pick);
     });
   }, [visible, show]);
   // Later visits: other screens or programs may have changed the folders.
@@ -349,6 +368,49 @@ export function Organize({ visible, backRef }: Props) {
   const open = (index: 0 | 1, item: OrgItem) => {
     if (item.dir) void show(index, item.path);
     else void backend.then((api) => api.orgOpen(item.path)).catch(() => {});
+  };
+
+  /** The menu of an item, or of the empty part of a pane when `item` is null. Nothing on it removes. */
+  const openMenu = (event: React.MouseEvent, index: 0 | 1, item: OrgItem | null) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setActive(index);
+    const state = now.current.panes[index];
+    const here = state.list;
+    if (!here) return;
+    const canPaste = now.current.cut.paths.length > 0 && !here.closed;
+    const pasteInto = (to: string) => void move(now.current.cut.paths, to, false, now.current.cut.folders);
+    if (!item) {
+      setMenu({
+        x: event.clientX,
+        y: event.clientY,
+        items: [
+          { icon: "check", label: t("paste"), disabled: !canPaste, run: () => pasteInto(here.path) },
+          { icon: "folder", label: t("newFolder"), disabled: here.closed, run: () => void newFolder() },
+        ],
+      });
+      return;
+    }
+    // As in the file manager: an item outside the selection becomes the selection.
+    const chosen = state.selected.includes(item.path) ? state.selected : [item.path];
+    if (!state.selected.includes(item.path)) patch(index, (pane) => ({ ...pane, selected: [item.path], anchor: item.path }));
+    const movable = here.items.filter((other) => chosen.includes(other.path) && !other.locked);
+    const into = item.dir && !item.closed && chosen.length === 1;
+    setMenu({
+      x: event.clientX,
+      y: event.clientY,
+      items: [
+        { icon: "play", label: t("open"), run: () => open(index, item) },
+        { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(item.path)) },
+        { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(item.path).catch(() => {}) },
+        "line",
+        { icon: "x", label: t("cut"), disabled: movable.length === 0, run: () => setCut(movable) },
+        { icon: "check", label: t("paste"), disabled: !canPaste || (item.dir ? item.closed && chosen.length === 1 : false), run: () => pasteInto(into ? item.path : here.path) },
+        { icon: "set", label: t("rename"), disabled: item.locked || chosen.length !== 1, run: () => beginRename(index, item.path, item.name) },
+        "line",
+        { icon: "open", label: t("protectFolder"), disabled: item.locked || (!item.dir && here.closed), run: () => void protectFolder(item.dir ? item.path : here.path).catch(() => {}) },
+      ],
+    });
   };
 
   // Dragging inside the window, with pointer events.
@@ -543,6 +605,7 @@ export function Organize({ visible, backRef }: Props) {
           onClick={(event) => {
             if (event.target === event.currentTarget && !dragged.current) patch(index, (current) => ({ ...current, selected: [], anchor: null }));
           }}
+          onContextMenu={(event) => event.target === event.currentTarget && openMenu(event, index, null)}
         >
           {list && shown.length === 0 && <div className="sub none">{t("emptyFolder")}</div>}
           {drawn.map((item) => {
@@ -560,6 +623,7 @@ export function Organize({ visible, backRef }: Props) {
                 }}
                 onClick={(event) => click(index, item, event, shown)}
                 onDoubleClick={() => !edited && open(index, item)}
+                onContextMenu={(event) => !edited && openMenu(event, index, item)}
               >
                 {item.dir ? (
                   <i className="fold" />
@@ -847,6 +911,7 @@ export function Organize({ visible, backRef }: Props) {
           </div>
         </div>
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </>
   );
 }

@@ -26,3 +26,9 @@ export function day(seconds: number): string {
   const date = new Date(seconds * 1000);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+
+/** The folder a Windows path lies in; a drive keeps its root (`C:\\`). */
+export function parentOf(path: string): string {
+  const at = path.lastIndexOf("\\");
+  return at <= 2 ? path.slice(0, 3) : path.slice(0, at);
+}

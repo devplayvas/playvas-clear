@@ -18,6 +18,8 @@ interface Props {
   selected: number | null;
   onSelect: (id: number) => void;
   onOpen: (id: number) => void;
+  /** Asks for the menu of entry `id`, at the pointer. */
+  onMenu?: (id: number, x: number, y: number) => void;
 }
 
 interface Row {
@@ -27,7 +29,7 @@ interface Row {
 }
 
 /** Expandable folder table: name, size, share of the parent and file count. */
-export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect, onOpen }: Props) {
+export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect, onOpen, onMenu }: Props) {
   const [loaded, setLoaded] = useState<Record<number, Children>>({});
   const [expanded, setExpanded] = useState<number[]>([]);
 
@@ -85,6 +87,7 @@ export function FolderTable({ drive, root, rootSize, scanId, selected, onSelect,
               className={`frow${entry.id === selected ? " on" : ""}`}
               onClick={() => onSelect(entry.id)}
               onDoubleClick={() => entry.dir && onOpen(entry.id)}
+              onContextMenu={(event) => onMenu?.(entry.id, event.clientX, event.clientY)}
             >
               <span className="fname" style={{ paddingLeft: depth * 18 }}>
                 <i

@@ -70,6 +70,7 @@ function App() {
   // visited on the screen that is shown. They never change the screen.
   const analyzeBack = useRef<(() => boolean) | null>(null);
   const organizeBack = useRef<(() => boolean) | null>(null);
+  const organizeOpen = useRef<((folder: string, pick: string | null) => void) | null>(null);
   const go = (next: View) => {
     if (next === "programs" || next === "recommended") setOpened(true);
     if (next !== view) setView(next);
@@ -148,6 +149,10 @@ function App() {
             visible={view === "analyze"}
             onStatus={report.analyze}
             backRef={analyzeBack}
+            onOrganize={(folder, pick) => {
+              go("organize");
+              organizeOpen.current?.(folder, pick);
+            }}
           />
             </Boundary>
         </div>
@@ -160,7 +165,7 @@ function App() {
         {/* Kept mounted so that the folders that are open stay open. */}
         <div className="screen" hidden={view !== "organize"}>
             <Boundary name="organize">
-          <Organize visible={view === "organize"} backRef={organizeBack} />
+          <Organize visible={view === "organize"} backRef={organizeBack} openRef={organizeOpen} />
             </Boundary>
         </div>
         {/* Read when first opened; kept mounted so that a removal under way is still followed. */}

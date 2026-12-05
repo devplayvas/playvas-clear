@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { backend } from "../api";
 import type { HistoryEntry, HistorySource, RevertStep } from "../api";
 import { Check } from "../Check";
-import { count, size } from "../format";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
+import { count, parentOf, size } from "../format";
 import { t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Outcome } from "./RemoveDialog";
@@ -267,6 +269,7 @@ export function History() {
   const [group, setGroup] = useState<Group>("all");
   const [sort, setSort] = useState<{ key: SortKey; down: boolean }>({ key: "date", down: true });
   const [reverting, setReverting] = useState<HistoryEntry | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
 
   const load = useCallback(() => {
     let active = true;
@@ -351,7 +354,29 @@ export function History() {
                 const removal = source.group === "remove";
                 return (
                   <div key={key} className="group">
-                    <div className={`lrow hist${open === key ? " on" : ""}`} onClick={() => setOpen(open === key ? null : key)}>
+                    <div
+                      className={`lrow hist${open === key ? " on" : ""}`}
+                      onClick={() => setOpen(open === key ? null : key)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        const first = paths[0];
+                        setMenu({
+                          x: event.clientX,
+                          y: event.clientY,
+                          items: [
+                            { icon: "back", label: t("revert"), disabled: !(entry.revert && entry.revert.open > 0), run: () => setReverting(entry) },
+                            {
+                              icon: "open",
+                              label: t("openPlace"),
+                              disabled: !first,
+                              // What was moved away is no longer there; its folder still is, as a rule.
+                              run: () => void backend.then((api) => api.reveal(first).catch(() => api.reveal(parentOf(first)))).catch(() => {}),
+                            },
+                            { icon: "log", label: t("fileList"), disabled: open === key, run: () => setOpen(key) },
+                          ],
+                        });
+                      }}
+                    >
                       <span className="num who">
                         <i className={`twist${open === key ? " open" : ""}`} />
                         {when(entry.finished_at)}
@@ -414,6 +439,7 @@ export function History() {
           }}
         />
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </>
   );
 }

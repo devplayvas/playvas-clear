@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { backend } from "../api";
 import type { CleanItem, CleanLocation, CleanScan } from "../api";
 import { Check } from "../Check";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
 import { count, size } from "../format";
 import { localized, t } from "../i18n";
 import { Icon } from "../icons";
@@ -129,6 +131,7 @@ export function Clean({ visible, onStatus }: Props) {
   const [spot, setSpot] = useState(0);
   const [plan, setPlan] = useState<RemovePlan | null>(null);
   const [listing, setListing] = useState<{ item: CleanItem; location: CleanLocation } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   // The latest scan request; answers to earlier ones are dropped.
   const round = useRef(0);
   const started = useRef(false);
@@ -330,6 +333,20 @@ export function Clean({ visible, onStatus }: Props) {
                                 setPicked(item.id);
                                 setSpot(0);
                               }}
+                              onContextMenu={(event) => {
+                                event.preventDefault();
+                                const where = item.locations[item.id === picked ? spot : 0] ?? item.locations[0];
+                                const on = stateOf(item) === true;
+                                setMenu({
+                                  x: event.clientX,
+                                  y: event.clientY,
+                                  items: [
+                                    { icon: on ? "x" : "check", label: t(on ? "uncheck" : "check"), disabled: busy || loading, run: () => setItem(item, !on) },
+                                    { icon: "open", label: t("openPlace"), disabled: !where || item.id === BIN_RULE, run: () => void backend.then((api) => api.reveal(where.path)).catch(() => {}) },
+                                    { icon: "dup", label: t("copyPath"), disabled: item.locations.length === 0, run: () => void navigator.clipboard?.writeText(item.locations.map((location) => location.path).join("\r\n")).catch(() => {}) },
+                                  ],
+                                });
+                              }}
                             >
                               <Check state={stateOf(item)} disabled={busy || loading} onChange={(on) => setItem(item, on)} />
                               <i className="badge" style={{ background: badge(item.id) }}>
@@ -435,6 +452,7 @@ export function Clean({ visible, onStatus }: Props) {
           }}
         />
       )}
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </>
   );
 }

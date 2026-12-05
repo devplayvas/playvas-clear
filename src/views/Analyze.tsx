@@ -1,10 +1,12 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { backend } from "../api";
+import { backend, protectFolder } from "../api";
+import { ContextMenu } from "../ContextMenu";
+import type { MenuItem } from "../ContextMenu";
 import { report } from "../Boundary";
 import type { Advice, Children, Drive, Entry, NodeInfo, Overview, ScanDone, ScanProgress, Tile } from "../api";
 import { Dupes } from "./Dupes";
 import { Large } from "./Large";
-import { count, percent, size } from "../format";
+import { count, parentOf, percent, size } from "../format";
 import { localized, t } from "../i18n";
 import type { TextKey } from "../i18n";
 import { Icon } from "../icons";
@@ -112,11 +114,14 @@ interface Props {
   onStatus: (parts: string[]) => void;
   /** Receives a function that steps back to the folder shown before and tells whether there was one. */
   backRef: { current: (() => boolean) | null };
+  /** Shows `folder` on the folder screen, with `pick` selected in it if given. */
+  onOrganize?: (folder: string, pick: string | null) => void;
 }
 
 type Tab = "map" | "large" | "dupes";
 
-export function Analyze({ visible, onStatus, backRef }: Props) {
+export function Analyze({ visible, onStatus, backRef, onOrganize }: Props) {
+  const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [drives, setDrives] = useState<Drive[]>([]);
   const [root, setRoot] = useState<string | null>(null);
   const [views, setViews] = useState<Record<string, View>>({});
@@ -398,6 +403,40 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
   };
   const select = (id: number | null) => update({ selected: id !== null && id === selected ? null : id });
 
+  /** The menu of an entry of the map, the table or the list beside them. Nothing on it removes. */
+  const ask = async (id: number, x: number, y: number) => {
+    if (!root) return;
+    const target = root;
+    update({ selected: id });
+    const found = await (await backend).node(target, id).catch(() => null);
+    if (!found) return;
+    const folder = found.entry.dir ? found.path : parentOf(found.path);
+    const folderId = found.entry.dir ? id : found.crumbs.length > 1 ? found.crumbs[found.crumbs.length - 2].id : null;
+    setMenu({
+      x,
+      y,
+      items: [
+        { icon: "play", label: t("open"), run: () => (found.entry.dir ? open(id) : void backend.then((api) => api.orgOpen(found.path)).catch(() => {})) },
+        { icon: "open", label: t("reveal"), run: () => void backend.then((api) => api.reveal(found.path)) },
+        { icon: "dup", label: t("copyPath"), run: () => void navigator.clipboard?.writeText(found.path).catch(() => {}) },
+        "line",
+        { icon: "folder", label: t("openInOrganize"), disabled: !onOrganize, run: () => onOrganize?.(folder, found.entry.dir ? null : found.path) },
+        {
+          icon: "big",
+          label: t("showInLarge"),
+          disabled: folderId === null,
+          run: () => {
+            if (folderId === null) return;
+            open(folderId);
+            setTab("large");
+          },
+        },
+        "line",
+        { icon: "open", label: t("protectFolder"), disabled: found.advice.level === "protected", run: () => void protectFolder(folder).catch(() => {}) },
+      ],
+    });
+  };
+
   const parent = info && info.crumbs.length > 1 ? info.crumbs[info.crumbs.length - 2].id : null;
   // Back returns to the directory shown before; without one, to the parent.
   const previous = view && view.history.length > 0 ? view.history[view.history.length - 1] : parent;
@@ -659,7 +698,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
                   </div>
                 )}
                 {mode === "table" && root && (
-                  <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={shownId} selected={selected} onSelect={(id) => select(id)} onOpen={open} />
+                  <FolderTable drive={root} root={dir} rootSize={info.entry.size} scanId={shownId} selected={selected} onSelect={(id) => select(id)} onOpen={open} onMenu={(id, x, y) => void ask(id, x, y)} />
                 )}
                 {mode === "map" && area.width > 0 && (
                   <Treemap
@@ -671,6 +710,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
                     colorBy={colorBy}
                     onSelect={(tile) => select(tile && tile.id >= 0 ? tile.id : null)}
                     onOpen={open}
+                    onMenu={(tile, x, y) => void ask(tile.id, x, y)}
                     onHover={(chain) => setMapHover(chain.find((id) => list?.entries.some((item) => item.id === id)) ?? null)}
                     onPaint={LAB ? (paint) => setTiming((current) => (Math.abs(current.paint - paint) < 0.05 ? current : { ...current, paint })) : undefined}
                   />
@@ -729,6 +769,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
                       onMouseEnter={() => setRowHover(item.id)}
                       onClick={() => select(item.id)}
                       onDoubleClick={() => item.dir && open(item.id)}
+                      onContextMenu={(event) => void ask(item.id, event.clientX, event.clientY)}
                     >
                       <i className={item.dir ? "dot dir" : "dot"} style={{ background: KIND_COLORS[item.kind] }} />
                       <div className="grow">
@@ -807,6 +848,7 @@ export function Analyze({ visible, onStatus, backRef }: Props) {
           />
         </div>
       </div>
+      {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
     </>
   );
 }

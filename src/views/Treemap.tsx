@@ -53,6 +53,8 @@ interface Props {
   /** Reports the ids of the tile under the pointer and of the tiles around it, innermost first. */
   onHover?: (chain: number[]) => void;
   onPaint?: (milliseconds: number) => void;
+  /** Asks for the menu of the entry of `tile`, at the pointer. */
+  onMenu?: (tile: Tile, x: number, y: number) => void;
 }
 
 /** The deepest tile under a point; tiles are ordered parent before children. */
@@ -119,7 +121,7 @@ export function paintTiles(context: CanvasRenderingContext2D, tiles: Tile[], wid
   }
 }
 
-export function Treemap({ tiles, width, height, selected, highlight, colorBy, onSelect, onOpen, onHover, onPaint }: Props) {
+export function Treemap({ tiles, width, height, selected, highlight, colorBy, onSelect, onOpen, onHover, onPaint, onMenu }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [hover, setHover] = useState<Tile | null>(null);
   const [pointer, setPointer] = useState({ x: 0, y: 0 });
@@ -212,6 +214,11 @@ export function Treemap({ tiles, width, height, selected, highlight, colorBy, on
           point(hit(tiles, position.x, position.y));
         }}
         onMouseLeave={() => point(null)}
+        onContextMenu={(event) => {
+          const position = locate(event);
+          const tile = hit(tiles, position.x, position.y);
+          if (tile && tile.id >= 0) onMenu?.(tile, event.clientX, event.clientY);
+        }}
         onClick={(event) => {
           const position = locate(event);
           onSelect(hit(tiles, position.x, position.y));
