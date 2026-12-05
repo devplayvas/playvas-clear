@@ -226,16 +226,18 @@ pub fn site_open(page: String) -> Result<(), String> {
 /// earlier versions is not taken over.
 const PLACEMENT: &str = "placement.json";
 
-/// Gives the window, which is still hidden, the size and place it had.
+/// Gives the window, which is still hidden, the size and place it had,
+/// and the least size for the page zoom on that screen.
 pub fn restore_window(shown: &WebviewWindow) {
     if let Some(dir) = own() {
         let _ = std::fs::remove_file(dir.join("window.json"));
     }
     let saved = own().and_then(|dir| std::fs::read(dir.join(PLACEMENT)).ok()).and_then(|text| serde_json::from_slice::<Placement>(&text).ok());
-    if let (Some(saved), Some(handle)) = (saved, handle(shown))
-        && window::place(handle, &saved)
-        && saved.maximized
-    {
+    let placed = matches!((&saved, handle(shown)), (Some(saved), Some(handle)) if window::place(handle, saved));
+    // Again on the screen the window was put back on. Before maximizing:
+    // a new least size given to a maximized window makes it normal again.
+    apply_zoom(shown, zoom());
+    if placed && saved.is_some_and(|saved| saved.maximized) {
         let _ = shown.maximize();
     }
 }

@@ -224,8 +224,6 @@ pub fn run() {
             }
             if !hidden && let Some(window) = tauri::Manager::get_webview_window(app, "main") {
                 data::restore_window(&window);
-                // Again on the screen the window was put back on.
-                data::apply_zoom(&window, data::zoom());
                 let _ = window.show();
                 let shown = window.clone();
                 window.on_window_event(move |event| {
